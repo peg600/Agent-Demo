@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorkflowWorker } from './worker.js';
-import { AgentExecutionError, type AgentEngine, type WorkflowRepository } from './ports.js';
+import {
+  AgentExecutionError,
+  type AgentEngine,
+  type FormRepository,
+  type WorkflowRepository,
+} from './ports.js';
 
 function fixture() {
   const claim = {
@@ -37,6 +42,50 @@ const waitingEngine: AgentEngine['execute'] = async (_input, { signal }) =>
   });
 
 describe('durable workflow worker without external services', () => {
+  it('leaves the lease recoverable if publishing an already checkpointed result fails', async () => {
+    const { repository, engine } = fixture();
+    vi.mocked(repository.complete).mockRejectedValue(new Error('temporary storage failure'));
+    const report = vi.fn();
+    const worker = createWorkflowWorker(repository, engine, { report });
+    worker.start();
+    await vi.waitFor(() => expect(report).toHaveBeenCalled());
+    await worker.stop();
+    expect(repository.fail).not.toHaveBeenCalled();
+  });
+  it('persists a checkpoint interrupt as waiting rather than completing an assistant answer', async () => {
+    const { repository, engine, claim } = fixture();
+    const waiting = {
+      interruptId: 'native-id',
+      draftId: randomUUID(),
+      draftVersion: 1,
+      prompt: '请补充称呼。',
+    };
+    vi.mocked(engine.execute).mockResolvedValue({ waiting });
+    const runtime = { ensure: vi.fn(), read: vi.fn(), update: vi.fn(), submit: vi.fn() };
+    const forms: FormRepository = {
+      runtime: vi.fn(() => runtime),
+      draft: vi.fn(),
+      resume: vi.fn(),
+      pause: vi.fn().mockResolvedValue(true),
+      close: vi.fn(),
+    };
+    const worker = createWorkflowWorker(repository, engine, { forms });
+    worker.start();
+    await vi.waitFor(() => expect(forms.pause).toHaveBeenCalledOnce());
+    await worker.stop();
+    expect(forms.pause).toHaveBeenCalledWith(
+      claim.runId,
+      claim.leaseToken,
+      waiting,
+      expect.any(Date),
+    );
+    expect(engine.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: claim.runId }),
+      expect.objectContaining({ forms: runtime }),
+    );
+    expect(repository.complete).not.toHaveBeenCalled();
+    expect(repository.fail).not.toHaveBeenCalled();
+  });
   it('claims once, fences writes, and commits the answer through the repository', async () => {
     const { repository, engine, claim } = fixture();
     const worker = createWorkflowWorker(repository, engine);

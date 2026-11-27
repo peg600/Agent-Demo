@@ -18,8 +18,11 @@ import {
   workflowRunResponseSchema,
   workflowRunsResponseSchema,
   runEventsQuerySchema,
+  formDraftResponseSchema,
+  resumeFormSchema,
+  resumeRunResponseSchema,
 } from '@gard/contracts';
-import type { WorkflowRepository } from '../agent/ports.js';
+import type { FormRepository, WorkflowRepository } from '../agent/ports.js';
 import { streamRunEvents } from './run-stream.js';
 import {
   ConversationError,
@@ -47,7 +50,7 @@ export async function registerConversationRoutes(
   repository: ConversationRepository,
   clock: () => Date,
   config: () => ConversationConfig = readConversationConfig,
-  workflows?: { repository: WorkflowRepository; wake: () => void },
+  workflows?: { repository: WorkflowRepository; wake: () => void; forms?: FormRepository },
 ) {
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
@@ -206,6 +209,29 @@ export async function registerConversationRoutes(
   );
   if (workflows) {
     const runs = workflows.repository;
+    const forms = workflows.forms;
+    if (forms) {
+      app.get(
+        '/api/runs/:id/form',
+        endpoint(formDraftResponseSchema, async (request, _reply, settings, now) => ({
+          data: await forms.draft(requiredDigest(request, settings), id(request), now),
+        })),
+      );
+      app.post(
+        '/api/runs/:id/resume',
+        endpoint(resumeRunResponseSchema, async (request, reply, settings, now) => {
+          const result = await forms.resume(
+            requiredDigest(request, settings),
+            id(request),
+            resumeFormSchema.parse(request.body),
+            now,
+          );
+          reply.status(result.duplicate ? 200 : 202);
+          workflows.wake();
+          return result;
+        }),
+      );
+    }
     const streams = new Set<() => void>();
     app.addHook('preClose', async () => {
       for (const close of streams) close();

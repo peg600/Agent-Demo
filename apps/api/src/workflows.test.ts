@@ -30,6 +30,7 @@ function setup() {
     errorCode: null,
     errorMessage: null,
     lastEventSequence: 2,
+    interruptId: null,
   };
   const events: RunEvent[] = [
     {

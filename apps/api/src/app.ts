@@ -14,7 +14,8 @@ import { registerConversationRoutes, type ConversationConfig } from './routes/co
 import { createWorkflowRepository } from './repositories/workflow-repository.js';
 import { createAgentEngine } from './agent/engine.js';
 import { createWorkflowWorker } from './agent/worker.js';
-import type { AgentEngine, WorkflowRepository } from './agent/ports.js';
+import type { AgentEngine, FormRepository, WorkflowRepository } from './agent/ports.js';
+import { createFormRepository } from './repositories/form-repository.js';
 
 export function buildApp(
   logLevel = 'info',
@@ -23,6 +24,7 @@ export function buildApp(
     conversationRepository?: ConversationRepository;
     conversationConfig?: () => ConversationConfig;
     workflowRepository?: WorkflowRepository;
+    formRepository?: FormRepository;
     agentEngine?: AgentEngine;
     workflowWorkerEnabled?: boolean;
     clock?: () => Date;
@@ -47,9 +49,11 @@ export function buildApp(
   const conversationRepository = options.conversationRepository ?? createConversationRepository();
   const workflowRepository = options.workflowRepository ?? createWorkflowRepository();
   const engine = options.agentEngine ?? createAgentEngine(repository);
+  const forms = options.formRepository ?? createFormRepository();
   const worker = createWorkflowWorker(workflowRepository, engine, {
     clock: options.clock ?? (() => new Date()),
     report: () => app.log.warn({ workflow: 'unavailable' }, 'Workflow scheduler unavailable'),
+    forms,
   });
   if (options.workflowWorkerEnabled)
     app.addHook('onReady', async () => {
@@ -64,13 +68,14 @@ export function buildApp(
       conversationRepository,
       options.clock ?? (() => new Date()),
       options.conversationConfig,
-      { repository: workflowRepository, wake: worker.wake },
+      { repository: workflowRepository, wake: worker.wake, forms },
     );
   });
   app.addHook('onClose', () => conversationRepository.close());
   app.addHook('onClose', async () => {
     await engine.close();
     await workflowRepository.close();
+    await forms.close();
   });
 
   return app;

@@ -1,4 +1,9 @@
-import { AgentExecutionError, type AgentEngine, type WorkflowRepository } from './ports.js';
+import {
+  AgentExecutionError,
+  type AgentEngine,
+  type FormRepository,
+  type WorkflowRepository,
+} from './ports.js';
 
 const failureMessages: Record<string, string> = {
   AGENT_NOT_CONFIGURED: '智能问答尚未配置完整，请配置模型、知识库和检查点后重试。',
@@ -19,6 +24,11 @@ const failureMessages: Record<string, string> = {
   CHECKPOINT_BUSY: '该任务的检查点仍在处理，请稍后重新提问。',
   CHECKPOINT_INVALID: '任务检查点不匹配，无法安全恢复，请重新提问。',
   AGENT_OUTPUT: '本次任务未生成有效答案，请重新提问。',
+  FORM_UNAVAILABLE: '咨询表单暂不可用，请刷新后重试。',
+  FORM_ALREADY_OPEN: '当前会话已有待完成咨询，请继续原表单或先取消。',
+  FORM_VALIDATION: '表单信息需要修改，请核对联系方式、拍场及联系同意。',
+  INVALID_RESUME: '恢复请求与当前表单不匹配，请刷新后核对。',
+  FORM_LIMIT: '本次表单已达到续填上限，请取消后重新创建。',
 };
 
 // One process executes one run at a time; DB leases also guard against another process.
@@ -31,6 +41,7 @@ export function createWorkflowWorker(
     heartbeatMs?: number;
     timeoutMs?: number;
     report?: () => void;
+    forms?: FormRepository;
   } = {},
 ) {
   const now = options.clock ?? (() => new Date());
@@ -49,6 +60,7 @@ export function createWorkflowWorker(
     let timeout = false;
     let lostLease = false;
     let renewing = false;
+    let publishing = false;
     const deadline = setTimeout(() => {
       timeout = true;
       abort.abort();
@@ -88,13 +100,34 @@ export function createWorkflowWorker(
           conversationId: run.conversationId,
           input: run.input,
           history: run.history,
+          ...(run.graphVersion ? { graphVersion: run.graphVersion } : {}),
+          ...(run.resume ? { resume: run.resume } : {}),
         },
-        { signal: abort.signal, emit },
+        {
+          signal: abort.signal,
+          emit,
+          ...(options.forms
+            ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
+            : {}),
+        },
       );
       abort.signal.throwIfAborted();
       // The final message, delivery chunks and terminal event commit atomically.
-      await repository.complete(run.runId, run.leaseToken, answer, now());
+      publishing = true;
+      if ('waiting' in answer) {
+        if (!options.forms) throw new AgentExecutionError('FORM_UNAVAILABLE');
+        await options.forms.pause(run.runId, run.leaseToken, answer.waiting, now());
+      } else {
+        await repository.complete(run.runId, run.leaseToken, answer, now());
+      }
     } catch (error) {
+      // The graph may already have committed a checkpoint (or a consultation).
+      // Leave the lease recoverable if publishing/checkpoint storage fails.
+      if (
+        publishing ||
+        (error instanceof AgentExecutionError && error.code === 'CHECKPOINT_UNAVAILABLE')
+      )
+        throw error;
       if (!stopped && !lostLease) {
         const requested = timeout
           ? 'RUN_TIMEOUT'
