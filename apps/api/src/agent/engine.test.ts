@@ -98,6 +98,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
     const { engine, retriever } = fixture();
     const emit = vi.fn(async () => {});
     const first = await engine.execute(input, { signal: signal(), emit });
+    if ('waiting' in first) throw new Error('qa-v1 must not pause for forms');
     const count = emit.mock.calls.length;
     const second = await engine.execute(input, { signal: signal(), emit });
     expect(second).toEqual(first);
@@ -118,6 +119,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
       }),
     ).rejects.toThrow('simulated process failure');
     const answer = await engine.execute(input, { signal: signal(), emit: async () => {} });
+    if ('waiting' in answer) throw new Error('qa-v1 must not pause for forms');
     expect(answer.answer).toContain('second');
     expect(retriever.retrieve.mock.calls.map((call) => call[0])).toEqual(['first', 'second']);
   });
@@ -155,6 +157,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
         events.push(event);
       },
     });
+    if ('waiting' in result) throw new Error('qa-v1 must not pause for forms');
     expect(result.sources).toEqual([]);
     expect(result.answer).toContain('无法确认');
     expect(events.map((event) => event.type)).toEqual([

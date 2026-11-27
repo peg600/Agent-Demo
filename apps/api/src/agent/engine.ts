@@ -1,7 +1,7 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import type { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
 import { createStructuredModel, type StructuredModel } from '../adapters/openai.js';
 import { createKnowledgeRetriever, type KnowledgeRetriever } from '../adapters/ragflow.js';
@@ -10,6 +10,8 @@ import { answerAuctions } from '../tools/auctions.js';
 import { planTasks, taskSchema, type AgentTask } from './planner.js';
 import { AgentError, bounded, checkAbort, integerSetting } from './errors.js';
 import type { AgentAnswer, AgentEngine, AgentEvent, RunInput } from './ports.js';
+import { executeFormGraph } from './form-engine.js';
+import { ConversationError } from '../repositories/conversation-repository.js';
 
 type TaskResult = AgentAnswer & { taskId: string; question: string };
 const State = Annotation.Root({
@@ -22,7 +24,7 @@ const State = Annotation.Root({
   results: Annotation<TaskResult[]>(),
   final: Annotation<AgentAnswer | null>(),
 });
-type Dependencies = {
+export type EngineDependencies = {
   model: StructuredModel;
   retriever: KnowledgeRetriever;
   auctions: AuctionRepository;
@@ -34,9 +36,10 @@ type Dependencies = {
 };
 
 // Dependency injection is for deterministic unit tests; the default factory below always uses PostgreSQL.
-export function createCheckpointedEngine(deps: Dependencies): AgentEngine {
+export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine {
   return {
     async execute(input, options) {
+      if (input.graphVersion === 'agent-v2') return executeFormGraph(deps, input, options);
       const { signal, emit } = options;
       checkAbort(signal);
       const event = async (
@@ -224,12 +227,14 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
           rerank: env.RERANK_MODE !== 'none',
         });
       }
+      // Keep the legacy lock namespace constant for every graph version of a run.
       // A session advisory lock fences checkpoint writes across expired worker leases.
       // The old worker holds it until its graph promise has settled after cancellation.
-      const client = await pool!.connect();
+      let client: PoolClient | undefined;
       let locked = false;
       let discard = false;
       try {
+        client = await pool!.connect();
         const deadline = Date.now() + 60000;
         while (!locked) {
           checkAbort(options.signal);
@@ -259,9 +264,27 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
         return await engine.execute(input, options);
       } catch (error) {
         if (error instanceof AgentError) throw error;
+        if (error instanceof ConversationError) {
+          const codes: Record<string, string> = {
+            FORM_ALREADY_OPEN: 'FORM_ALREADY_OPEN',
+            FORM_VALIDATION: 'FORM_VALIDATION',
+            FORM_VERSION_CONFLICT: 'INVALID_RESUME',
+            FORM_RESUME_MISMATCH: 'INVALID_RESUME',
+            FORM_INTERRUPT_CONFLICT: 'INVALID_RESUME',
+            FORM_CLOSED: 'INVALID_RESUME',
+            FORM_RESUME_LIMIT: 'FORM_LIMIT',
+            FORM_NOT_FOUND: 'FORM_UNAVAILABLE',
+            RUN_LEASE_LOST: 'RUN_CANCELLED',
+            RUN_NOT_FOUND: 'RUN_CANCELLED',
+          };
+          throw new AgentError(
+            codes[error.code] ?? 'FORM_UNAVAILABLE',
+            '表单操作未能完成，请重新读取当前表单。',
+          );
+        }
         throw new AgentError('CHECKPOINT_UNAVAILABLE', '运行存储暂不可用，请确认检查点已初始化。');
       } finally {
-        if (locked && !discard) {
+        if (client && locked && !discard) {
           try {
             await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [
               `gard:qa-v1:${input.runId}`,
@@ -270,7 +293,7 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
             discard = true;
           }
         }
-        client.release(discard);
+        client?.release(discard);
       }
     },
     async close() {
