@@ -5,6 +5,7 @@ import {
   answerSourceSchema,
   runEventSchema,
   workflowRunSchema,
+  resumeFormSchema,
   type WorkflowRun,
 } from '@gard/contracts';
 import type { AgentEvent, WorkflowRepository } from '../agent/ports.js';
@@ -13,7 +14,7 @@ import { ConversationError, unauthenticated } from './conversation-repository.js
 
 const missing = () => new ConversationError(404, 'RUN_NOT_FOUND', '未找到该运行。');
 const columns =
-  'r.id, r.conversation_id AS "conversationId", r.user_message_id AS "userMessageId", r.status, r.created_at AS "createdAt", r.updated_at AS "updatedAt", r.error_code AS "errorCode", r.error_message AS "errorMessage", r.next_event_sequence - 1 AS "lastEventSequence"';
+  'r.id, r.conversation_id AS "conversationId", r.user_message_id AS "userMessageId", r.status, r.created_at AS "createdAt", r.updated_at AS "updatedAt", r.error_code AS "errorCode", r.error_message AS "errorMessage", r.next_event_sequence - 1 AS "lastEventSequence", r.interrupt_id AS "interruptId", (SELECT d.id FROM app.form_drafts d WHERE d.run_id = r.id) AS "formDraftId"';
 type RunRow = Omit<WorkflowRun, 'createdAt' | 'updatedAt'> & { createdAt: Date; updatedAt: Date };
 function run(row: RunRow): WorkflowRun {
   return workflowRunSchema.parse({
@@ -90,6 +91,10 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       "UPDATE app.workflow_runs SET status = 'failed', error_code = $2, error_message = $3, lease_token = NULL, lease_until = NULL, updated_at = GREATEST(updated_at, $4) WHERE id = $1",
       [id, code, message, now],
     );
+    await client.query(
+      "UPDATE app.form_drafts SET status = 'cancelled', updated_at = $2 WHERE run_id = $1 AND status IN ('collecting', 'ready')",
+      [id, now],
+    );
     await event(client, id, { type: 'run.failed', message, taskId: null }, now);
   }
   return {
@@ -105,7 +110,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         );
         if (!conversation.rows[0]) throw missing();
         const result = await client.query<RunRow>(
-          `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, r.created_at DESC, r.id DESC LIMIT 20`,
+          `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, r.created_at DESC, r.id DESC LIMIT 20`,
           [conversationId],
         );
         return result.rows.map(run);
@@ -143,10 +148,24 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
     cancel(digest, id, now) {
       return transaction(async (client) => {
         const current = await owned(client, digest, id, now, true);
-        if (!['queued', 'running'].includes(current.status)) return run(current);
+        if (!['queued', 'running', 'waiting_input'].includes(current.status)) return run(current);
+        const submitted = await client.query(
+          'SELECT c.id FROM app.consultations c JOIN app.form_drafts d ON d.id = c.draft_id WHERE d.run_id = $1',
+          [id],
+        );
+        if (submitted.rows[0])
+          throw new ConversationError(
+            409,
+            'ALREADY_SUBMITTED',
+            '咨询已提交，取消任务不能撤回已保存的预约。',
+          );
         await client.query(
           "UPDATE app.workflow_runs SET status = 'cancelled', lease_token = NULL, lease_until = NULL WHERE id = $1",
           [id],
+        );
+        await client.query(
+          "UPDATE app.form_drafts SET status = 'cancelled', updated_at = $2 WHERE run_id = $1 AND status IN ('collecting', 'ready')",
+          [id, now],
         );
         await event(
           client,
@@ -172,13 +191,14 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
             history: unknown;
             attempts: number;
             graphVersion: string;
+            pendingResume: unknown;
           }>(
-            'SELECT id, conversation_id AS "conversationId", input, history, attempts, graph_version AS "graphVersion" FROM app.workflow_runs WHERE status = \'queued\' OR (status = \'running\' AND lease_until <= $1) ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1',
+            'SELECT id, conversation_id AS "conversationId", input, history, attempts, graph_version AS "graphVersion", pending_resume AS "pendingResume" FROM app.workflow_runs WHERE status = \'queued\' OR (status = \'running\' AND lease_until <= $1) ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1',
             [now],
           );
           const row = result.rows[0];
           if (!row) return null;
-          if (row.attempts >= 3 || row.graphVersion !== 'qa-v1') {
+          if (row.attempts >= 3 || !['qa-v1', 'agent-v2'].includes(row.graphVersion)) {
             await failed(
               client,
               row.id,
@@ -226,6 +246,8 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
             history: history.data,
             leaseToken: token,
             attempt: row.attempts + 1,
+            graphVersion: row.graphVersion as 'qa-v1' | 'agent-v2',
+            resume: row.pendingResume == null ? null : resumeFormSchema.parse(row.pendingResume),
           };
         }
         return null;

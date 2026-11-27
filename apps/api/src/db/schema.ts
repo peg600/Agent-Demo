@@ -73,12 +73,13 @@ export const messages = appSchema.table(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     runId: uuid('run_id').references((): AnyPgColumn => workflowRuns.id, { onDelete: 'set null' }),
     sources: jsonb('sources').notNull().default([]),
+    outputKey: text('output_key').notNull().default('final'),
   },
   (t) => [
     uniqueIndex('messages_conversation_client_idx').on(t.conversationId, t.clientMessageId),
     uniqueIndex('messages_conversation_sequence_idx').on(t.conversationId, t.sequence),
-    uniqueIndex('messages_assistant_run_idx')
-      .on(t.runId)
+    uniqueIndex('messages_assistant_run_output_idx')
+      .on(t.runId, t.outputKey)
       .where(sql`${t.role} = 'assistant'`),
     check('messages_sequence', sql`${t.sequence} > 0`),
     check('messages_role', sql`${t.role} in ('user', 'assistant', 'system')`),
@@ -98,7 +99,10 @@ export const workflowRuns = appSchema.table(
     status: text('status').notNull().default('queued'),
     input: text('input').notNull(),
     history: jsonb('history').notNull().default([]),
-    graphVersion: text('graph_version').notNull().default('qa-v1'),
+    graphVersion: text('graph_version').notNull().default('agent-v2'),
+    interruptId: text('interrupt_id'),
+    pendingResume: jsonb('pending_resume'),
+    resumeCount: integer('resume_count').notNull().default(0),
     leaseToken: uuid('lease_token'),
     leaseUntil: timestamp('lease_until', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
@@ -117,9 +121,79 @@ export const workflowRuns = appSchema.table(
     index('workflow_runs_conversation_idx').on(t.conversationId, t.createdAt),
     check(
       'workflow_runs_status',
-      sql`${t.status} in ('queued', 'running', 'completed', 'failed', 'cancelled')`,
+      sql`${t.status} in ('queued', 'running', 'waiting_input', 'completed', 'failed', 'cancelled')`,
     ),
     check('workflow_runs_counts', sql`${t.attempts} >= 0 AND ${t.nextEventSequence} > 0`),
+  ],
+);
+
+export const formDrafts = appSchema.table(
+  'form_drafts',
+  {
+    id: uuid('id').primaryKey(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => workflowRuns.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    fields: jsonb('fields').notNull(),
+    version: integer('version').notNull().default(1),
+    confirmedVersion: integer('confirmed_version'),
+    status: text('status').notNull().default('collecting'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('form_drafts_run_idx').on(t.runId),
+    uniqueIndex('form_drafts_open_conversation_idx')
+      .on(t.conversationId)
+      .where(sql`${t.status} in ('collecting', 'ready')`),
+    check(
+      'form_drafts_status',
+      sql`${t.status} in ('collecting', 'ready', 'submitted', 'cancelled')`,
+    ),
+    check(
+      'form_drafts_version',
+      sql`${t.version} > 0 AND (${t.confirmedVersion} IS NULL OR ${t.confirmedVersion} = ${t.version})`,
+    ),
+  ],
+);
+
+export const consultations = appSchema.table(
+  'consultations',
+  {
+    id: uuid('id').primaryKey(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => formDrafts.id, { onDelete: 'restrict' }),
+    reference: text('reference').notNull(),
+    fields: jsonb('fields').notNull(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('consultations_draft_idx').on(t.draftId),
+    uniqueIndex('consultations_reference_idx').on(t.reference),
+  ],
+);
+
+export const idempotencyRequests = appSchema.table(
+  'idempotency_requests',
+  {
+    id: uuid('id').primaryKey(),
+    visitorId: uuid('visitor_id')
+      .notNull()
+      .references(() => visitors.id, { onDelete: 'cascade' }),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => workflowRuns.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    requestId: text('request_id').notNull(),
+    requestHash: text('request_hash').notNull(),
+    result: jsonb('result').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('idempotency_requests_scope_idx').on(t.visitorId, t.runId, t.scope, t.requestId),
   ],
 );
 
