@@ -8,7 +8,14 @@ export const answerSourceSchema = z.object({
   version: z.string().max(100),
   excerpt: z.string().max(2000),
 });
-export const runStatusSchema = z.enum(['queued', 'running', 'completed', 'failed', 'cancelled']);
+export const runStatusSchema = z.enum([
+  'queued',
+  'running',
+  'waiting_input',
+  'completed',
+  'failed',
+  'cancelled',
+]);
 export const workflowRunSchema = z.object({
   id: z.uuid(),
   conversationId: z.uuid(),
@@ -19,6 +26,8 @@ export const workflowRunSchema = z.object({
   errorCode: z.string().nullable(),
   errorMessage: z.string().nullable(),
   lastEventSequence: z.number().int().nonnegative(),
+  interruptId: z.string().nullable().default(null),
+  formDraftId: z.uuid().nullable().optional(),
 });
 export const runEventTypeSchema = z.enum([
   'run.started',
@@ -30,6 +39,8 @@ export const runEventTypeSchema = z.enum([
   'run.completed',
   'run.failed',
   'run.cancelled',
+  'form.updated',
+  'run.waiting_input',
 ]);
 export const runEventSchema = z.object({
   id: z.uuid(),
@@ -41,6 +52,10 @@ export const runEventSchema = z.object({
   createdAt: z.iso.datetime({ offset: true }),
 });
 export const workflowRunResponseSchema = z.object({ data: workflowRunSchema });
+export const resumeRunResponseSchema = z.object({
+  data: workflowRunSchema,
+  duplicate: z.boolean(),
+});
 export const workflowRunsResponseSchema = z.object({ data: z.array(workflowRunSchema) });
 export const runEventsQuerySchema = z
   .object({ after: z.coerce.number().int().min(0).max(2147483647).default(0) })
