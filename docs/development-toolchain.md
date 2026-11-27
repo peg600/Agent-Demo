@@ -1,6 +1,6 @@
 # 前后端基础开发环境
 
-基础库由TASK-003 r1准备。TASK-006添加拍卖目录，TASK-007增加会话历史，TASK-008实现知识问答、只读Agent工作流、运行/SSE与引用。使用方法见 [拍卖目录](auction-catalog.md)、[会话模块](conversations.md)、[知识问答与工作流](knowledge-workflow.md)；真实外部联调、表单与完整观测仍待完成。
+基础库由TASK-003 r1准备。TASK-006添加拍卖目录，TASK-007增加会话历史，TASK-008实现知识问答、只读Agent工作流、运行/SSE与引用，TASK-009增加表单、确认提交和中断恢复。使用方法见 [拍卖目录](auction-catalog.md)、[会话模块](conversations.md)、[知识问答与工作流](knowledge-workflow.md)、[表单与恢复](conversation-forms.md)；真实外部联调与完整观测仍待完成。
 
 ## Workspace
 

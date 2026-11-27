@@ -1,16 +1,16 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本：8。更新日期：2026-11-27。关联 DEC-001 至 DEC-009、TASK-008 r1。
+文档版本：9。更新日期：2026-11-27。关联 DEC-001 至 DEC-010、TASK-009 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
 ## 当前实现与设计边界
 
-已有协作文档、环境模板、Docker基础设施、拍卖目录、匿名会话与消息历史。TASK-008增加知识检索/结构化模型适配器、LangGraph只读任务工作流、PostgresSaver检查点、持久化运行与事件、SSE、前端运行状态和引用。当前代码可以将消息排队并生成助手回答，但真实数据库迁移、种子、模型/RAGFlow与浏览器联调尚未执行；本轮未启动业务容器。表单interrupt/resume、咨询提交及Langfuse追踪仍待实现。见 [知识问答与工作流](knowledge-workflow.md)、[会话模块](conversations.md)、[拍卖目录模块](auction-catalog.md)，实际验证状态见result.md。
+已有协作文档、环境模板、Docker基础设施、拍卖目录、匿名会话与消息历史。TASK-008增加知识检索/结构化模型适配器、LangGraph只读任务工作流、PostgresSaver检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009增加对话式咨询表单、显式同意与确认、幂等提交、interrupt/resume和前端续填面板。真实数据库迁移、种子、模型/RAGFlow与浏览器联调尚未执行；本轮未启动业务容器。Langfuse追踪仍待实现。见 [表单与恢复](conversation-forms.md)、[知识问答与工作流](knowledge-workflow.md)、[会话模块](conversations.md)、[拍卖目录模块](auction-catalog.md)，实际验证状态见result.md。
 
 用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop；前后端和自有容器配置集中在本仓库。模型通过 OpenAI API 调用，密钥稍后配置。
 
-工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。单API进程调度持久化运行表，不增加独立队列或多Agent自主协作。
+工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。单API进程调度持久化运行表，不增加独立队列或多Agent自主协作。
 
 ## 本地拓扑
 
@@ -72,7 +72,7 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 
 输入鉴权 → 结构化拆解 → 程序校验任务依赖 DAG → 调度就绪任务 → 工具调用或表单追问 → 汇总回答和引用。
 
-规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。当前任务类型为知识问答、拍场查询、澄清；咨询收集留到表单阶段。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，按拓扑顺序串行执行。当前汇总按顺序拼接各任务结果，不额外让模型改写引用。
+规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。agent-v2任务类型为知识问答、拍场查询、澄清、咨询收集；每次最多一个咨询任务。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，按拓扑顺序串行执行。当前汇总按顺序拼接各任务结果，不额外让模型改写引用；首次表单追问同时展示已完成问答及来源。
 
 每次运行最多 8 次工具调用，含重试；只读工具默认超时 15 秒，模型 60 秒。可恢复网络错误最多退避重试一次；鉴权、余额不足、无效参数、业务拒绝不循环重试。运行总预算、图递归上限和取消检查由程序执行。
 
@@ -86,12 +86,12 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | --- | --- |
 | `visitors`、`visitor_sessions`（已定义） | 服务端访问者、令牌HMAC摘要、固定30天过期时间 |
 | `conversations`（已定义） | `id`、`visitor_id`归属、标题、时间、消息数量、下一消息序号；同访客client_conversation_id唯一 |
-| `messages`（已定义） | 会话、角色、内容、序号、run_id、sources；同会话client_message_id及sequence唯一，每run最终assistant消息唯一 |
-| `workflow_runs`（已定义） | 归属会话、原消息、输入/历史快照、状态、图版本、租约令牌/期限、重试次数、错误；运行ID即graph thread ID |
+| `messages`（已定义） | 会话、角色、内容、序号、run_id、sources、output_key；同会话client_message_id及sequence唯一，每run/output_key的assistant消息唯一 |
+| `workflow_runs`（已定义） | 归属会话、原消息、输入/历史快照、状态、图版本、租约令牌/期限、重试次数、错误、interrupt_id、pending_resume和resume_count；运行ID即graph thread ID |
 | `run_events`（已定义） | 事件类型、文本、taskId及时间；`(run_id, seq)`唯一 |
-| `form_drafts` | 归属、结构化字段、缺项、版本、确认版本、状态 |
-| `consultations` | `draft_id` 唯一、回执、提交时间 |
-| `idempotency_requests` | 归属、操作、稳定 key、请求摘要、完整结果；唯一约束 |
+| `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
+| `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
+| `idempotency_requests`（已定义） | 访客/run/操作/requestId唯一、请求摘要、完整结果 |
 | `auction_events`（已定义） | 演示拍卖会、城市、场馆、地址、预展/拍卖起止时间、来源说明 |
 | `auctions`（已定义） | 演示拍场、event_id外键、类别、厅名、起止时间、拍品数；状态按查询时间计算 |
 | `knowledge_sources`（规划） | 当前以knowledge/sources.local.json承载同类来源映射，含dataset/document ID、URL、标题、版本、有效期和审核状态；数据库管理阶段再迁移 |
@@ -108,11 +108,11 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 
 每个会话可有多条工作流，初版最多一个待完成表单。表单暂停期间插问须知，创建另一个只读工作流，保留原运行和草稿；回答后提示继续。明确继续才恢复原流程。无法区分补字段、修改、取消和新问题时追问，不将所有消息直接传给 resume。
 
-已实现：每个会话最多一个queued/running任务；后台扫描过期租约并按检查点恢复，最多3次领取，qa-v1图版本；120秒租约、20秒续期、270秒单次总时限。状态写入受租约令牌保护；同run检查点另有advisory lock；助手消息及答案/终态事件同事务提交。取消先保存终态，后台在续租/事件边界发现失效并中止，不能撤回已发出的模型请求。表单阶段将另行增加interrupt ID、草稿版本和恢复请求去重；不能把当前只读任务恢复等同于表单恢复。
+已实现：每个会话最多一个queued/running任务；waiting_input释放活动名额，但每会话最多一个开放草稿。后台扫描过期租约并按检查点恢复，每次执行最多3次领取；120秒租约、20秒续期、270秒单次总时限。新运行使用agent-v2，旧qa-v1保持原图。恢复绑定原生interrupt ID、草稿版本和requestId，每次合法续填重置领取次数，最多50次续填；检查点记录已消费请求，旧输入不进入下一次中断。状态写入受租约令牌保护；同run检查点另有advisory lock；助手消息及答案/终态事件同事务提交，追问按run和output_key去重。发布或检查点故障保留可接管租约。取消未提交草稿会关闭流程；已提交返回冲突，不能撤回已发出的模型请求或已保存咨询。
 
 ## API 和 SSE
 
-已实现的拍卖目录GET接口见 [目录接口文档](auction-catalog.md)，只读公开演示数据不需要匿名会话。会话接口见 [会话模块](conversations.md)，运行及SSE见 [工作流模块](knowledge-workflow.md)。下表resume与health/ready仍是后续设计。
+已实现的拍卖目录GET接口见 [目录接口文档](auction-catalog.md)，只读公开演示数据不需要匿名会话。会话接口见 [会话模块](conversations.md)，运行及SSE见 [工作流模块](knowledge-workflow.md)，表单见 [表单与恢复](conversation-forms.md)。下表health/ready仍是后续设计。
 
 | 方法及路径 | 行为 |
 | --- | --- |
@@ -123,14 +123,15 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | `POST /api/conversations/:id/messages` | 保存消息与运行返回202/runId；幂等重试返回200，同会话已有活动运行则409；旧存档不自动补跑 |
 | `GET /api/conversations/:id/runs` | 最近20个运行，活动任务优先 |
 | `GET /api/runs/:id/events` | SSE，支持 Last-Event-ID 及 after 游标 |
-| `GET /api/runs/:id` | 状态、固定错误文案与最后事件序号，当前没有表单草稿 |
+| `GET /api/runs/:id` | 状态、固定错误文案、最后事件序号、interruptId和formDraftId |
+| `GET /api/runs/:id/form` | 草稿、缺项、版本及回执 |
 | `POST /api/runs/:id/resume` | 请求 ID、interrupt ID、草稿版本和输入 |
 | `POST /api/runs/:id/cancel` | 停止后续执行 |
 | `GET /health/live`、`GET /health/ready` | 存活、数据库及必需配置准备状态 |
 
 Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin；开发监听 loopback。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
 
-当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端序号去重，断线按游标补发，约15秒心跳；断线不取消后台运行。form.updated/run.waiting_input属于后续表单设计。
+当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source、form.updated、run.waiting_input及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端序号去重，断线按游标补发，约15秒心跳；断线不取消后台运行。暂停时保存追问及等待事件，页面刷新历史和草稿，明确续填后重新连接运行。
 
 ## RAGFlow 检索与重排
 

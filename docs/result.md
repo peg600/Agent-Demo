@@ -1,48 +1,54 @@
-# 知识库问答与 Agent 工作流实施结果
+# 对话式表单、确认提交与中断恢复实施结果
 
-TASK-008 r1，待验收，2026-11-27。对应DEC-009、架构8。TASK-007任务与结果归档至history/TASK-007/r1-01-*，保留原待验收状态。
+TASK-009 r1，待验收，2026-11-27。对应DEC-010、架构9，源码基线c2ba167。TASK-008任务及结果已归档至history/TASK-008/r1-01-*，保留原待验收状态。
 
-## 推送与提交
+## 推送与模块提交
 
-本轮开始先执行git push origin main，TASK-007的4个提交已推送，远程截止8147896。本轮新增模块提交先本地保存：
+本轮开始执行 `git push origin main`，此前6个提交已推送，远程由8147896推进至c2ba167。本轮新增提交先本地保存，未push。
 
 | 提交 | 模块 |
 | --- | --- |
-| 330dcfb | 工作流状态/事件/知识引用共享契约及任务记录 |
-| a77d447 | 工作流运行、事件、幂等消息、租约状态与0002迁移 |
-| 3fc1eb5 | RAGFlow/OpenAI、知识与拍场工具、LangGraph检查点、演示知识资料 |
-| 0102127 | 后台调度、运行/取消接口、SSE与HTTP/执行器测试 |
-| ef68266 | 前端执行状态、取消、重连、知识引用与解析/竞态测试 |
+| 2584603 | 共享表单/回执/恢复契约及执行端口 |
+| b1efb0c | 草稿、幂等回执、恢复请求、仓储与0003迁移 |
+| de3d25f | agent-v2表单规划、候选提取、原生中断与恢复 |
+| 98fd078 | 草稿/续填接口、等待状态调度与HTTP测试 |
+| bd6a4a3 | 前端续填、拍场选择、明确确认、回执和恢复交互 |
 
-最后交接提交保存本结果、任务状态、架构及使用说明，完整提交号以git log为准。本轮新增提交未push。
+最后一个文档提交保存本结果、架构、任务、决策与使用说明，完整提交号以git log为准。
 
-## 实际实现
+## 实际修改与行为
 
-- 共享contracts新增运行状态、事件、来源；消息增加runId/sources。新消息与queued运行同事务保存返回202；同请求ID重试沿用同run，旧存档不自动创建任务；每会话最多一个活动运行。
-- 新增workflow_runs/run_events及messages扩展迁移。运行领取采用行锁、120秒租约与独立令牌，20秒续期，270秒总时限，最多3次崩溃接管；旧租约不能发布结果。助手消息、答案事件、来源及完成状态一次事务提交。
-- OpenAI结构化规划最多5项，校验任务ID/依赖/日期与无环顺序；最多8次工具尝试，包含重试和恢复保守计费。只开放知识、拍场和澄清任务。知识库使用RAGFlow检索，应用层模型重排、有效来源过滤和引用ID校验；缺少证据不编造知识答案。
-- LangGraph真实StateGraph与PostgresSaver集成，runId作为thread_id。已完成检查点直接复用final，未完成节点恢复；PG advisory lock避免旧执行器与接管者同时写同thread。新增db:checkpoints命令但未执行。
-- 运行详情、最近运行、取消与SSE接口复用cookie归属和Origin检查，支持Last-Event-ID/after补发。SSE约15秒心跳；客户端断线不取消任务。answer.delta是验证完成后的交付事件，不是逐token输出。
-- 前端支持执行进度、取消、有限退避重连、终态历史合并、纯文本回答和安全来源链接；切换会话取消页面请求但不取消后台任务，401要求显式重新建立身份。
-- 新增knowledge/demo-consultation.md虚构资料与默认未审核来源样例。KNOWLEDGE_SOURCES_PATH读取本地映射，sources.local.json被忽略；不自动上传文档或冒充官网规则。
+- `packages/contracts/src/forms.ts`、`workflows.ts` 和 API `agent/ports.ts` 定义字段、版本、明确确认、回执、waiting_input、中断标识和表单定位信息。
+- `apps/api/src/db/schema.ts`、`drizzle/0003_form_consultations.sql` 及元数据新增form_drafts、consultations、idempotency_requests，扩展运行中断/续填字段和助手消息output_key。迁移只生成，未执行。
+- `repositories/form-repository.ts` 实现归属/租约/版本检查、草稿校验、恢复请求去重、事务提交和唯一回执。模型不能替用户同意；首次提交必须对应持久化的明确确认。修改增加版本，提交后崩溃重放复用原回执。已提交咨询不能通过取消假装撤回。
+- `repositories/workflow-repository.ts` 支持等待状态、草稿定位、旧qa-v1及新agent-v2调度、取消和失败时关闭未提交草稿。暂停释放活动运行名额，插问不会覆盖原草稿。
+- `agent/form-engine.ts`、`form-planner.ts` 和 `tools/form-fields.ts` 实现咨询任务、候选提取、缺项追问、独立interrupt等待、应用修改、确认提交。首次追问展示之前已完成的问答和来源。已消费requestId进入检查点，防止旧pending输入用于下一轮中断；每次合法续填重新计算崩溃领取预算，最多50次续填。
+- `agent/engine.ts` 保留qa-v1原图与检查点锁；`worker.ts` 将图暂停持久化为等待状态，发布/检查点故障保留可接管租约。普通节点失败使用固定错误文案，不输出联系方式或原始服务错误。
+- `routes/conversations.ts`、`app.ts` 接入GET草稿和POST续填/确认接口，沿用访客cookie与写接口Origin检查。新恢复请求202，幂等重试200，版本/状态冲突409，字段校验422。
+- `apps/web/src/components/ConsultationForm.vue`、`composables/useConsultationForm.ts` 和会话/运行composable、ChatView集成表单草稿、自然语言续填、拍场选择、勾选同意、保存版本、摘要、确认提交、取消和回执展示。普通聊天不会自动续填；旧请求隔离，未保存修改时禁止确认，刷新时读取已有草稿。
+- 更新README、architecture、decisions、task、conversations、knowledge-workflow、development-toolchain、implementation-plan及新增conversation-forms说明。本轮未修改Docker、模型供应商或凭据配置。
 
-关键文件：apps/api/src/agent、adapters、tools、repositories/workflow-repository.ts、routes/run-stream.ts；apps/web/src/composables/useWorkflow.ts、runEvents.ts与ChatView.vue。完整配置与行为见knowledge-workflow.md。
+## 验证证据
 
-## 检查与修正证据
+| 检查 | 结果 |
+| --- | --- |
+| `corepack pnpm test` | 15个文件、105项测试通过 |
+| `corepack pnpm typecheck` | 全workspace通过 |
+| `corepack pnpm lint` | 首次发现测试未使用变量；修复后通过 |
+| `corepack pnpm build` | 全workspace通过，前端159模块 |
+| `corepack pnpm format:check` | 通过 |
+| `git diff --check` | 通过 |
+| 修复后的定向复验 | forms.test.ts的5项测试、API类型检查、该文件格式检查通过 |
+| 独立安全审查 | 未发现阻断问题；检查归属、同意/确认、租约、幂等、恢复、取消与前端竞态 |
 
-- corepack pnpm test：11个文件、63项测试通过。包含原会话回归、真实LangGraph+MemorySaver恢复/取消/预算、来源与引用校验、模拟数据库事务边界、worker fencing、HTTP/SSE归属/游标以及前端重连/竞态。
-- corepack pnpm typecheck、lint、build：通过；Web构建154模块。
-- corepack pnpm format:check：最终通过；中间worker格式问题已修正。
-- git diff --check：通过。
-- 独立安全审查未发现本地loopback范围内的阻塞问题。审查发现并修复：引擎与事务层重复发布答案事件；崩溃重放未增加工具预算；锁查询尚未结束时取消可能提前归还连接。新增3项mock PG锁生命周期测试验证等待查询settle、失败销毁和解锁顺序。
-- 整合时修正可选clock的类型和测试tuple空值访问。没有安装新依赖，没有改动Git身份配置，没有提交真实.env、容器data或本地来源映射。
+测试包含真实LangGraph配MemorySaver的多轮中断、旧pending恢复、提交后检查点前崩溃重放、旧qa兼容；模拟SQL事务分支、版本冲突与提交去重；Fastify注入鉴权/Origin/状态码；前端模拟请求的续填、重试、会话切换及旧读取隔离。
 
-## 差异与未执行
+未运行真实PostgreSQL、模型、RAGFlow、Langfuse、Docker或浏览器联调；未执行db:migrate、db:seed、db:checkpoints。模拟SQL不能证明真实锁/唯一约束和迁移行为，composable测试不能替代按钮/选择框实际交互验收。
 
-实现范围为M2/M3，未包含M4表单interrupt/resume、咨询提交或M5完整Langfuse追踪。来源元数据当前使用本地JSON清单，原knowledge_sources数据库表留待管理阶段；状态记录和理由见DEC-009。答案按子任务顺序拼接，避免额外模型汇总改写证据。
+## 方案差异与剩余问题
 
-未启动Docker、执行db:migrate/db:seed/db:checkpoints、上传或解析知识文档、连接真实PostgreSQL/OpenAI/RAGFlow/Langfuse、运行Playwright或浏览器联调。内存检查点、模拟SQL驱动和HTTP替身均不证明真实数据库并发与外部协议已通过。后续需按knowledge-workflow.md完成环境配置、迁移、检查点初始化和端到端验收。
+本轮在既定M4范围内实施，没有替换技术栈或新增外部服务。新agent-v2独立于旧qa-v1，以免改变已有检查点语义；这是兼容性实现细节。表单写入与检查点仍为不同事务，通过租约、唯一约束、请求去重和回执重放处理崩溃间隙。
 
-取消会先保存终态，后台在下一续租/事件边界停止，不能撤回已经发出的模型请求或费用。引用ID校验不能证明语义完全忠实，仍需真实问题集检索和回答质量评估。
+后续联调需配置环境变量，应用0000–0003迁移、准备演示目录和检查点，再验证真实模型提取、刷新/进程重启、并发续填、唯一回执、来源展示及两访客隔离。拍场必须尚未结束，过期演示种子需先更新。Langfuse完整追踪与正式身份体系仍未实现。
 
-未向Work实际同步，不宣称Work已收到交接。任务保持待验收。
+本地咨询回执不代表中国嘉德受理预约。未向Work自动同步文档；交接以本仓库文件为准。

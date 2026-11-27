@@ -3,7 +3,7 @@ An AI Customer Support Agent Demo
 
 嘉德智能客服 Agent 的 Windows 本地演示项目，目标包括参拍须知问答、拍场查询推荐、对话表单、多问题拆解及中断恢复。业务使用虚构资料，不连接真实拍卖生产系统。
 
-技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker，模型使用 OpenAI API。当前已有拍卖目录、匿名会话、知识问答与只读Agent工作流、运行状态及引用展示的前后端代码。数据库、模型、RAGFlow与浏览器联调仍待执行；表单和完整观测尚未实现。
+技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker，模型使用 OpenAI API。当前已有拍卖目录、匿名会话、知识问答与Agent工作流、运行状态、引用展示，以及对话式咨询表单、确认提交和中断恢复的前后端代码。数据库、模型、RAGFlow与浏览器联调仍待执行；完整观测尚未实现。表单操作与接口见 [表单与恢复](docs/conversation-forms.md)。
 
 ## 开发入口
 
