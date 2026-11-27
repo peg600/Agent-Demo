@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWorkflow } from './useWorkflow.js';
+import { useConsultationForm } from './useConsultationForm.js';
 import {
   conversationDetailResponseSchema,
   conversationIdSchema,
@@ -73,7 +74,16 @@ export function useConversations() {
   const drafts = new Map<string, Draft>();
   const jobs = new Map<string, Job>();
   let pendingConversationId: string | null = null;
-  const workflow = useWorkflow({ onUnauthorized: clearIdentity, onTerminal: refreshHistory });
+  const workflow = useWorkflow({
+    onUnauthorized: clearIdentity,
+    onTerminal: refreshHistory,
+    onRuns: (runs) => consultation.load(selectedId.value, runs),
+  });
+  const consultation = useConsultationForm({
+    isBusy: () => workflow.busy.value || sending.value,
+    onUnauthorized: clearIdentity,
+    onAccepted: (id, runId) => workflow.load(id, runId),
+  });
 
   function cancel(key: string) {
     const job = jobs.get(key);
@@ -126,6 +136,7 @@ export function useConversations() {
   }
   function resetDetail() {
     workflow.reset();
+    consultation.reset();
     conversation.value = null;
     messages.value = [];
     beforeSequence.value = null;
@@ -386,6 +397,7 @@ export function useConversations() {
   onBeforeUnmount(() => {
     for (const key of jobs.keys()) cancel(key);
     workflow.reset();
+    consultation.reset();
     drafts.clear();
   });
   void loadList(1);
@@ -425,5 +437,6 @@ export function useConversations() {
     sendMessage,
     refreshHistory,
     workflow,
+    consultation,
   };
 }

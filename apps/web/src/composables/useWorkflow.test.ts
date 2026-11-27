@@ -16,6 +16,7 @@ function run(conversationId: string, status: WorkflowRun['status']): WorkflowRun
     errorCode: null,
     errorMessage: null,
     lastEventSequence: 0,
+    interruptId: null,
   };
 }
 const json = (data: unknown) =>
@@ -23,6 +24,24 @@ const json = (data: unknown) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('workflow lifecycle without external services', () => {
+  it('pauses without blocking independent questions and reports the waiting run', async () => {
+    const waiting = { ...run(conversationA, 'waiting_input'), interruptId: 'interrupt-1' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json([waiting])),
+    );
+    const onRuns = vi.fn(async () => {});
+    const state = useWorkflow({
+      onUnauthorized: vi.fn(),
+      onTerminal: vi.fn(async () => {}),
+      onRuns,
+    });
+    await state.load(conversationA);
+    expect(state.busy.value).toBe(false);
+    expect(state.connection.value).toBe('idle');
+    expect(onRuns).toHaveBeenCalledWith([waiting]);
+    state.reset();
+  });
   it('ignores a late result from a previously selected conversation', async () => {
     let release!: (value: Response) => void;
     vi.stubGlobal(

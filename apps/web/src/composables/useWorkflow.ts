@@ -14,8 +14,13 @@ class WorkflowRequestError extends Error {
 }
 const terminal = (run: WorkflowRun) => !['queued', 'running'].includes(run.status);
 
-export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Promise<void> }) {
+export function useWorkflow(options: {
+  onUnauthorized(): void;
+  onTerminal(): Promise<void>;
+  onRuns?(runs: WorkflowRun[]): Promise<void>;
+}) {
   const run = shallowRef<WorkflowRun | null>(null);
+  const runs = shallowRef<WorkflowRun[]>([]);
   const events = shallowRef<RunEvent[]>([]);
   const partialAnswer = ref('');
   const loading = ref(false);
@@ -38,6 +43,7 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
     lifecycle.abort();
     lifecycle = new AbortController();
     run.value = null;
+    runs.value = [];
     events.value = [];
     partialAnswer.value = '';
     loading.value = false;
@@ -82,6 +88,10 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
     if (!valid(version)) return;
     connection.value = 'idle';
     partialAnswer.value = '';
+    if (run.value)
+      runs.value = [run.value, ...runs.value.filter((item) => item.id !== run.value?.id)];
+    await options.onRuns?.(runs.value);
+    if (!valid(version)) return;
     await options.onTerminal();
   }
   async function delay(ms: number, signal: AbortSignal) {
@@ -132,7 +142,12 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
           events.value = [...events.value, event].slice(-80);
           if (event.type === 'answer.delta')
             partialAnswer.value = (partialAnswer.value + (event.message ?? '')).slice(0, 20000);
-          if (['run.completed', 'run.failed', 'run.cancelled'].includes(event.type)) return;
+          if (
+            ['run.completed', 'run.failed', 'run.cancelled', 'run.waiting_input'].includes(
+              event.type,
+            )
+          )
+            return;
         }
       }
     } finally {
@@ -193,6 +208,7 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
         signal,
       );
       if (!valid(version)) return;
+      runs.value = result.data;
       run.value =
         result.data.find((item) => !terminal(item)) ??
         result.data.find((item) => item.id === preferredRunId) ??
@@ -200,7 +216,10 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
         null;
       if (run.value) {
         if (terminal(run.value)) await refreshTerminal(version);
-        else void follow(version);
+        else {
+          await options.onRuns?.(runs.value);
+          if (valid(version)) void follow(version);
+        }
       }
     } catch (cause) {
       report(cause, version);
@@ -213,7 +232,12 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
     await load(conversationId, run.value?.id);
   }
   async function cancelRun() {
-    if (!run.value || terminal(run.value) || cancelling.value) return;
+    if (
+      !run.value ||
+      !['queued', 'running', 'waiting_input'].includes(run.value.status) ||
+      cancelling.value
+    )
+      return;
     const version = generation;
     const id = run.value.id;
     cancelling.value = true;
@@ -242,6 +266,7 @@ export function useWorkflow(options: { onUnauthorized(): void; onTerminal(): Pro
   }
   return {
     run,
+    runs,
     events,
     partialAnswer,
     loading,

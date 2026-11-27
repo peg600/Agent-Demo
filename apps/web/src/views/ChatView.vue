@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useConversations } from '../composables/useConversations.js';
 import { formatDate, safeSourceUrl } from '../composables/useCatalogue.js';
+import ConsultationForm from '../components/ConsultationForm.vue';
 
 const {
   selectedId,
@@ -39,6 +40,7 @@ const {
   sendMessage,
   refreshHistory,
   workflow,
+  consultation,
 } = useConversations();
 
 const {
@@ -58,7 +60,19 @@ const statusLabels = {
   completed: '已完成',
   failed: '未完成',
   cancelled: '已取消',
+  waiting_input: '等待补充或确认表单',
 };
+const {
+  draft: formDraft,
+  editable: formEditable,
+  loading: formLoading,
+  submitting: formSubmitting,
+  error: formError,
+  notice: formNotice,
+  resume: resumeForm,
+  cancel: cancelForm,
+  refresh: refreshForm,
+} = consultation;
 const steps = computed(() =>
   runEvents.value.filter((event) =>
     ['plan.ready', 'task.started', 'task.completed'].includes(event.type),
@@ -75,7 +89,7 @@ function onInput(event: Event) {
     <header class="chat-intro">
       <p class="eyebrow">嘉德智能客服 · 本地开发</p>
       <h1>客服会话</h1>
-      <p>查询参拍演示知识与拍场信息，查看回答来源，也可以随时回看历史。</p>
+      <p>查询参拍演示知识与拍场，填写咨询预约并确认提交，也可以随时回看历史。</p>
     </header>
 
     <section v-if="identityRequired" class="identity-panel" aria-labelledby="identity-heading">
@@ -257,12 +271,32 @@ function onInput(event: Event) {
               <p>{{ partialAnswer }}</p>
             </div>
           </section>
+          <ConsultationForm
+            v-if="formDraft"
+            :draft="formDraft"
+            :editable="formEditable"
+            :busy="runBusy || sending || formLoading"
+            :submitting="formSubmitting"
+            :error="formError"
+            :notice="formNotice"
+            @update="resumeForm"
+            @confirm="resumeForm"
+            @cancel="cancelForm"
+            @refresh="refreshForm"
+          />
+          <div v-else-if="formError" class="workflow-panel chat-error" role="alert">
+            <p>{{ formError }}</p>
+            <button class="secondary" @click="reconnect">重新读取表单</button>
+          </div>
           <form class="message-composer" @submit.prevent="sendMessage">
             <div v-if="historyRefreshError" class="chat-error" role="alert">
               <p>最新历史读取失败，回答可能已保存。{{ historyRefreshError }}</p>
               <button type="button" class="secondary" @click="refreshHistory">重新读取历史</button>
             </div>
             <label for="chat-content">咨询内容</label>
+            <p v-if="formDraft && formEditable" class="muted">
+              此处用于另问问题，不会自动修改预约。继续填表请使用上方“补充表单信息”。
+            </p>
             <textarea
               id="chat-content"
               :value="draft"
