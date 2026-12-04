@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="760" viewBox="0 0 1300 760" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a7f74"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b28450"/>
+    </marker>
+  </defs>
+  <rect width="1300" height="760" fill="#ffffff"/>
+
+  <text x="40" y="38" font-size="19" font-weight="600" fill="#2f2a26">agent-v2 工作流：规划 → 分支执行 → 表单中断 / 恢复 → 提交</text>
+  <text x="40" y="62" font-size="12" fill="#7a6f66">实线 = 主路径；虚线 = 回边 / 重试；form_wait 是 interrupt() 挂起点，恢复时节点会重入</text>
+
+  <!-- edges -->
+  <path d="M110,134 V170" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M130,234 V280" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M215,290 H280 V132 H330" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M215,310 H290 V282 H330" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M100,364 V640 H1210 V314" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M490,132 H560" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M640,100 C600,56 450,56 410,100" stroke="#b28450" stroke-width="1.3" stroke-dasharray="5 4" fill="none" marker-end="url(#ao)"/>
+  <path d="M600,164 V200 H240 V350 H215" stroke="#b28450" stroke-width="1.3" stroke-dasharray="5 4" fill="none" marker-end="url(#ao)"/>
+  <path d="M520,282 H580" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M770,282 H810 V249 H850" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M935,278 V330" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M850,359 H800 V300 H770" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M675,314 V469 H850" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M850,455 H810 V560 H260 V364 H215" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M900,440 V410 H740 V314" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+  <path d="M1155,314 V380" stroke="#8a7f74" stroke-width="1.4" fill="none" marker-end="url(#a)"/>
+
+  <!-- edge labels -->
+  <text x="250" y="124" font-size="10.5" fill="#7a6f66">普通任务</text>
+  <text x="222" y="302" font-size="10.5" fill="#7a6f66">consultation</text>
+  <text x="700" y="632" font-size="10.5" text-anchor="middle" fill="#7a6f66">任务耗尽</text>
+  <text x="525" y="50" font-size="10.5" text-anchor="middle" fill="#a06a3a">retry（可恢复错误最多 1 次）</text>
+  <text x="250" y="192" font-size="10.5" fill="#a06a3a">下一任务</text>
+  <text x="800" y="240" font-size="10.5" text-anchor="middle" fill="#7a6f66">update</text>
+  <text x="690" y="392" font-size="10.5" fill="#7a6f66">confirm</text>
+  <text x="500" y="552" font-size="10.5" text-anchor="middle" fill="#7a6f66">已提交</text>
+  <text x="910" y="432" font-size="10.5" fill="#7a6f66">未提交</text>
+
+  <!-- start -->
+  <rect x="60" y="90" width="100" height="44" rx="22" fill="#eef3ee" stroke="#6b8f6b" stroke-width="1.3"/>
+  <text x="110" y="117" font-size="13" font-weight="600" text-anchor="middle" fill="#3f5a3f">START</text>
+
+  <!-- plan -->
+  <rect x="45" y="170" width="170" height="64" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="130" y="197" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">plan</text>
+  <text x="130" y="218" font-size="11" text-anchor="middle" fill="#7a6f66">拆解任务 DAG</text>
+
+  <!-- route -->
+  <rect x="45" y="280" width="170" height="84" rx="9" fill="#f2e9df" stroke="#b28450" stroke-width="1.4"/>
+  <text x="130" y="312" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">route()</text>
+  <text x="130" y="333" font-size="11" text-anchor="middle" fill="#7a6f66">按类型 / 序号分支</text>
+
+  <!-- reserve -->
+  <rect x="330" y="100" width="160" height="64" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="410" y="127" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">reserve</text>
+  <text x="410" y="148" font-size="11" text-anchor="middle" fill="#7a6f66">预占工具预算</text>
+
+  <!-- execute -->
+  <rect x="560" y="100" width="160" height="64" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="640" y="127" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">execute</text>
+  <text x="640" y="148" font-size="11" text-anchor="middle" fill="#7a6f66">知识检索 / 拍场查询</text>
+
+  <!-- form_prepare -->
+  <rect x="330" y="250" width="190" height="64" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="425" y="277" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">form_prepare</text>
+  <text x="425" y="298" font-size="11" text-anchor="middle" fill="#7a6f66">抽字段 / 建草稿</text>
+
+  <!-- form_wait -->
+  <rect x="570" y="240" width="210" height="84" rx="12" fill="none" stroke="#b28450" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <rect x="580" y="250" width="190" height="64" rx="9" fill="#fdf3e3" stroke="#b28450" stroke-width="1.6"/>
+  <text x="675" y="277" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">form_wait</text>
+  <text x="675" y="298" font-size="11" text-anchor="middle" fill="#8a5a2b">interrupt() 挂起</text>
+
+  <!-- form_parse -->
+  <rect x="850" y="220" width="170" height="58" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="935" y="245" font-size="13.5" font-weight="600" text-anchor="middle" fill="#2f2a26">form_parse</text>
+  <text x="935" y="264" font-size="10.5" text-anchor="middle" fill="#7a6f66">抽取补充字段</text>
+
+  <!-- form_apply -->
+  <rect x="850" y="330" width="170" height="58" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="935" y="355" font-size="13.5" font-weight="600" text-anchor="middle" fill="#2f2a26">form_apply</text>
+  <text x="935" y="374" font-size="10.5" text-anchor="middle" fill="#7a6f66">更新草稿 / 版本</text>
+
+  <!-- form_submit -->
+  <rect x="850" y="440" width="170" height="58" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="935" y="465" font-size="13.5" font-weight="600" text-anchor="middle" fill="#2f2a26">form_submit</text>
+  <text x="935" y="484" font-size="10.5" text-anchor="middle" fill="#7a6f66">幂等提交</text>
+
+  <!-- finish -->
+  <rect x="1080" y="250" width="150" height="64" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
+  <text x="1155" y="277" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">finish</text>
+  <text x="1155" y="298" font-size="11" text-anchor="middle" fill="#7a6f66">拼接答案 + 来源</text>
+
+  <!-- end -->
+  <rect x="1105" y="380" width="100" height="44" rx="22" fill="#eef3ee" stroke="#6b8f6b" stroke-width="1.3"/>
+  <text x="1155" y="407" font-size="13" font-weight="600" text-anchor="middle" fill="#3f5a3f">END</text>
+
+  <text x="40" y="700" font-size="11" fill="#7a6f66">重入：interrupt 恢复会从 form_wait 开头重跑；form_apply / form_submit 用 requestId + 草稿版本做幂等，重复恢复不会重复提交。</text>
+  <text x="40" y="722" font-size="11" fill="#7a6f66">路由：route() 先看 index 是否耗尽，再看当前任务是否为 consultation，最后落到 reserve。</text>
+</svg>

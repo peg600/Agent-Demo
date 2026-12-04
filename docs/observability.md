@@ -1,0 +1,29 @@
+# Langfuse 追踪
+
+TASK-010 r2。应用默认关闭追踪。完成自托管安装后，在根 `.env` 中配置项目凭据并重启 API。安装步骤见 [本地开发手册](local-development.md)。
+
+```dotenv
+LANGFUSE_ENABLED=true
+LANGFUSE_BASE_URL=http://127.0.0.1:3000
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_ENVIRONMENT=local
+```
+
+## 导出内容
+
+| 观测点 | 记录内容 |
+| --- | --- |
+| `agent.run` | 每次工作流领取及执行建立一条 trace。会话 ID 用于在 Langfuse 找到多轮记录，运行 ID、图版本、尝试次数和是否恢复用于关联同一次运行。 |
+| `model.<schema>` | 每次调用尝试记录一个 generation，包含模型名、尝试次数、耗时、可用的 token 用量和固定失败状态。模型输出通过 JSON 和结构校验后才标为成功。 |
+| `ragflow.retrieval`、`tool.knowledge`、`tool.auction` | 数据集、候选片段、引用或命中拍场数量，以及是否重排。 |
+| `form.apply`、`form.submit` | 字段数量、草稿版本、缺项数量和预计版本。 |
+| `run.timeout`、`lease.lost` | 工作流下的警告事件。 |
+
+问题、提示词、历史、检索原文、模型回复、表单值、回执编号和异常原文均排除在业务采集字段之外。处理器只导出 Langfuse 埋点。媒体上传已关闭。省略 `LANGFUSE_BASE_URL` 时使用本机 `127.0.0.1:3000`。
+
+SDK 在首次有凭据的运行中加载，按批导出。Worker 停止时刷新队列，API 关闭时关闭 provider。追踪初始化或记录出错时仍继续执行业务，工作流已执行时保留其原始结果或异常。当前工具观测记录已完成操作，模型失败与运行超时有独立状态。进程异常退出可能丢失尚未导出的批次。
+
+## 验证
+
+本地测试使用实际 Langfuse SpanProcessor 加内存 exporter，核对属性、模型重试结果、原始异常隔离、第三方 span 过滤以及超时和租约丢失事件的父子关系。启用自托管实例后，用虚构会话在 Langfuse 查找 `agent.run`，核对会话关联、模型用量、错误状态和子记录。

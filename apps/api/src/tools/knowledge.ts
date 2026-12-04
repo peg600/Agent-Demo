@@ -3,6 +3,7 @@ import { answerSourceSchema, type AnswerSource } from '@gard/contracts';
 import type { StructuredModel } from '../adapters/openai.js';
 import type { KnowledgeChunk, KnowledgeRetriever } from '../adapters/ragflow.js';
 import { checkAbort } from '../agent/errors.js';
+import { recordOperation } from '../adapters/tracing.js';
 import type { AgentAnswer } from '../agent/ports.js';
 
 const rankingSchema = z.object({ ids: z.array(z.string()).max(10) }).strict();
@@ -33,6 +34,7 @@ export async function answerKnowledge(
   signal: AbortSignal,
   rerank = true,
 ): Promise<AgentAnswer> {
+  const startedAt = Date.now();
   let chunks = await retriever.retrieve(question, signal);
   checkAbort(signal);
   if (!chunks.length) return { answer: noEvidence, sources: [] };
@@ -65,5 +67,9 @@ export async function answerKnowledge(
     },
     signal,
   );
-  return validateGroundedAnswer(answer, chunks);
+  const result = validateGroundedAnswer(answer, chunks);
+  await recordOperation('chain', 'tool.knowledge', startedAt, {
+    metadata: { rerank, chunks: chunks.length, sources: result.sources.length },
+  });
+  return result;
 }

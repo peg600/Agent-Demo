@@ -10,6 +10,7 @@ import {
 import type { EngineDependencies } from './engine.js';
 import type { AgentAnswer, AgentEngine, AgentWaiting, RunInput } from './ports.js';
 import { AgentError, checkAbort } from './errors.js';
+import { recordOperation } from '../adapters/tracing.js';
 import { formTaskSchema, planFormTasks, type FormTask } from './form-planner.js';
 import { answerKnowledge } from '../tools/knowledge.js';
 import { answerAuctions } from '../tools/auctions.js';
@@ -120,6 +121,7 @@ export async function executeFormGraph(
         type: 'task.started',
         message: task.type === 'knowledge' ? '正在检索资料。' : '正在处理查询。',
         taskId: task.taskId,
+        taskType: task.type,
       });
       let result: AgentAnswer;
       try {
@@ -174,6 +176,12 @@ export async function executeFormGraph(
     .addNode('form_prepare', async (state) => {
       checkAbort(signal);
       const task = state.tasks[state.index]!;
+      await emit({
+        type: 'task.started',
+        message: '正在准备咨询表单。',
+        taskId: task.taskId,
+        taskType: task.type,
+      });
       let fields: ConsultationPatch = {};
       try {
         fields = await extractFormFields(
@@ -258,11 +266,20 @@ export async function executeFormGraph(
       const resume = state.activeResume;
       if (!resume || resume.action !== 'update')
         throw new AgentError('INVALID_RESUME', '恢复操作不匹配。');
+      const startedAt = Date.now();
       try {
         const draft = Object.keys(state.patch).length
           ? await runtime().update(resume.requestId, resume.expectedVersion, state.patch)
           : await runtime().read();
         checkAbort(signal);
+        await recordOperation('tool', 'form.apply', startedAt, {
+          metadata: {
+            expectedVersion: resume.expectedVersion,
+            fieldCount: Object.keys(state.patch).length,
+            version: draft.version,
+            missingCount: draft.missing.length,
+          },
+        });
         return {
           draft,
           activeResume: null,
@@ -287,9 +304,13 @@ export async function executeFormGraph(
       const resume = state.activeResume;
       if (!resume || resume.action !== 'confirm' || resume.confirmed !== true)
         throw new AgentError('INVALID_RESUME', '必须明确确认当前草稿。');
+      const startedAt = Date.now();
       try {
         const receipt = await runtime().submit(resume.requestId, resume.expectedVersion);
         checkAbort(signal);
+        await recordOperation('tool', 'form.submit', startedAt, {
+          metadata: { expectedVersion: resume.expectedVersion },
+        });
         const task = state.tasks[state.index]!;
         return {
           results: [

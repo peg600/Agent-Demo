@@ -4,6 +4,21 @@
 
 ## 机器与资源安排
 
+### 2026-12-04 工作区运行条件（TASK-010 r2）
+
+以下状态按本机文件、配置项是否有值及工具输出核对。密钥有效性、服务端数据和账户权限需在联调时确认。
+
+| 环节 | 当前状态及作用 | 获取、配置与检查 |
+| --- | --- | --- |
+| 开发工具 | Node 24.18.0、项目依赖目录和主机上的 pnpm 10.34.9 已就位。首次在隔离环境启动 Corepack 曾因无法访问 npm registry 失败。 | 新工作区使用项目固定版本，运行 `pnpm install --frozen-lockfile` 安装依赖。前后端入口是 `pnpm dev`。 |
+| 本地数据库 | 根 `.env` 已填 `DATABASE_URL`、`CHECKPOINT_DATABASE_URL`、`SESSION_SECRET`。PostgreSQL 保存会话、拍场、预约及恢复检查点。检查时 Docker Desktop Linux 引擎连接失败，无法判断容器和库内初始化状态。 | 启动 Docker Desktop 的 Linux 引擎，用 `docker info` 确认服务端可达。运行 `docker compose up -d --wait postgres`，确认连接指向本地演示库后执行 `pnpm db:migrate`、`pnpm db:checkpoints`、`pnpm db:seed`。已有本地环境文件可继续使用。 |
+| 对话模型 | 根 `.env` 的 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 已填，`OPENAI_CHAT_MODEL` 为空。任务拆解、字段提取、知识回答和真实模型评测需要它。 | 从该凭据所属项目选择可通过 Chat Completions 使用、支持严格 JSON Schema 的聊天模型，把实际模型 ID 写入 `OPENAI_CHAT_MODEL`。重启 API。首次联调以一条虚构用例验证凭据与模型权限。 |
+| 知识检索 | 已有 RAGFlow 的上游 Compose 文件及本地环境文件。根 `.env` 的 `RAGFLOW_API_KEY`、`RAGFLOW_DATASET_IDS` 为空。Embedding 模型尚待在 RAGFlow 确认。 | 按本手册启动根 Compose，在 RAGFlow 界面配置可用的 Embedding 模型及其凭据，创建知识库并解析 `knowledge/demo-consultation.md`。在 RAGFlow 获取 API token、知识库 ID，再填回上述变量。仅填写根 `.env` 的 `OPENAI_EMBEDDING_MODEL` 无法替代 RAGFlow 的模型配置。 |
+| 引用来源 | 默认的 `knowledge/sources.local.json` 尚不存在。API 使用它核验检索片段的知识库、文档、版本和有效期。 | 从 `knowledge/sources.example.json` 复制本地文件，用 RAGFlow 实际返回的 dataset ID 和 document ID 建立映射，核对版本、有效期后设 `approved: true`。若使用其他路径，设置 `KNOWLEDGE_SOURCES_PATH`。 |
+| Langfuse（验证追踪时需要） | 已有 `infra/langfuse/.env`，缺少 `infra/langfuse/vendor`，应用端追踪关闭，两项项目密钥为空。 | 运行 `pwsh -File scripts/prepare-upstream.ps1 -Service langfuse` 获取固定版本，按下文“后期开启 Langfuse”启动独立栈。进入本地 Langfuse 创建项目及 API keys，将 public/secret key 分别填入根 `.env` 的 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`，核对 `LANGFUSE_BASE_URL`，设 `LANGFUSE_ENABLED=true` 并重启 API。 |
+
+校验评测数据、运行本地替身测试可以独立于以上外部服务。使用固定检索、拍场和表单数据的真实模型评测需要可用聊天模型；真实知识库问答还需要已审核的来源与可用的 RAGFlow 索引。
+
 2026-11-26 在 TASK-002 检查到：i5-13600KF，14 核/20 线程，约 31.8GB 内存；G 盘约 18.9GB 可用，C 盘约 639.8GB。Node 为 24.18.0，Docker CLI 为 29.9.3，Compose 为 5.7.1；当时 Docker Linux 引擎未连接成功。TASK-003 已安装 npm 依赖；TASK-004 已验证 Docker 引擎可用；TASK-005 已准备统一 Compose 和 G 盘绑定目录，业务容器尚未启动。
 
 依据用户最新要求（DEC-006），代码与 PostgreSQL/RAGFlow 持久数据都保留 G 盘，数据绑定项目 data/ 并被 Git 忽略。取代原 C/E 盘 named volumes 建议；镜像层和 Docker 自身日志仍由 Desktop 数据磁盘管理。详细路径和命令以 [Docker 配置](docker-local.md) 为准。RAGFlow 官方起步建议 4 核、16GB、50GB；32GB 主机先运行业务 PG + RAGFlow，再加入观测服务。[RAGFlow 要求](https://raw.githubusercontent.com/infiniflow/ragflow/v1.0.0/docs/quickstart.mdx)
@@ -112,9 +127,9 @@ Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 
 ## 前后端与后续业务命令
 
-当前已有install、dev、build、typecheck、lint、test、test:e2e，以及db:generate/db:migrate/db:seed/db:checkpoints。目录、会话和运行迁移已生成，检查点初始化脚本已实现；迁移、种子和检查点setup均为写库操作，本轮未执行。具体初始化见 [工作流模块](knowledge-workflow.md)。评估命令eval:smoke仍待后续实现。
+项目已有开发、构建、测试、数据库初始化和评测命令。数据库写入步骤见 [工作流模块](knowledge-workflow.md)，数据集校验与模型评测入口见 [评估集](evaluation.md)。
 
-使用 frozen-lockfile 安装依赖；Vite已代理 /api，SSE业务本身仍未实现。后续SSE代理不得缓存或缓冲事件。
+使用 frozen-lockfile 安装依赖。Vite 已代理 `/api`，对话页面通过 SSE 接收运行进度。
 
 宿主进程通过 `127.0.0.1:5433/8080/3000` 访问容器。将来 API 容器化时，业务 PG 用 Compose 服务名，其他独立栈通过明确配置的网络或 `host.docker.internal`，不能继续把容器中的 localhost 当宿主机。
 

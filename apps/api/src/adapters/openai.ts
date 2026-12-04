@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { z } from 'zod';
 import { AgentError, bounded, checkAbort, integerSetting } from '../agent/errors.js';
+import { recordOperation } from './tracing.js';
 
 export interface StructuredModel {
   generate<T>(
@@ -36,6 +37,8 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
       }
       const timeout = integerSetting(env, 'MODEL_TIMEOUT_MS', 60000, 120000);
       for (let attempt = 0; ; attempt++) {
+        const startedAt = Date.now();
+        let usageDetails: { input: number; output: number; total: number } | undefined;
         try {
           const response = await bounded(signal, timeout, (requestSignal) =>
             client!.chat.completions.create(
@@ -61,6 +64,18 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
               { signal: requestSignal },
             ),
           );
+          if (response.usage) {
+            const {
+              prompt_tokens: input,
+              completion_tokens: output,
+              total_tokens: total,
+            } = response.usage;
+            if (
+              [input, output, total].every((count) => Number.isSafeInteger(count) && count >= 0)
+            ) {
+              usageDetails = { input, output, total };
+            }
+          }
           const choice = response.choices[0];
           if (
             !choice ||
@@ -70,12 +85,32 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
           ) {
             throw new AgentError('MODEL_OUTPUT', '模型未能生成有效结果。');
           }
+          let parsed;
           try {
-            return schema.parse(JSON.parse(choice.message.content));
+            parsed = schema.parse(JSON.parse(choice.message.content));
           } catch {
             throw new AgentError('MODEL_OUTPUT', '模型未能生成有效结果。');
           }
+          await recordOperation('generation', name, startedAt, {
+            model,
+            metadata: { attempt: attempt + 1 },
+            ...(usageDetails && { usageDetails }),
+          });
+          return parsed;
         } catch (error) {
+          const statusMessage = signal.aborted
+            ? 'RUN_CANCELLED'
+            : error instanceof AgentError &&
+                (error.code === 'MODEL_OUTPUT' || error.code === 'TOOL_TIMEOUT')
+              ? error.code
+              : 'MODEL_UNAVAILABLE';
+          await recordOperation('generation', name, startedAt, {
+            model,
+            level: 'ERROR',
+            statusMessage,
+            metadata: { attempt: attempt + 1 },
+            ...(usageDetails && { usageDetails }),
+          });
           checkAbort(signal);
           const transient =
             error instanceof OpenAI.APIConnectionError ||

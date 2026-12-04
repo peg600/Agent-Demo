@@ -2,6 +2,7 @@ import { auctionRecommendationsQuerySchema, auctionSessionsQuerySchema } from '@
 import type { AuctionRepository } from '../repositories/auction-repository.js';
 import type { AgentTask } from '../agent/planner.js';
 import { bounded } from '../agent/errors.js';
+import { recordOperation } from '../adapters/tracing.js';
 import type { AgentAnswer } from '../agent/ports.js';
 
 export async function answerAuctions(
@@ -10,6 +11,7 @@ export async function answerAuctions(
   signal: AbortSignal,
   timeout: number,
 ): Promise<AgentAnswer> {
+  const startedAt = Date.now();
   const args = task.arguments;
   const now = new Date();
   const data = await bounded(signal, timeout, async () => {
@@ -45,6 +47,9 @@ export async function answerAuctions(
       timeStyle: 'short',
       hour12: false,
     }).format(new Date(value));
+  await recordOperation('tool', 'tool.auction', startedAt, {
+    metadata: { sessions: data.length },
+  });
   return {
     answer: data.length
       ? `以下为本地虚构演示拍场，非官网实时档期（北京时间），最多展示5场：\n${data.map((s) => `• ${s.title}｜${s.city}｜${date(s.startsAt)} 至 ${date(s.endsAt)}｜${s.status === 'ongoing' ? '进行中' : s.status === 'upcoming' ? '即将开始' : '已结束'}\n  目录：/sessions/${s.id}`).join('\n')}`

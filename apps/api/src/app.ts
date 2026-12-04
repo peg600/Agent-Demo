@@ -16,6 +16,7 @@ import { createAgentEngine } from './agent/engine.js';
 import { createWorkflowWorker } from './agent/worker.js';
 import type { AgentEngine, FormRepository, WorkflowRepository } from './agent/ports.js';
 import { createFormRepository } from './repositories/form-repository.js';
+import { shutdownTracing } from './adapters/tracing.js';
 
 export function buildApp(
   logLevel = 'info',
@@ -76,6 +77,7 @@ export function buildApp(
     await engine.close();
     await workflowRepository.close();
     await forms.close();
+    await shutdownTracing();
   });
 
   return app;

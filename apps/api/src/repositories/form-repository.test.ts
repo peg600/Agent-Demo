@@ -99,6 +99,12 @@ function fixture() {
       receipt = { id: values[0], draftId: values[1], reference: values[2], submittedAt: now };
     } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'queued'"))
       run.status = 'queued';
+    else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'cancelled'")) {
+      run.status = 'cancelled';
+      lease = false;
+    } else if (sql.startsWith("UPDATE app.form_drafts SET status = 'cancelled'") && draft)
+      draft.status = 'cancelled';
+    else if (sql.includes('FROM app.workflow_runs r WHERE r.id = $1')) rows = [run];
     else if (sql.startsWith('SELECT id, conversation_id') && sql.includes('FROM app.workflow_runs'))
       rows = [run];
     else if (sql.startsWith('SELECT id FROM app.workflow_runs'))
@@ -296,6 +302,25 @@ describe('consultation transaction boundaries (mock driver, no database)', () =>
     expect(f.query.mock.calls.some(([sql]) => sql.includes("SET status = 'cancelled'"))).toBe(
       false,
     );
+  });
+  it('cancels a waiting draft once and prevents a late worker from saving a consultation', async () => {
+    const f = fixture();
+    f.run.status = 'waiting_input';
+    await expect(f.workflows.cancel('digest', id, now)).resolves.toMatchObject({
+      status: 'cancelled',
+    });
+    await expect(f.workflows.cancel('digest', id, now)).resolves.toMatchObject({
+      status: 'cancelled',
+    });
+    expect((await f.repository.draft('digest', id, now)).status).toBe('cancelled');
+    await expect(f.runtime.submit(requestId, 2)).rejects.toMatchObject({ code: 'RUN_LEASE_LOST' });
+    const events = f.query.mock.calls.filter(([sql]) =>
+      sql.startsWith('INSERT INTO app.run_events'),
+    );
+    expect(events.map(([, values]) => values?.[3])).toEqual(['run.cancelled']);
+    expect(
+      f.query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO app.consultations')),
+    ).toBe(false);
   });
   it('persists a long pre-form answer with sources and waiting events in one transaction', async () => {
     const f = fixture();

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import type { AnswerSource } from '@gard/contracts';
 import { AgentError, bounded, integerSetting } from '../agent/errors.js';
+import { recordOperation } from './tracing.js';
 
 const sourceSchema = z
   .object({
@@ -131,7 +132,8 @@ export function createKnowledgeRetriever(
       } catch {
         throw new AgentError('KNOWLEDGE_SOURCES', '知识来源清单尚未配置或格式无效。');
       }
-      return bounded(
+      const startedAt = Date.now();
+      const chunks = await bounded(
         signal,
         integerSetting(env, 'TOOL_TIMEOUT_MS', 15000, 60000),
         async (requestSignal) => {
@@ -176,6 +178,10 @@ export function createKnowledgeRetriever(
           return normalizeRetrieval(payload, manifest, datasetIds, new Date());
         },
       );
+      await recordOperation('retriever', 'ragflow.retrieval', startedAt, {
+        metadata: { datasets: datasetIds.length, chunks: chunks.length },
+      });
+      return chunks;
     },
   };
 }

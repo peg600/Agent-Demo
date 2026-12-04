@@ -1,4 +1,5 @@
 import type { AnswerSource, RunEvent, RunEventType, WorkflowRun } from '@gard/contracts';
+import type { FormTask } from './form-planner.js';
 import type {
   ConsultationPatch,
   ConsultationReceipt,
@@ -21,7 +22,12 @@ export type RunInput = {
   resume?: ResumeFormInput | null;
 };
 export type ClaimedRun = RunInput & { leaseToken: string; attempt: number };
-export type AgentEvent = { type: RunEventType; message: string | null; taskId: string | null };
+export type AgentEvent = {
+  type: RunEventType;
+  message: string | null;
+  taskId: string | null;
+  taskType?: FormTask['type'];
+};
 export type AgentAnswer = { answer: string; sources: AnswerSource[] };
 export type AgentWaiting = {
   waiting: {

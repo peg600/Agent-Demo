@@ -1,19 +1,18 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本：9。更新日期：2026-11-27。关联 DEC-001 至 DEC-010、TASK-009 r1。
+文档版本：10。更新日期：2026-12-04。关联 DEC-001 至 DEC-010、TASK-010 r2。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
 ## 当前实现与设计边界
 
-已有协作文档、环境模板、Docker基础设施、拍卖目录、匿名会话与消息历史。TASK-008增加知识检索/结构化模型适配器、LangGraph只读任务工作流、PostgresSaver检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009增加对话式咨询表单、显式同意与确认、幂等提交、interrupt/resume和前端续填面板。真实数据库迁移、种子、模型/RAGFlow与浏览器联调尚未执行；本轮未启动业务容器。Langfuse追踪仍待实现。见 [表单与恢复](conversation-forms.md)、[知识问答与工作流](knowledge-workflow.md)、[会话模块](conversations.md)、[拍卖目录模块](auction-catalog.md)，实际验证状态见result.md。
+已有协作文档、环境模板、Docker基础设施、拍卖目录、匿名会话与消息历史。TASK-008增加知识检索/结构化模型适配器、LangGraph只读任务工作流、PostgresSaver检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009增加对话式咨询表单、显式同意与确认、幂等提交、interrupt/resume和前端续填面板。TASK-010增加Langfuse追踪（默认关闭，见 [可观测性](observability.md)）与离线评估集（见 [评估集](evaluation.md)）。真实数据库迁移、种子、模型/RAGFlow、Langfuse联调与浏览器联调尚未执行；本轮未启动业务容器。见 [表单与恢复](conversation-forms.md)、[知识问答与工作流](knowledge-workflow.md)、[会话模块](conversations.md)、[拍卖目录模块](auction-catalog.md)，实际验证状态见result.md。
 
 用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop；前后端和自有容器配置集中在本仓库。模型通过 OpenAI API 调用，密钥稍后配置。
 
 工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。单API进程调度持久化运行表，不增加独立队列或多Agent自主协作。
 
 ## 本地拓扑
-
 ```mermaid
 flowchart LR
   U[浏览器 Vue 聊天页面] -->|同源代理 REST 和 SSE| A[宿主机 Fastify API]
@@ -26,7 +25,7 @@ flowchart LR
   T --> P[(Docker 业务 PostgreSQL)]
   A --> P
   G -->|PostgresSaver| P
-  A -.脱敏追踪.-> L[Docker Langfuse]
+  A -->|脱敏追踪（可选）| L[Docker Langfuse]
 ```
 
 前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，但两者使用独立网络及数据库；PG/RAGFlow 镜像按本机下载摘要固定，运行数据绑定到 G:/Agent-Demo/data 并被 Git 忽略（DEC-006）。RAGFlow 的五个内部依赖不发布宿主端口。Langfuse 保持独立 Compose 项目，本轮未调整其存储。后续完整容器演示再为自有前后端增加 Dockerfile 和应用 Compose。
@@ -127,7 +126,8 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | `GET /api/runs/:id/form` | 草稿、缺项、版本及回执 |
 | `POST /api/runs/:id/resume` | 请求 ID、interrupt ID、草稿版本和输入 |
 | `POST /api/runs/:id/cancel` | 停止后续执行 |
-| `GET /health/live`、`GET /health/ready` | 存活、数据库及必需配置准备状态 |
+| `GET /health/live` | 已实现，检查 API 进程存活 |
+| `GET /health/ready` | 待实现，用于检查数据库及必需配置是否就绪 |
 
 Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin；开发监听 loopback。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
 
@@ -145,6 +145,6 @@ Chat 与 Embedding 分别配置。第一版采用 RAGFlow 混合召回 + Fastify
 
 ## 观测与验收
 
-Langfuse 使用 conversationId 关联 session、runId 关联 trace，记录规划、检索、工具、模型耗时、token 和错误。屏蔽密钥、cookie、联系方式和敏感表单字段。导出失败不阻断客服，限量重试并报告观测异常。开发前期可关闭 Langfuse；完整验收需实际 trace。
+Langfuse 按 TASK-010 r2 记录工作流运行、模型调用、检索和表单操作。conversationId 与 runId 用于关联同一次会话及运行。埋点只采集运行元数据，模型完成结构校验后才记录成功，失败记录固定状态。追踪默认关闭。配置、各埋点采集的字段与验证方式见 [可观测性](observability.md)。
 
-真实验收覆盖模型调用、RAGFlow 检索、业务查询、表单提交、进程重启恢复、重复提交、SSE 重连及两位访问者隔离。Mock 只用于故障测试，不替代真实依赖验收。详见 [实施计划](implementation-plan.md)。
+评测通过同一运行中的任务开始事件识别执行路径，检查回复中的事实、引用文档和各轮表单状态。数据集与运行方式见 [评估集](evaluation.md)。真实服务验收另覆盖模型、RAGFlow、数据库写入与重启恢复、SSE 重连及访客隔离，见 [实施计划](implementation-plan.md)。

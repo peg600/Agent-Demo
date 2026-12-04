@@ -4,6 +4,7 @@ import {
   type FormRepository,
   type WorkflowRepository,
 } from './ports.js';
+import { flushTracing, traceEvent, traceRun } from '../adapters/tracing.js';
 
 const failureMessages: Record<string, string> = {
   AGENT_NOT_CONFIGURED: '智能问答尚未配置完整，请配置模型、知识库和检查点后重试。',
@@ -61,29 +62,8 @@ export function createWorkflowWorker(
     let lostLease = false;
     let renewing = false;
     let publishing = false;
-    const deadline = setTimeout(() => {
-      timeout = true;
-      abort.abort();
-    }, options.timeoutMs ?? 270_000);
-    const heartbeat = setInterval(() => {
-      if (renewing || abort.signal.aborted) return;
-      renewing = true;
-      void repository
-        .heartbeat(run.runId, run.leaseToken, now(), leaseSeconds)
-        .then((valid) => {
-          if (!valid) {
-            lostLease = true;
-            abort.abort();
-          }
-        })
-        .catch(() => {
-          lostLease = true;
-          abort.abort();
-        })
-        .finally(() => {
-          renewing = false;
-        });
-    }, options.heartbeatMs ?? 20_000);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
       const emit = async (event: Parameters<WorkflowRepository['append']>[2]) => {
         abort.signal.throwIfAborted();
@@ -94,32 +74,79 @@ export function createWorkflowWorker(
         }
       };
       // claim() has already persisted run.started atomically with the lease.
-      const answer = await engine.execute(
+      await traceRun(
+        'agent.run',
         {
+          sessionId: run.conversationId,
           runId: run.runId,
-          conversationId: run.conversationId,
-          input: run.input,
-          history: run.history,
-          ...(run.graphVersion ? { graphVersion: run.graphVersion } : {}),
-          ...(run.resume ? { resume: run.resume } : {}),
+          attempt: run.attempt,
+          graphVersion: run.graphVersion ?? 'qa-v1',
+          resumed: Boolean(run.resume),
         },
-        {
-          signal: abort.signal,
-          emit,
-          ...(options.forms
-            ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
-            : {}),
+        async () => {
+          deadline = setTimeout(() => {
+            timeout = true;
+            void traceEvent('run.timeout', {
+              level: 'WARNING',
+              metadata: { runId: run.runId, attempt: run.attempt },
+            });
+            abort.abort();
+          }, options.timeoutMs ?? 270_000);
+          heartbeat = setInterval(() => {
+            if (renewing || abort.signal.aborted) return;
+            renewing = true;
+            void repository
+              .heartbeat(run.runId, run.leaseToken, now(), leaseSeconds)
+              .then((valid) => {
+                if (!valid) {
+                  lostLease = true;
+                  void traceEvent('lease.lost', {
+                    level: 'WARNING',
+                    metadata: { runId: run.runId, attempt: run.attempt },
+                  });
+                  abort.abort();
+                }
+              })
+              .catch(() => {
+                lostLease = true;
+                void traceEvent('lease.lost', {
+                  level: 'WARNING',
+                  metadata: { runId: run.runId, attempt: run.attempt },
+                });
+                abort.abort();
+              })
+              .finally(() => {
+                renewing = false;
+              });
+          }, options.heartbeatMs ?? 20_000);
+          const answer = await engine.execute(
+            {
+              runId: run.runId,
+              conversationId: run.conversationId,
+              input: run.input,
+              history: run.history,
+              ...(run.graphVersion ? { graphVersion: run.graphVersion } : {}),
+              ...(run.resume ? { resume: run.resume } : {}),
+            },
+            {
+              signal: abort.signal,
+              emit,
+              ...(options.forms
+                ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
+                : {}),
+            },
+          );
+          abort.signal.throwIfAborted();
+          // The final message, delivery chunks and terminal event commit atomically.
+          publishing = true;
+          if ('waiting' in answer) {
+            if (!options.forms) throw new AgentExecutionError('FORM_UNAVAILABLE');
+            await options.forms.pause(run.runId, run.leaseToken, answer.waiting, now());
+          } else {
+            await repository.complete(run.runId, run.leaseToken, answer, now());
+          }
         },
       );
-      abort.signal.throwIfAborted();
-      // The final message, delivery chunks and terminal event commit atomically.
-      publishing = true;
-      if ('waiting' in answer) {
-        if (!options.forms) throw new AgentExecutionError('FORM_UNAVAILABLE');
-        await options.forms.pause(run.runId, run.leaseToken, answer.waiting, now());
-      } else {
-        await repository.complete(run.runId, run.leaseToken, answer, now());
-      }
     } catch (error) {
       // The graph may already have committed a checkpoint (or a consultation).
       // Leave the lease recoverable if publishing/checkpoint storage fails.
@@ -170,6 +197,7 @@ export function createWorkflowWorker(
       clearInterval(timer);
       controller?.abort();
       await current;
+      await flushTracing();
     },
   };
 }
