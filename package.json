@@ -8,7 +8,7 @@
     "node": ">=24.18.0 <25"
   },
   "scripts": {
-    "dev": "pnpm --filter @gard/contracts build && pnpm --parallel -r dev",
+    "dev": "pnpm --filter @gard/contracts build && pnpm --parallel -r run \"/^dev(:worker)?$/\"",
     "build": "pnpm -r build",
     "typecheck": "pnpm --filter @gard/contracts build && pnpm -r typecheck",
     "lint": "eslint .",

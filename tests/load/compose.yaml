@@ -1,0 +1,85 @@
+# Isolated load test. Only the HTTP API is reachable from the host.
+x-postgres-url: &database postgresql://gard_load:fixture-only@postgres:5432/gard_load
+x-app-env: &app-env
+  DATABASE_URL: *database
+  CHECKPOINT_DATABASE_URL: *database
+  DEEPSEEK_API_KEY: e2e-deepseek-fixture-key
+  DEEPSEEK_CHAT_MODEL: deepseek-flash
+  DEEPSEEK_BASE_URL: http://127.0.0.1:3102
+  RAGFLOW_API_KEY: e2e-ragflow-fixture-key
+  RAGFLOW_BASE_URL: http://127.0.0.1:3102
+  RAGFLOW_DATASET_IDS: e2e-deposit-dataset
+  RERANK_MODE: cross_encoder
+  RERANK_BASE_URL: http://127.0.0.1:3102
+  KNOWLEDGE_SOURCES_PATH: /app/tests/e2e/support/knowledge-sources.json
+  KNOWLEDGE_FAQ_PATH: /app/tests/e2e/support/reviewed-faq.json
+  WEB_ORIGIN: http://127.0.0.1:5173
+  SESSION_SECRET: disposable-load-test-visitor-secret-for-this-stack
+  LANGFUSE_ENABLED: 'false'
+  LOG_LEVEL: warn
+x-app: &app
+  image: gard-agent:local
+  # Preserve the production adapter's loopback-only HTTP test endpoint.
+  network_mode: service:fixture
+  volumes:
+    - ../e2e/support:/app/tests/e2e/support:ro
+  depends_on:
+    fixture: { condition: service_started }
+    init: { condition: service_completed_successfully }
+services:
+  postgres:
+    image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    environment:
+      POSTGRES_USER: gard_load
+      POSTGRES_PASSWORD: fixture-only
+      POSTGRES_DB: gard_load
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'gard_load', '-d', 'gard_load']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  init:
+    image: gard-agent:local
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: *database
+      CHECKPOINT_DATABASE_URL: *database
+    command:
+      [
+        'sh',
+        '-ec',
+        'node apps/api/migrate.mjs && node apps/api/dist/db/setup-checkpoints.js && node apps/api/dist/db/seed.js',
+      ]
+  fixture:
+    image: gard-agent:local
+    command: ['node', 'tests/load/provider.mjs']
+    volumes:
+      - .:/app/tests/load:ro
+      - ../e2e/support:/app/tests/e2e/support:ro
+    ports:
+      - '127.0.0.1:53101:3001'
+  api:
+    <<: *app
+    command: ['node', 'apps/api/dist/server.js']
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  worker:
+    <<: *app
+    environment: *app-env
+    stop_grace_period: 5m
+    command: ['node', 'apps/api/dist/worker.js']

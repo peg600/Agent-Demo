@@ -63,14 +63,13 @@ export function createWorkflowWorker(
   let current: Promise<void> | undefined;
   let wakeRequested = false;
   let expiryScan: Promise<void> | undefined;
-  let controller: AbortController | undefined;
   let lastReport = -Infinity;
 
   async function executeOne() {
     const run = await repository.claim(now(), leaseSeconds);
-    if (!run || stopped) return false;
+    // A claim may commit while a shutdown signal is arriving. Finish that lease.
+    if (!run) return false;
     const abort = new AbortController();
-    controller = abort;
     let timeout = false;
     let lostLease = false;
     let renewing = false;
@@ -199,7 +198,7 @@ export function createWorkflowWorker(
         report();
         return true;
       }
-      if (!stopped && !lostLease) {
+      if (!lostLease) {
         const requested = timeout
           ? 'RUN_TIMEOUT'
           : error instanceof AgentExecutionError
@@ -211,7 +210,6 @@ export function createWorkflowWorker(
     } finally {
       clearInterval(heartbeat);
       clearTimeout(deadline);
-      if (controller === abort) controller = undefined;
     }
     return true;
   }
@@ -256,14 +254,12 @@ export function createWorkflowWorker(
       if (!stopped) return;
       stopped = false;
       timer = setInterval(poll, options.pollMs ?? 1000);
-      timer.unref();
       poll();
     },
     wake,
     async stop() {
       stopped = true;
       clearInterval(timer);
-      controller?.abort();
       await Promise.all([current, expiryScan]);
       await flushTracing();
     },

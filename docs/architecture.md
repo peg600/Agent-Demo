@@ -1,6 +1,6 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 19，更新于 2026-12-06。关联 DEC-001 至 DEC-016、TASK-016 r1。
+文档版本 20，更新于 2026-12-06。关联 DEC-001 至 DEC-017、TASK-017 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
@@ -12,31 +12,32 @@
 
 用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。Agent 调用 DeepSeek Responses API。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
 
-工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。单API进程调度持久化运行表，不增加独立队列或多Agent自主协作。
+工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果；独立 worker 从 PostgreSQL 领取 run，每副本串行执行一条。等待表单期间的同步分流仍由请求所在的 API 完成。
 
 ## 本地拓扑
 ```mermaid
 flowchart LR
-  U[浏览器 Vue 聊天页面] -->|同源代理 REST 和 SSE| A[宿主机 Fastify API]
-  A --> G[LangGraph 工作流]
-  G -->|候选评分| T[GPU TEI cross-encoder]
+  U[浏览器 Vue 聊天页面] -->|同源代理 REST 和 SSE| A[Fastify API]
+  A -->|入队与读取事件| P[(业务 PostgreSQL)]
+  W[独立 worker 副本] -->|领取与写入事件| P
+  W --> G[LangGraph 工作流]
+  G -->|候选评分| CE[GPU TEI cross-encoder]
   G -->|规划 回答和低置信重排| O[DeepSeek Responses API]
   G --> K[知识检索适配器]
   K --> R[Docker RAGFlow]
   R --> E[本地 GPU TEI 与 Qwen3-Embedding-0.6B]
   G --> T[拍场查询和表单工具]
-  T --> P[(Docker 业务 PostgreSQL)]
-  A --> P
+  T --> P
   G -->|PostgresSaver| P
   A -->|脱敏追踪（可选）| L[Docker Langfuse]
 ```
 
-前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，两者使用独立网络及数据库。PG/RAGFlow 镜像按本机下载摘要固定，运行数据和向量模型缓存绑定到 `G:/Agent-Demo/data` 并被 Git 忽略（DEC-006）。RAGFlow 的基础依赖及 TEI 仅在内部网络开放。Langfuse 使用独立 Compose 项目。后续完整容器演示再为自有前后端增加 Dockerfile 和应用 Compose。
+前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，两者使用独立网络及数据库。PG/RAGFlow 镜像按本机下载摘要固定，运行数据和向量模型缓存绑定到 `G:/Agent-Demo/data` 并被 Git 忽略（DEC-006）。RAGFlow 的基础依赖及 TEI 仅在内部网络开放。Langfuse 使用独立 Compose 项目。应用容器使用同一镜像的两个入口，Compose 的 app profile 支持多个 worker。开发模式也使用两个独立进程。
 
 | 服务 | 宿主地址 | 职责 |
 | --- | --- | --- |
 | Vue/Vite | `127.0.0.1:5173` | 会话、消息、引用、拍场卡片、表单草稿与确认 |
-| Fastify | `127.0.0.1:3001` | REST/SSE、访问者识别、运行调度 |
+| Fastify | `127.0.0.1:3001` | REST/SSE、访问者识别、入队与表单消息分流 |
 | 业务 PostgreSQL | `127.0.0.1:5433` | 消息、草稿、拍场、回执、检查点 |
 | RAGFlow | `127.0.0.1:8080` | 知识库管理、检索 |
 | TEI | 容器网络 `http://tei:80` | 使用 NVIDIA GPU 生成文档与查询向量 |

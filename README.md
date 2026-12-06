@@ -23,6 +23,8 @@ An AI Customer Support Agent Demo
 
 ## 项目目录
 
+API 和 worker 支持独立运行。使用 `docker compose --profile app up -d --build --scale worker=2 api worker` 可启动一个 API 和两个 worker。部署配置与独立压测步骤见[本地 Docker 配置](docs/docker-local.md#启动-api-和多个-worker)。
+
 | 路径 | 用途 |
 | --- | --- |
 | `apps/web/` | 客服对话页面 |

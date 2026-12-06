@@ -66,10 +66,24 @@ try {
 try {
   provider.listen(3102, '127.0.0.1');
   await once(provider, 'listening');
-  const app = launch(['--import', 'tsx', 'src/server.ts'], env);
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.kill(signal));
-  const [code] = await once(app, 'exit');
-  process.exitCode = code ?? 1;
+  const children = ['src/server.ts', 'src/worker.ts'].map((entry) =>
+    launch(['--import', 'tsx', entry], env),
+  );
+  const exits = children.map((child) => once(child, 'exit'));
+  function stop() {
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
+  }
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
+  try {
+    const [code] = await Promise.race(exits);
+    process.exitCode = code ?? 1;
+  } finally {
+    stop();
+    await Promise.allSettled(exits);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, stop);
+  }
 } finally {
   provider.closeAllConnections();
   provider.close();

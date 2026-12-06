@@ -18,7 +18,8 @@ describe('local development configuration', () => {
     expect(() => readConfig({ API_PORT })).toThrow();
   });
 
-  it('does not expose the unauthenticated scaffold to the network', () => {
-    expect(() => readConfig({ API_HOST: '0.0.0.0' })).toThrow();
+  it('supports an explicit container bind address and rejects arbitrary hostnames', () => {
+    expect(readConfig({ API_HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
+    expect(() => readConfig({ API_HOST: 'invalid-host' })).toThrow();
   });
 });

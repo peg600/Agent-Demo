@@ -3,7 +3,7 @@ import { loadRootEnv, readConfig } from './config.js';
 
 loadRootEnv();
 const config = readConfig();
-const app = buildApp(config.logLevel, { workflowWorkerEnabled: true });
+const app = buildApp(config.logLevel);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

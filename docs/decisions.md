@@ -125,3 +125,7 @@
 - 2026-12-06，用户要求用 cross-encoder 为 RAGFlow 候选评分，DeepSeek 只在低置信度时参与重排。本地沿用 NVIDIA TEI，新增独立 BGE 重排服务，保留现有向量服务和索引。
 - 复杂和短路径使用同一策略。先按审核清单过滤候选，评分服务异常时使用原检索顺序。低置信且有剩余时间时最多执行一次 DeepSeek 重排，输出仍须引用允许的候选。
 - 沿用 Qwen 模型及 G 盘缓存，通过同一内部地址生成文档和查询向量。RAGFlow 开源版 v1.0.0 的内置 DeepDoc 使用 CPU。[TEI 硬件支持](https://huggingface.co/docs/text-embeddings-inference/en/supported_models#supported-hardware) · [RAGFlow v1.0.0 发布说明](https://github.com/infiniflow/ragflow/releases/tag/v1.0.0#compatibility-and-limitations)
+
+## DEC-017 独立运行 API 与 worker
+
+2026-12-06，用户明确要求分离两种进程，通过 Compose 手动调整 worker 数量，并用 1、2、4 个 worker 的混合请求评估容量。沿用 PostgreSQL 工作队列和按 run 的租约，不更换消息中间件。自动扩缩容的取舍以本轮压测及上线流量证据为依据。

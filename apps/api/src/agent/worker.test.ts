@@ -222,15 +222,50 @@ describe('durable workflow worker without external services', () => {
     expect(engine.execute).toHaveBeenCalledOnce();
     expect(repository.fail).not.toHaveBeenCalled();
   });
-  it('shutdown aborts work without making a recoverable lease terminal', async () => {
-    const { repository, engine } = fixture();
-    vi.mocked(engine.execute).mockImplementation(waitingEngine);
+  it('drains a pending claim on shutdown without abandoning the lease or taking another run', async () => {
+    const { repository, engine, claim } = fixture();
+    let finishClaim!: (run: typeof claim) => void;
+    vi.mocked(repository.claim)
+      .mockReset()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishClaim = resolve;
+        }),
+      );
     const worker = createWorkflowWorker(repository, engine);
     worker.start();
-    await vi.waitFor(() => expect(engine.execute).toHaveBeenCalled());
-    await worker.stop();
+    const stopping = worker.stop();
+    finishClaim(claim);
+    await stopping;
+    expect(engine.execute).toHaveBeenCalledOnce();
+    expect(vi.mocked(engine.execute).mock.calls[0]?.[1].signal.aborted).toBe(false);
+    expect(repository.claim).toHaveBeenCalledOnce();
     expect(repository.fail).not.toHaveBeenCalled();
-    expect(repository.complete).not.toHaveBeenCalled();
+    expect(repository.complete).toHaveBeenCalledOnce();
+  });
+  it('keeps renewing an active lease until the running answer finishes during shutdown', async () => {
+    const { repository, engine } = fixture();
+    let finish!: () => void;
+    vi.mocked(engine.execute).mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { answer: '已处理', sources: [] };
+    });
+    const worker = createWorkflowWorker(repository, engine, { heartbeatMs: 5 });
+    worker.start();
+    await vi.waitFor(() => expect(engine.execute).toHaveBeenCalledOnce());
+    const stopping = worker.stop();
+    vi.mocked(repository.heartbeat).mockClear();
+    try {
+      await vi.waitFor(() => expect(repository.heartbeat).toHaveBeenCalled());
+      expect(vi.mocked(engine.execute).mock.calls[0]?.[1].signal.aborted).toBe(false);
+    } finally {
+      finish();
+      await stopping;
+    }
+    expect(repository.complete).toHaveBeenCalledOnce();
+    expect(repository.claim).toHaveBeenCalledOnce();
   });
   it('never persists raw provider errors or unknown error codes', async () => {
     for (const error of [

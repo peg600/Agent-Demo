@@ -5,3 +5,77 @@ include:
     env_file: ./.env
   - path: ./infra/ragflow/compose.yaml
     env_file: ./infra/ragflow/.env
+
+x-database: &database
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://gard_dev:${POSTGRES_PASSWORD}@postgres:5432/gard_agent}
+  CHECKPOINT_DATABASE_URL: ${COMPOSE_CHECKPOINT_DATABASE_URL:-postgresql://gard_dev:${POSTGRES_PASSWORD}@postgres:5432/gard_agent}
+
+x-app-image: &app-image
+  image: gard-agent:local
+  profiles: [app]
+
+x-service: &service
+  <<: *app-image
+  pull_policy: never
+  restart: unless-stopped
+  depends_on:
+    app-init: { condition: service_completed_successfully }
+  networks: [default, ragflow]
+  volumes:
+    - type: bind
+      source: ./knowledge
+      target: /app/knowledge
+      read_only: true
+  environment: &app-env
+    <<: *database
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+    DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-flash}
+    RAGFLOW_BASE_URL: ${COMPOSE_RAGFLOW_BASE_URL:-http://ragflow-cpu}
+    RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
+    RAGFLOW_DATASET_IDS: ${RAGFLOW_DATASET_IDS:-}
+    KNOWLEDGE_SOURCES_PATH: ${KNOWLEDGE_SOURCES_PATH:-knowledge/sources.local.json}
+    KNOWLEDGE_FAQ_PATH: ${KNOWLEDGE_FAQ_PATH:-}
+    RERANK_MODE: ${RERANK_MODE:-cross_encoder}
+    RERANK_BASE_URL: ${COMPOSE_RERANK_BASE_URL:-http://tei-rerank}
+    LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+    LANGFUSE_BASE_URL: ${COMPOSE_LANGFUSE_BASE_URL:-http://host.docker.internal:3000}
+    LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+    LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-local}
+    MAX_TASKS_PER_MESSAGE: ${MAX_TASKS_PER_MESSAGE:-5}
+    MAX_TOOL_CALLS_PER_RUN: ${MAX_TOOL_CALLS_PER_RUN:-8}
+    TOOL_TIMEOUT_MS: ${TOOL_TIMEOUT_MS:-15000}
+    MODEL_TIMEOUT_MS: ${MODEL_TIMEOUT_MS:-60000}
+
+services:
+  app-init:
+    <<: *app-image
+    build: .
+    pull_policy: build
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment: *database
+    command: ["sh", "-ec", "node apps/api/migrate.mjs && node apps/api/dist/db/setup-checkpoints.js"]
+    restart: "no"
+  api:
+    <<: *service
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+      API_PORT: "3001"
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://127.0.0.1:5173}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+    command: ["node", "apps/api/dist/server.js"]
+    ports:
+      - "127.0.0.1:${API_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/live').then(r=>process.exit(r.ok ? 0 : 1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+  worker:
+    <<: *service
+    command: ["node", "apps/api/dist/worker.js"]
+    stop_grace_period: 5m

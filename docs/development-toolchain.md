@@ -25,7 +25,7 @@ pnpm dev
 
 如果终端没有 pnpm shim，可以用 `corepack pnpm` 替代 `pnpm`，无需修改全局 pnpm 版本。前端为 `http://127.0.0.1:5173`，API 为 `http://127.0.0.1:3001/health/live`。页面会通过 Vite 代理检查 API 连通性。
 
-`pnpm dev` 先构建共享契约，再同时启动契约监听、API 热更新和 Vite。端口已启用严格检查，发生占用时不会悄悄切换到另一个端口。
+`pnpm dev` 先构建共享契约，再同时启动契约监听、API、独立 worker 热更新和 Vite。端口已启用严格检查，发生占用时不会悄悄切换到另一个端口。
 
 ```powershell
 pnpm deps:check
@@ -43,7 +43,7 @@ Playwright 使用 Chromium，在独立的 3101/5174 端口启动测试服务。�
 
 ### 业务端到端验收
 
-从仓库根目录在 PowerShell 执行。验收工具接受本机空的 `gard_e2e_` 数据库。它应用迁移、初始化真实 PostgreSQL 检查点、播种并启动 API。模型和检索通过 3102 上的可控测试服务响应。用例覆盖表单续填、发送丢失后重发、后续问答失败与恢复、真实拍场推荐和重复确认回执。
+从仓库根目录在 PowerShell 执行。验收工具接受本机空的 `gard_e2e_` 数据库。它应用迁移、初始化真实 PostgreSQL 检查点、播种并分别启动 API 和 worker。模型和检索通过 3102 上的可控测试服务响应。用例覆盖表单续填、发送丢失后重发、后续问答失败与恢复、真实拍场推荐和重复确认回执。
 
 ```powershell
 $testName = 'gard-e2e-' + (Get-Random)
@@ -67,7 +67,7 @@ try {
 }
 ```
 
-生产构建输出在各包的 dist 下；API 可以用 `pnpm --filter @gard/api start` 启动。Web 的 `preview` 仅用于检查静态构建，不提供开发代理；完整生产前后端代理将在容器部署阶段配置。
+生产构建输出在各包的 dist 下。分别使用 `pnpm --filter @gard/api start` 和 `pnpm --filter @gard/api start:worker` 启动 API 与 worker。Web 的 `preview` 仅用于检查静态构建，不提供开发代理；完整生产前后端代理将在容器部署阶段配置。
 
 ## 环境变量和数据
 

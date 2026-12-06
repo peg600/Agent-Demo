@@ -53,7 +53,6 @@ export async function registerConversationRoutes(
   config: () => ConversationConfig = readConversationConfig,
   workflows?: {
     repository: WorkflowRepository;
-    wake: () => void;
     forms?: FormRepository;
     routeChatMessage?: ReturnType<typeof createChatMessageRouter>;
   },
@@ -208,7 +207,6 @@ export async function registerConversationRoutes(
             )
           : await repository.send(digest, conversationId, input, now);
       reply.status(result.duplicate ? 200 : result.processing === 'queued' ? 202 : 201);
-      if (result.processing === 'queued') workflows?.wake();
       return result;
     }),
   );
@@ -243,7 +241,6 @@ export async function registerConversationRoutes(
             now,
           );
           reply.status(result.duplicate ? 200 : 202);
-          workflows.wake();
           return result;
         }),
       );
@@ -293,10 +290,7 @@ export async function registerConversationRoutes(
             requestId,
             now,
           );
-          if (data.status === 'queued') {
-            reply.status(202);
-            workflows.wake();
-          }
+          if (data.status === 'queued') reply.status(202);
           return { data };
         }),
       );
@@ -320,10 +314,7 @@ export async function registerConversationRoutes(
             now,
             expectedSequence,
           );
-          if (data.status === 'queued') {
-            reply.status(202);
-            workflows.wake();
-          }
+          if (data.status === 'queued') reply.status(202);
           return { data };
         }),
       );
