@@ -154,7 +154,7 @@ describe('unified input message dispatch', () => {
 
   it.each([
     [{ contact: '暂未提供' }, 'FORM_INVALID_CONTACT'],
-    [{ auctionSessionId: 'demo-expired' }, 'FORM_INVALID_AUCTION'],
+    [{ auctionSessionId: 'demo-missing' }, 'FORM_INVALID_AUCTION'],
   ] as const)(
     'rejects invalid chat fields before saving or enqueueing (%s)',
     async (fields, code) => {
@@ -170,7 +170,7 @@ describe('unified input message dispatch', () => {
 
   it('notifies about rejected fields and queues only the question once for mixed input', async () => {
     const { query, repository } = fixture(2, false);
-    const rejectedPatch = { ...dispatch, fields: { auctionSessionId: 'demo-expired' } };
+    const rejectedPatch = { ...dispatch, fields: { auctionSessionId: 'demo-missing' } };
     const result = await repository.send('digest', conversationId, input, now, rejectedPatch);
     expect(result).toMatchObject({ processing: 'queued', duplicate: false });
     expect(result.runId).not.toBe(formRunId);
@@ -183,7 +183,7 @@ describe('unified input message dispatch', () => {
     );
     expect(notice).toHaveLength(1);
     expect(notice[0]?.[1]).toEqual(
-      expect.arrayContaining([expect.stringContaining('预约补充未保存。拍场已结束或不可预约'), 4]),
+      expect.arrayContaining([expect.stringContaining('预约补充未保存。所选拍场不在目录中'), 4]),
     );
     const questionRuns = query.mock.calls.filter(([sql]) =>
       sql.startsWith('INSERT INTO app.workflow_runs'),

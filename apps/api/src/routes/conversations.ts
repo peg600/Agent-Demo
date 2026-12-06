@@ -46,6 +46,15 @@ export function readConversationConfig(env: NodeJS.ProcessEnv = process.env): Co
   return { sessionSecret, webOrigin };
 }
 
+function isTrustedWebOrigin(requestOrigin: string | undefined, webOrigin: string) {
+  if (requestOrigin === webOrigin) return true;
+  const alias = new URL(webOrigin);
+  if (alias.hostname === '127.0.0.1') alias.hostname = 'localhost';
+  else if (alias.hostname === 'localhost') alias.hostname = '127.0.0.1';
+  else return false;
+  return requestOrigin === alias.origin;
+}
+
 export async function registerConversationRoutes(
   app: FastifyInstance,
   repository: ConversationRepository,
@@ -101,7 +110,10 @@ export async function registerConversationRoutes(
       reply.header('Cache-Control', 'no-store');
       try {
         const settings = config();
-        if (request.method === 'POST' && request.headers.origin !== settings.webOrigin) {
+        if (
+          request.method === 'POST' &&
+          !isTrustedWebOrigin(request.headers.origin, settings.webOrigin)
+        ) {
           throw new ConversationError(403, 'ORIGIN_REJECTED', '请求来源不受信任。');
         }
         const result = await work(request, reply, settings, clock());

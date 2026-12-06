@@ -22,7 +22,10 @@ test('three concurrent runs can persist independent final checkpoints while hold
   const saver = new PostgresSaver(pool, undefined, { schema: 'workflow' });
   const provider = createBusinessProvider();
   const count = 3;
-  const engine = createAgentEngine({ recommendations: async () => [] }, count);
+  const engine = createAgentEngine(
+    { recommendations: async () => ({ data: [], isDemo: true }) },
+    count,
+  );
   const runIds = Array.from({ length: count }, () => randomUUID());
   const controller = new AbortController();
   let guard;

@@ -1,14 +1,14 @@
 # Agent-Demo
 An AI Customer Support Agent Demo
 
-嘉德智能客服 Agent 的 Windows 本地演示项目，目标包括参拍须知问答、拍场查询推荐、对话表单、多问题拆解及中断恢复。业务使用虚构资料，不连接真实拍卖生产系统。
+嘉德智能客服 Agent 的 Windows 本地演示项目，目标包括参拍须知问答、拍场查询推荐、对话表单、多问题拆解及中断恢复。本机可加载嘉德官网资料与真实拍场目录，咨询受理记录保存在本地业务库。
 
-技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [实施结果](docs/result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
+技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 OpenAI Node SDK 调用 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [拍场与预约验收](docs/history/TASK-020/r1-01-result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
 
 ## 开发入口
 
 - [前后端开发环境](docs/development-toolchain.md)：依赖、启动、构建、检查和测试命令。
-- [拍卖会与拍场模块](docs/auction-catalog.md)：演示目录、数据初始化、接口与页面。
+- [拍卖会与拍场模块](docs/auction-catalog.md)：嘉德真实目录同步、筛选、推荐与拍后咨询。
 - [会话与历史消息](docs/conversations.md)：匿名身份、会话列表、消息保存和分页历史，入口 `/chat`。
 - [知识问答与Agent工作流](docs/knowledge-workflow.md)：模型/知识库配置、检查点初始化、任务执行、SSE与来源展示。
 - [架构与接口](docs/architecture.md)：服务分工、工作流、数据一致性和恢复方案。
@@ -19,7 +19,7 @@ An AI Customer Support Agent Demo
 
 数据库和 RAGFlow 在 Docker Desktop，前后端在宿主机热更新。根 `compose.yaml` 管理启动配置，RAGFlow 的 TEI 向量服务在本机 NVIDIA GPU 上运行 Qwen3-Embedding-0.6B。运行数据和首次自动下载的权重缓存绑定到项目 `data/`，该目录由 Git 忽略。[本地向量模型配置](docs/local-development.md#ragflow-本地向量模型)
 
-基础前后端可以独立于 Docker 启动：在项目根目录执行 `pnpm dev`，访问 `http://127.0.0.1:5173/setup` 检查连接。首页拍卖目录需要业务PostgreSQL，并先执行 `pnpm db:migrate` 和 `pnpm db:seed`；这些写库步骤本轮未执行。实际验证结果见 [实施结果](docs/result.md)。
+基础前后端可以独立于 Docker 启动：在项目根目录执行 `pnpm dev`，访问 `http://127.0.0.1:5173/setup` 检查连接。浏览器打开 `http://localhost:5173/` 或 `http://127.0.0.1:5173/` 即可开始咨询。聊天使用的拍场目录来自业务 PostgreSQL。首次运行 `pnpm db:migrate` 和 `pnpm db:sync-guardian` 即可导入嘉德 2026 秋拍两个阶段的 44 个专场。实际验证结果见 [真实目录验收](docs/history/TASK-020/r1-01-result.md)。
 
 ## 项目目录
 

@@ -34,9 +34,11 @@ describe('DeepSeek structured generation', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('sends the Zod schema to DeepSeek Responses with the default model', async () => {
+    vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'X-Private: fixture-only');
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json(completed(JSON.stringify({ author: '齐白石' }))));
@@ -48,8 +50,9 @@ describe('DeepSeek structured generation', () => {
     expect(options).toMatchObject({
       method: 'POST',
       redirect: 'manual',
-      headers: { Authorization: 'Bearer fixture-deepseek-key' },
     });
+    expect(new Headers(options?.headers).get('authorization')).toBe('Bearer fixture-deepseek-key');
+    expect(new Headers(options?.headers).has('x-private')).toBe(false);
     expect(JSON.parse(String(options?.body))).toMatchObject({
       model: 'deepseek-flash',
       instructions: '抽取拍品作者。',
@@ -70,6 +73,26 @@ describe('DeepSeek structured generation', () => {
       reasoning: { effort: 'none' },
     });
   });
+
+  it.each(['customer_plan', 'customer_plan_v2', 'grounded_answer'])(
+    'uses high reasoning for %s and only returns the final message',
+    async (operation) => {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json(completed('{"author":"齐白石"}')));
+      vi.stubGlobal('fetch', request);
+      await expect(
+        createStructuredModel(env).generate(
+          operation,
+          schema,
+          'test',
+          {},
+          new AbortController().signal,
+        ),
+      ).resolves.toEqual({ author: '齐白石' });
+      expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).reasoning.effort).toBe('high');
+    },
+  );
 
   it('rejects an incomplete result even if its text can be parsed', async () => {
     const payload = { ...completed('{"author":"齐白石"}'), status: 'incomplete' };

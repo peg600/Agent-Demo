@@ -237,8 +237,8 @@ export const auctionEvents = appSchema.table(
     previewStartsAt: timestamp('preview_starts_at', {
       withTimezone: true,
       mode: 'string',
-    }).notNull(),
-    previewEndsAt: timestamp('preview_ends_at', { withTimezone: true, mode: 'string' }).notNull(),
+    }),
+    previewEndsAt: timestamp('preview_ends_at', { withTimezone: true, mode: 'string' }),
     description: text('description').notNull(),
     isDemo: boolean('is_demo').notNull().default(true),
     sourceNote: text('source_note').notNull(),
@@ -260,10 +260,14 @@ export const auctions = appSchema.table(
       .references(() => auctionEvents.id, { onDelete: 'restrict' }),
     title: text('title').notNull(),
     category: text('category').notNull(),
+    subjects: text('subjects')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     startsAt: timestamp('starts_at', { withTimezone: true, mode: 'string' }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true, mode: 'string' }).notNull(),
-    hall: text('hall').notNull(),
-    lotCount: integer('lot_count').notNull(),
+    hall: text('hall'),
+    lotCount: integer('lot_count'),
     description: text('description').notNull(),
     isDemo: boolean('is_demo').notNull().default(true),
     sourceNote: text('source_note').notNull(),
@@ -274,7 +278,7 @@ export const auctions = appSchema.table(
     check('auctions_nonnegative_lots', sql`${t.lotCount} >= 0`),
     check(
       'auctions_category',
-      sql`${t.category} in ('painting', 'porcelain', 'jewelry', 'wine', 'books', 'contemporary')`,
+      sql`${t.category} in ('painting', 'porcelain', 'jewelry', 'wine', 'books', 'contemporary', 'other')`,
     ),
     index('auctions_event_start_idx').on(t.eventId, t.startsAt),
     index('auctions_category_start_idx').on(t.category, t.startsAt),

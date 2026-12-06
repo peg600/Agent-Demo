@@ -51,7 +51,7 @@ export function registerAuctionRoutes(
         try {
           const result = await read(parsed.data, now);
           if (result === null)
-            return fail(reply, 404, 'AUCTION_NOT_FOUND', '未找到该演示拍卖会或拍场。');
+            return fail(reply, 404, 'AUCTION_NOT_FOUND', '未找到该拍卖会或拍场。');
           return output.parse(result);
         } catch (error) {
           // Do not serialize DB error objects: they can contain SQL or connection details.
@@ -71,18 +71,22 @@ export function registerAuctionRoutes(
       },
     );
   }
-  const meta = (now: Date) => ({ isDemo: true as const, asOf: now.toISOString() });
+  const meta = (now: Date, isDemo: boolean) => ({ isDemo, asOf: now.toISOString() });
   const idInput = z.object({ id: auctionIdSchema });
   route(
     '/api/auction-events',
     auctionEventsQuerySchema,
     auctionEventsResponseSchema,
-    async (query, now) => ({
-      ...(await repository.listEvents(query, now)),
-      page: query.page,
-      pageSize: query.pageSize,
-      meta: meta(now),
-    }),
+    async (query, now) => {
+      const result = await repository.listEvents(query, now);
+      return {
+        data: result.data,
+        total: result.total,
+        page: query.page,
+        pageSize: query.pageSize,
+        meta: meta(now, result.isDemo),
+      };
+    },
   );
   route(
     '/api/auction-events/:id',
@@ -90,7 +94,7 @@ export function registerAuctionRoutes(
     auctionEventDetailResponseSchema,
     async ({ id }, now) => {
       const found = await repository.eventDetail(id, now);
-      return found ? { ...found, meta: meta(now) } : null;
+      return found ? { ...found, meta: meta(now, found.data.isDemo) } : null;
     },
     true,
   );
@@ -98,12 +102,16 @@ export function registerAuctionRoutes(
     '/api/auction-sessions',
     auctionSessionsQuerySchema,
     auctionSessionsResponseSchema,
-    async (query, now) => ({
-      ...(await repository.listSessions(query, now)),
-      page: query.page,
-      pageSize: query.pageSize,
-      meta: meta(now),
-    }),
+    async (query, now) => {
+      const result = await repository.listSessions(query, now);
+      return {
+        data: result.data,
+        total: result.total,
+        page: query.page,
+        pageSize: query.pageSize,
+        meta: meta(now, result.isDemo),
+      };
+    },
   );
   route(
     '/api/auction-sessions/:id',
@@ -111,7 +119,7 @@ export function registerAuctionRoutes(
     auctionSessionDetailResponseSchema,
     async ({ id }, now) => {
       const found = await repository.sessionDetail(id, now);
-      return found ? { ...found, meta: meta(now) } : null;
+      return found ? { ...found, meta: meta(now, found.data.isDemo) } : null;
     },
     true,
   );
@@ -119,6 +127,9 @@ export function registerAuctionRoutes(
     '/api/auction-recommendations',
     auctionRecommendationsQuerySchema,
     auctionRecommendationsResponseSchema,
-    async (query, now) => ({ data: await repository.recommendations(query, now), meta: meta(now) }),
+    async (query, now) => {
+      const { data, isDemo } = await repository.recommendations(query, now);
+      return { data, meta: meta(now, isDemo) };
+    },
   );
 }

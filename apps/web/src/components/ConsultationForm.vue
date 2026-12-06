@@ -3,6 +3,7 @@ import { computed, nextTick, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { RouterLink } from 'vue-router';
 import {
   auctionSessionsResponseSchema,
+  auctionStatusLabels,
   type AuctionSession,
   type ConsultationPatch,
   type FormDraft,
@@ -28,28 +29,29 @@ const sessions = ref<AuctionSession[]>([]);
 const sessionsLoading = ref(false);
 const sessionsError = ref('');
 let sessionsRequest: AbortController | undefined;
+const nextSessionPage = ref<number | null>(1);
 async function loadSessions() {
+  const page = nextSessionPage.value;
+  if (page === null) return;
   sessionsRequest?.abort();
   const request = new AbortController();
   sessionsRequest = request;
   sessionsLoading.value = true;
   sessionsError.value = '';
   try {
-    const pages = await Promise.all(
-      ['upcoming', 'ongoing'].map(async (status) => {
-        const response = await fetch(
-          `/api/auction-sessions?status=${status}&pageSize=50&sort=startAsc`,
-          {
-            signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
-            credentials: 'same-origin',
-          },
-        );
-        if (!response.ok) throw new Error('Catalogue unavailable');
-        return auctionSessionsResponseSchema.parse(await response.json()).data;
-      }),
-    );
+    const response = await fetch(`/api/auction-sessions?page=${page}&pageSize=50&sort=startDesc`, {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+      credentials: 'same-origin',
+    });
+    if (!response.ok) throw new Error('Catalogue unavailable');
+    const result = auctionSessionsResponseSchema.parse(await response.json());
     if (sessionsRequest !== request || request.signal.aborted) return;
-    sessions.value = [...new Map(pages.flat().map((session) => [session.id, session])).values()];
+    sessions.value = [
+      ...new Map(
+        [...sessions.value, ...result.data].map((session) => [session.id, session]),
+      ).values(),
+    ];
+    nextSessionPage.value = result.page * result.pageSize < result.total ? result.page + 1 : null;
   } catch {
     if (sessionsRequest === request && !request.signal.aborted)
       sessionsError.value = '暂时无法读取可咨询的拍场，请重试。';
@@ -178,7 +180,12 @@ function chooseAuction(event: Event) {
             已保存的拍场
           </option>
           <option v-for="session in sessions" :key="session.id" :value="session.id">
-            {{ session.title }} · {{ session.city }} · {{ formatDate(session.startsAt) }}
+            {{ session.title }} · {{ session.city }} · {{ formatDate(session.startsAt) }} ·
+            {{
+              session.status === 'ended'
+                ? '已结束，可预约拍后咨询'
+                : auctionStatusLabels[session.status]
+            }}
           </option>
         </select>
         <p v-if="sessionsLoading" class="muted" role="status">正在读取拍场…</p>
@@ -186,7 +193,10 @@ function chooseAuction(event: Event) {
           {{ sessionsError }}
           <button type="button" class="secondary" @click="loadSessions">重试</button>
         </p>
-        <p v-else-if="!sessions.length" class="muted">当前没有可咨询的演示拍场。</p>
+        <p v-else-if="!sessions.length" class="muted">当前没有可咨询的拍场。</p>
+        <button v-else-if="nextSessionPage" type="button" class="secondary" @click="loadSessions">
+          加载更多拍场
+        </button>
         <RouterLink to="/sessions" target="_blank" rel="noopener noreferrer"
           >查看拍场详情</RouterLink
         >

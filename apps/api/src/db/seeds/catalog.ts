@@ -9,7 +9,11 @@ const provenance = {
     '演示数据：参考中国嘉德公开拍卖分类；本记录的名称、日期、地点、拍品数均为本地虚构，不代表官网安排。',
 };
 
-const eventTemplates: (AuctionEventRecord & { startDayOffset: number })[] = [
+const eventTemplates: (AuctionEventRecord & {
+  startDayOffset: number;
+  previewStartsAt: string;
+  previewEndsAt: string;
+})[] = [
   {
     id: 'demo-event-autumn-2026',
     startDayOffset: -1,
@@ -59,6 +63,7 @@ const eventTemplates: (AuctionEventRecord & { startDayOffset: number })[] = [
 const sessionTemplates: AuctionSessionRecord[] = [
   {
     id: 'demo-session-autumn-ink',
+    subjects: [],
     eventId: 'demo-event-autumn-2026',
     title: '墨韵清赏——中国书画演示专场',
     category: 'painting',
@@ -71,6 +76,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-autumn-jade',
+    subjects: ['珠宝', '翡翠'],
     eventId: 'demo-event-autumn-2026',
     title: '玉色流光——珠宝翡翠演示专场',
     category: 'jewelry',
@@ -83,6 +89,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-autumn-porcelain',
+    subjects: ['瓷器', '工艺品'],
     eventId: 'demo-event-autumn-2026',
     title: '器物新赏——瓷器与工艺品演示专场',
     category: 'porcelain',
@@ -95,6 +102,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-autumn-wine',
+    subjects: ['酒', '茶'],
     eventId: 'demo-event-autumn-2026',
     title: '陈香雅酌——佳酿与茶演示专场',
     category: 'wine',
@@ -107,6 +115,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-autumn-books',
+    subjects: ['古籍'],
     eventId: 'demo-event-autumn-2026',
     title: '纸上春秋——古籍善本演示专场',
     category: 'books',
@@ -119,6 +128,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-autumn-contemporary',
+    subjects: ['当代艺术'],
     eventId: 'demo-event-autumn-2026',
     title: '时代色彩——当代艺术演示专场',
     category: 'contemporary',
@@ -131,6 +141,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-winter-art',
+    subjects: ['当代艺术'],
     eventId: 'demo-event-winter-2026',
     title: '冬日观色——当代艺术演示专场',
     category: 'contemporary',
@@ -143,6 +154,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-winter-books',
+    subjects: ['古籍'],
     eventId: 'demo-event-winter-2026',
     title: '书林拾珍——古籍演示专场',
     category: 'books',
@@ -155,6 +167,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-winter-jewel',
+    subjects: ['珠宝'],
     eventId: 'demo-event-winter-2026',
     title: '璀璨冬藏——珠宝演示专场',
     category: 'jewelry',
@@ -167,6 +180,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-winter-ceramics',
+    subjects: ['瓷器'],
     eventId: 'demo-event-winter-2026',
     title: '雅器冬赏——瓷器演示专场',
     category: 'porcelain',
@@ -179,6 +193,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-summer-ink',
+    subjects: [],
     eventId: 'demo-event-summer-2026',
     title: '夏山清远——书画演示专场',
     category: 'painting',
@@ -191,6 +206,7 @@ const sessionTemplates: AuctionSessionRecord[] = [
   },
   {
     id: 'demo-session-summer-tea',
+    subjects: ['茶'],
     eventId: 'demo-event-summer-2026',
     title: '清茗旧藏——佳茗演示专场',
     category: 'wine',

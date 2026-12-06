@@ -45,7 +45,6 @@ const {
 
 const {
   run: activeRun,
-  events: runEvents,
   partialAnswer,
   responseWaitExpired,
   cancelling,
@@ -84,11 +83,6 @@ const {
   cancel: cancelForm,
   refresh: refreshForm,
 } = consultation;
-const steps = computed(() =>
-  runEvents.value.filter((event) =>
-    ['plan.ready', 'task.started', 'task.completed'].includes(event.type),
-  ),
-);
 const visiblePartialAnswer = computed(() => {
   if (!partialAnswer.value.trim()) return '';
   const lastUserSequence = messages.value.findLast((message) => message.role === 'user')?.sequence;
@@ -106,23 +100,29 @@ const visiblePartialAnswer = computed(() => {
 function onInput(event: Event) {
   updateDraft((event.target as HTMLTextAreaElement).value);
 }
+
+function splitSessionLinks(content: string) {
+  return content.split(/(?<=目录：)(\/sessions\/[a-z0-9-]+)(?=\s|$)/u);
+}
 </script>
 
 <template>
   <main class="chat-page">
     <header class="chat-intro">
-      <p class="eyebrow">嘉德智能客服 · 本地开发</p>
-      <h1>客服会话</h1>
-      <p>查询参拍演示知识与拍场，填写咨询预约并确认提交，也可以随时回看历史。</p>
+      <h1>拍卖咨询</h1>
+      <p>查询拍卖日程、了解参拍规则，或预约拍后咨询。</p>
     </header>
 
-    <section v-if="identityRequired" class="identity-panel" aria-labelledby="identity-heading">
-      <h2 id="identity-heading">建立或恢复匿名身份</h2>
-      <p>首次使用、身份过期或浏览器 Cookie 已清除时，需要重新建立匿名身份。</p>
-      <p>历史会话归属于原身份。重新建立身份无法找回已失效身份的历史；请勿输入真实客户隐私。</p>
+    <section
+      v-if="identityRequired || identityLoading"
+      class="identity-panel"
+      aria-labelledby="identity-heading"
+    >
+      <h2 id="identity-heading">访客咨询</h2>
+      <p>使用本浏览器即可咨询。清除 Cookie 或访客凭证过期后，之前的聊天记录将无法访问。</p>
       <p v-if="identityError" class="chat-error" role="alert">{{ identityError }}</p>
       <button :disabled="identityLoading" @click="establishIdentity">
-        {{ identityLoading ? '正在建立身份…' : '建立 / 重新建立匿名身份' }}
+        {{ identityLoading ? '正在进入…' : '开始咨询' }}
       </button>
     </section>
 
@@ -183,12 +183,10 @@ function onInput(event: Event) {
       >
         <header class="message-heading">
           <h2 id="conversation-heading">{{ conversation?.title ?? '开始一段咨询' }}</h2>
-          <span class="stage-label">知识库问答 · 演示</span>
         </header>
         <div v-if="!selectedId" class="chat-empty">
           <h3>关于拍卖，有什么想了解的？</h3>
           <p>新建会话或选择左侧历史，记录你的咨询。</p>
-          <p>匿名身份保存在本浏览器 Cookie 中，有效期 30 天。</p>
         </div>
         <p v-else-if="detailLoading" class="chat-empty" role="status">正在读取历史消息…</p>
         <div v-else-if="detailError" class="chat-empty chat-error" role="alert">
@@ -200,7 +198,6 @@ function onInput(event: Event) {
             <button v-if="hasMore" class="secondary" :disabled="olderLoading" @click="loadOlder">
               {{ olderLoading ? '正在读取…' : '加载更早的消息' }}
             </button>
-            <span v-else class="muted">已显示全部历史</span>
             <p v-if="olderError" class="chat-error" role="alert">
               {{ olderError }} 可再次点击加载。
             </p>
@@ -225,7 +222,13 @@ function onInput(event: Event) {
                   formatDate(message.createdAt)
                 }}</time>
               </div>
-              <p>{{ message.content }}</p>
+              <p v-if="message.role === 'assistant'">
+                <template v-for="(part, index) in splitSessionLinks(message.content)" :key="index">
+                  <RouterLink v-if="index % 2" :to="part">查看专场详情</RouterLink>
+                  <template v-else>{{ part }}</template>
+                </template>
+              </p>
+              <p v-else>{{ message.content }}</p>
               <details v-if="message.sources.length" class="answer-sources">
                 <summary>回答来源（{{ message.sources.length }}）</summary>
                 <ol>
@@ -292,18 +295,6 @@ function onInput(event: Event) {
                   : '暂未收到回答，若有结果会显示在会话中。'
               }}
             </p>
-            <ol v-if="steps.length" class="run-steps">
-              <li v-for="step in steps" :key="step.id">
-                {{
-                  step.message ??
-                  (step.type === 'task.completed'
-                    ? '子任务完成'
-                    : step.type === 'plan.ready'
-                      ? '问题拆解完成'
-                      : '正在处理子任务')
-                }}
-              </li>
-            </ol>
             <p v-if="activeRun?.status === 'failed'" class="chat-error" role="alert">
               {{ activeRun.errorMessage ?? '本次回答未能完成。' }}
             </p>
@@ -424,10 +415,6 @@ function onInput(event: Event) {
 .muted {
   color: var(--muted);
 }
-.eyebrow {
-  font-size: 12px;
-  letter-spacing: 0.12em;
-}
 .identity-panel,
 .conversation-sidebar,
 .message-panel {
@@ -466,8 +453,7 @@ function onInput(event: Event) {
 .sidebar-heading span,
 .message-meta,
 .composer-footer span,
-.chat-pagination,
-.stage-label {
+.chat-pagination {
   color: var(--muted);
   font-size: 12px;
 }
@@ -523,12 +509,6 @@ function onInput(event: Event) {
 }
 .message-heading h2 {
   overflow-wrap: anywhere;
-}
-.stage-label {
-  flex-shrink: 0;
-  border-radius: 20px;
-  background: #f0eae1;
-  padding: 5px 10px;
 }
 .chat-empty {
   padding: 36px 24px;
@@ -626,11 +606,6 @@ function onInput(event: Event) {
 }
 .workflow-heading button {
   font-size: 12px;
-}
-.run-steps {
-  padding-left: 22px;
-  font-size: 13px;
-  color: var(--muted);
 }
 .answer-preview p {
   white-space: pre-wrap;

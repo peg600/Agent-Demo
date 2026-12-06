@@ -56,7 +56,7 @@ describe('GET /health/ready', () => {
     });
     expect(check.business.query).toHaveBeenCalledWith(
       expect.stringMatching(
-        /chat_follow_up, r\.checkpoint_id[\s\S]*response_deadline_at[\s\S]*LIMIT 0/,
+        /chat_follow_up, r\.checkpoint_id[\s\S]*response_deadline_at[\s\S]*subjects\[1\][\s\S]*LIMIT 0/,
       ),
     );
     expect(check.checkpoints.query).toHaveBeenCalledWith(

@@ -10,7 +10,8 @@ import ChatView from './views/ChatView.vue';
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', component: EventsView },
+    { path: '/', redirect: '/chat' },
+    { path: '/events', component: EventsView },
     { path: '/events/:id', component: EventDetailView },
     { path: '/sessions', component: SessionsView },
     { path: '/sessions/:id', component: SessionDetailView },

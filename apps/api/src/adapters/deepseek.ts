@@ -1,3 +1,5 @@
+import OpenAI from 'openai';
+import type { ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses';
 import { z } from 'zod';
 import { AgentError, bounded, checkAbort, integerSetting } from '../agent/errors.js';
 import { recordOperation } from './tracing.js';
@@ -82,27 +84,23 @@ function unavailable(retryable = false) {
   return new AgentError('MODEL_UNAVAILABLE', '模型服务暂不可用，请稍后重试。', retryable);
 }
 
-async function requestResponse(url: string, apiKey: string, body: string, signal: AbortSignal) {
-  let response: Response;
+// Planning and full evidence synthesis benefit from reasoning. The other operations
+// are short, time-budgeted classification, extraction or ranking calls.
+const highReasoningOperations = new Set(['customer_plan', 'customer_plan_v2', 'grounded_answer']);
+
+async function requestResponse(
+  client: OpenAI,
+  body: ResponseCreateParamsNonStreaming,
+  signal: AbortSignal,
+) {
   try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body,
-      signal,
-      redirect: 'manual',
-    });
-  } catch {
-    throw unavailable(true);
-  }
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
-    throw unavailable(transientStatuses.has(response.status));
-  }
-  try {
+    const response = await client.responses.create(body, { signal }).asResponse();
     return (await response.json()) as unknown;
   } catch (error) {
     if (error instanceof SyntaxError) throw invalidOutput();
+    if (error instanceof OpenAI.APIError && error.status !== undefined) {
+      throw unavailable(transientStatuses.has(error.status));
+    }
     throw unavailable(true);
   }
 }
@@ -130,9 +128,27 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
       if (!apiKey)
         throw new AgentError('MODEL_NOT_CONFIGURED', '尚未配置模型服务，请检查服务端配置。');
       const model = readModelName(env);
-      const url = `${readModelBaseUrl(env)}/responses`;
       const timeout = integerSetting(env, 'MODEL_TIMEOUT_MS', 60000, 120000);
-      const body = JSON.stringify({
+      const client = new OpenAI({
+        apiKey,
+        baseURL: readModelBaseUrl(env),
+        adminAPIKey: null,
+        organization: null,
+        project: null,
+        maxRetries: 0,
+        timeout,
+        logLevel: 'off',
+        // Only these headers may leave for DeepSeek, even if the host also
+        // configures OPENAI_CUSTOM_HEADERS for another application.
+        fetchOptions: { redirect: 'manual' },
+        fetch: (url, init) =>
+          fetch(url, {
+            ...init,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          }),
+      });
+      const effort = highReasoningOperations.has(name) ? 'high' : 'none';
+      const body: ResponseCreateParamsNonStreaming = {
         model,
         instructions: system,
         input: JSON.stringify(input),
@@ -144,15 +160,15 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
           },
         },
         max_output_tokens: options?.maxOutputTokens ?? 4000,
-        reasoning: { effort: 'none' },
-      });
+        reasoning: { effort },
+      };
 
       for (let attempt = 1; ; attempt++) {
         const startedAt = Date.now();
         let usageDetails: { input: number; output: number; total: number } | undefined;
         try {
           const payload = await bounded(signal, timeout, (requestSignal) =>
-            requestResponse(url, apiKey, body, requestSignal),
+            requestResponse(client, body, requestSignal),
           );
           const usage = usageSchema.safeParse(
             typeof payload === 'object' && payload !== null && 'usage' in payload
@@ -172,7 +188,7 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
           }
           await recordOperation('generation', name, startedAt, {
             model,
-            metadata: { attempt },
+            metadata: { attempt, highReasoning: effort === 'high' },
             ...(usageDetails && { usageDetails }),
           });
           return parsed;
@@ -189,6 +205,7 @@ export function createStructuredModel(env: NodeJS.ProcessEnv = process.env): Str
             statusMessage,
             metadata: {
               attempt,
+              highReasoning: effort === 'high',
               ...(error instanceof IncompleteModelOutput && { [error.reason]: true }),
             },
             ...(usageDetails && { usageDetails }),

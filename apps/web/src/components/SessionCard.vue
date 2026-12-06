@@ -23,13 +23,15 @@ defineProps<{ session: AuctionSession; reasons?: string[] }>();
       <dt>开始时间</dt>
       <dd>{{ formatDate(session.startsAt) }}</dd>
       <dt>地点</dt>
-      <dd>{{ session.city }} · {{ session.venue }} · {{ session.hall }}</dd>
+      <dd>
+        {{ session.city }} · {{ session.venue }}{{ session.hall ? ` · ${session.hall}` : '' }}
+      </dd>
     </dl>
     <ul v-if="reasons?.length" class="reasons">
       <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
     </ul>
     <div class="card-bottom">
-      <span>{{ session.lotCount }} 件演示拍品</span
+      <span v-if="session.lotCount !== null">{{ session.lotCount }} 件拍品</span
       ><RouterLink :to="`/sessions/${session.id}`"
         >查看拍场 <span aria-hidden="true">→</span></RouterLink
       >

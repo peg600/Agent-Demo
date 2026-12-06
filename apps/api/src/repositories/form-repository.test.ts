@@ -338,7 +338,7 @@ describe('consultation transaction boundaries (mock driver, no database)', () =>
   });
   it.each([
     [{ contact: '暂未提供' }, 'FORM_INVALID_CONTACT'],
-    [{ auctionSessionId: 'demo-expired' }, 'FORM_INVALID_AUCTION'],
+    [{ auctionSessionId: 'demo-missing' }, 'FORM_INVALID_AUCTION'],
   ] as const)('rejects invalid explicit card fields before enqueue (%s)', async (patch, code) => {
     const f = fixture();
     f.run.status = 'waiting_input';

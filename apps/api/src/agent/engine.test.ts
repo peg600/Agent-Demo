@@ -263,15 +263,34 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
     expect(generate.mock.calls.map(([name]) => name)).toEqual(['customer_plan', 'grounded_answer']);
   });
 
-  it('directly queries the nearest catalogue sessions with all explicit filters preserved', async () => {
-    const generate = vi.fn(async () => {
-      throw new Error('catalogue should bypass the model');
-    });
+  it('uses the planner even for previously hard-coded catalogue questions', async () => {
+    const planned = [{}, { city: '北京', category: 'painting' }];
+    const structured: StructuredModel = {
+      async generate<T>(_name: string, schema: z.ZodType<T>) {
+        return schema.parse({
+          tasks: [
+            {
+              ...task('auction'),
+              type: 'auction',
+              arguments: {
+                ...args,
+                ...planned.shift(),
+                recommend: true,
+              },
+            },
+          ],
+        });
+      },
+    };
+    const generate = vi.spyOn(structured, 'generate');
     const retrieve = vi.fn(async () => []);
-    const recommendations = vi.fn<AuctionRepository['recommendations']>(async () => []);
+    const recommendations = vi.fn<AuctionRepository['recommendations']>(async () => ({
+      data: [],
+      isDemo: true,
+    }));
     const emit = vi.fn(async () => {});
     const engine = createCheckpointedEngine({
-      model: { generate },
+      model: structured,
       retriever: { retrieve },
       auctions: {
         recommendations,
@@ -301,7 +320,10 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
     expect(emit.mock.calls).toContainEqual([
       expect.objectContaining({ type: 'task.started', taskType: 'auction' }),
     ]);
-    expect(generate).not.toHaveBeenCalled();
+    expect(generate.mock.calls.map(([name]) => name)).toEqual([
+      'customer_plan_v2',
+      'customer_plan_v2',
+    ]);
     expect(retrieve).not.toHaveBeenCalled();
   });
 

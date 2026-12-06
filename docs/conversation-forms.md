@@ -18,7 +18,7 @@ TASK-011 r1 / DEC-011，分流与续填行为更新于 TASK-014 r1。业务为�
 | --- | --- |
 | name | 称呼，1–80字符 |
 | contact | 3–120字符，程序校验邮箱或电话号码格式 |
-| auctionSessionId | 本地演示拍场ID，须存在且尚未结束 |
+| auctionSessionId | 已收录拍场 ID，须存在。真实已结束的专场可选择拍后咨询（DEC-019） |
 | question | 咨询内容，1–2000字符 |
 | consent | 必须由用户明确提供true；默认null |
 

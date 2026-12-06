@@ -17,8 +17,7 @@ test('preserves a mixed resume through exhausted leases and replays its original
   await db.connect();
   try {
     await page.goto('/chat');
-    await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-    await page.getByRole('button', { name: '＋ 新建会话' }).click();
+    await page.getByRole('button', { name: '开始咨询' }).click();
     await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
     const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
     const ask = async (text: string) => {

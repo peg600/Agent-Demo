@@ -207,7 +207,7 @@ describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
   });
   it.each([
     ['FORM_INVALID_CONTACT', '请输入有效的手机号或邮箱'],
-    ['FORM_INVALID_AUCTION', '拍场已结束或不可预约'],
+    ['FORM_INVALID_AUCTION', '所选拍场不在目录中'],
     ['FORM_CONSENT_REQUIRED', '请先确认同意联系'],
     ['FORM_VERSION_CONFLICT', '草稿已更新'],
   ])('shows a safe correction and pauses again after %s', async (code, hint) => {

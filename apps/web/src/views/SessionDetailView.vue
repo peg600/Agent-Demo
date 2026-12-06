@@ -39,16 +39,15 @@ const { data, loading, error, reload } = useCatalogue(
           <dd>{{ formatDate(data.data.startsAt) }} — {{ formatDate(data.data.endsAt) }}</dd>
           <dt>地点</dt>
           <dd>
-            {{ data.data.city }} · {{ data.data.venue }} · {{ data.data.hall }}<br />{{
-              data.event.address
-            }}
+            {{ data.data.city }} · {{ data.data.venue
+            }}{{ data.data.hall ? ` · ${data.data.hall}` : '' }}<br />{{ data.event.address }}
           </dd>
-          <dt>演示拍品数量</dt>
-          <dd>{{ data.data.lotCount }} 件</dd>
+          <dt>拍品数量</dt>
+          <dd>{{ data.data.lotCount === null ? '未收录' : `${data.data.lotCount} 件` }}</dd>
         </dl>
       </section>
       <aside class="source-note">
-        <strong>演示数据说明</strong>
+        <strong>{{ data.data.isDemo ? '演示数据说明' : '资料来源' }}</strong>
         <p>{{ data.data.sourceNote }}</p>
         <p>本页不提供竞价、报名或交易服务。实际场次安排请以中国嘉德官方公告为准。</p>
         <a
@@ -56,7 +55,7 @@ const { data, loading, error, reload } = useCatalogue(
           :href="safeSourceUrl(data.data.sourceUrl)!"
           target="_blank"
           rel="noopener noreferrer"
-          >官网日程参考 ↗</a
+          >查看官网来源 ↗</a
         >
       </aside>
     </template>

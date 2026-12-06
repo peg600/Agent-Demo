@@ -102,7 +102,7 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v1/system/healthz
 
 ## DeepSeek 模型配置
 
-从 [DeepSeek 平台 API Keys](https://platform.deepseek.com/api_keys) 创建 Key，填入根 `.env` 的 `DEEPSEEK_API_KEY`。模型默认为 `deepseek-flash`，可在 `DEEPSEEK_CHAT_MODEL` 指定。服务端通过 `https://api.deepseek.com/responses` 请求 JSON Schema 输出。模型地址只在本地协议测试时需要改动。填写后先运行 `pnpm eval -- --case=knowledge-commission` 验证真实模型路径。 [DeepSeek Responses API](https://api-docs.deepseek.com/api/create-response/)
+从 [DeepSeek 平台 API Keys](https://platform.deepseek.com/api_keys) 创建 Key，填入根 `.env` 的 `DEEPSEEK_API_KEY`。模型默认为 `deepseek-flash`，可在 `DEEPSEEK_CHAT_MODEL` 指定。客服使用官方 openai Node SDK 访问 `https://api.deepseek.com/responses`，认证与计费来自 DeepSeek。通用任务规划和完整知识回答使用 Flash 的 high 思考档；表单分流与字段抽取、拍场参数、重排和快速知识回答使用 none。所有聊天拍场查询都经 DeepSeek 规划提取条件；直接调用结构化目录 GET 接口时无需模型。模型地址只在本地协议测试时需要改动。填写后先运行 `pnpm eval -- --case=knowledge-commission` 验证真实模型路径。 [DeepSeek Responses API](https://api-docs.deepseek.com/api/create-response/)
 
 在 RAGFlow 的 **Model providers** 添加 **DeepSeek** 并填写 DeepSeek Key。固定的 RAGFlow v1.0.0 原生列表使用 `deepseek-v4-flash`，DeepSeek 会将这个别名路由到当前 Flash 模型。验证通过后，在 **Set default models** 选为 Chat 模型。数据集使用下节的本地 Embedding。 [RAGFlow 模型供应商](https://ragflow.io/docs/v1.0.0/llm_api_key_setup) · [DeepSeek 模型与别名](https://api-docs.deepseek.com/quick_start/pricing/)
 

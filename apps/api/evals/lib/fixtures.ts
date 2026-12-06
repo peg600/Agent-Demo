@@ -21,28 +21,38 @@ export function fixtureRetriever(chunks: ChunkFixture[]): KnowledgeRetriever {
 }
 
 export function fixtureAuctions(sessions: AuctionSession[]): AuctionRepository {
-  const sorted = [...sessions].sort((left, right) => left.startsAt.localeCompare(right.startsAt));
+  const byStart = (a: AuctionSession, b: AuctionSession) =>
+    Date.parse(a.startsAt) - Date.parse(b.startsAt);
+  const sorted = [...sessions].sort((a, b) => byStart(a, b) || a.id.localeCompare(b.id));
   return {
     async listEvents() {
-      return { data: [], total: 0 };
+      return { data: [], total: 0, isDemo: true };
     },
     async eventDetail() {
       return null;
     },
     async listSessions(query: AuctionSessionsQuery, now: Date) {
       const filtered = sorted.filter((session) => matches(session, query, now));
+      if (query.sort === 'startDesc')
+        filtered.sort((a, b) => byStart(b, a) || a.id.localeCompare(b.id));
       const start = (query.page - 1) * query.pageSize;
-      return { data: filtered.slice(start, start + query.pageSize), total: filtered.length };
+      return {
+        data: filtered.slice(start, start + query.pageSize),
+        total: filtered.length,
+        isDemo: true,
+      };
     },
     async sessionDetail() {
       return null;
     },
     async recommendations(query) {
-      return sorted
+      const data = sorted
         .filter((session) => !query.city || session.city === query.city)
         .filter((session) => !query.category || session.category === query.category)
+        .filter((session) => !query.subject || session.subjects.includes(query.subject))
         .slice(0, query.limit)
         .map((session) => ({ session, reasons: ['本地演示推荐'] }));
+      return { data, isDemo: true };
     },
     async close() {},
   };
@@ -55,10 +65,17 @@ function matches(session: AuctionSession, query: AuctionSessionsQuery, now: Date
   }
   if (query.city && session.city !== query.city) return false;
   if (query.category && session.category !== query.category) return false;
+  if (query.subject && !session.subjects.includes(query.subject)) return false;
   if (query.status && statusOf(session, now) !== query.status) return false;
-  const day = session.startsAt.slice(0, 10);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(
+    new Date(session.startsAt),
+  );
   if (query.dateFrom && day < query.dateFrom) return false;
   if (query.dateTo && day > query.dateTo) return false;
+  if (query.endedBy) {
+    const nextMidnight = Date.parse(`${query.endedBy}T00:00:00+08:00`) + 86_400_000;
+    if (Date.parse(session.endsAt) >= nextMidnight) return false;
+  }
   return true;
 }
 

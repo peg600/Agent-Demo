@@ -153,9 +153,10 @@ describe('knowledge evidence and adapter boundaries', () => {
       await answerKnowledge('保证金什么时候退？', [], model, retrieval, signal()),
       await answerFastKnowledge('保证金什么时候退？', model, retrieval, signal()),
     ]) {
-      expect(result.answer).toContain(clause);
+      expect(result.answer).toContain('仅适用于甲场。');
+      expect(result.answer).toContain('保证金七个工作日内退还；竞得者须先结清款项。');
       expect(result.answer).toContain('甲场须知');
-      expect(result.answer).toContain('提供该场规则公告');
+      expect(result.answer).not.toContain('请提供该场规则公告');
       expect(result.sources).toMatchObject([{ id: chunk.id, version: 'v1', excerpt: clause }]);
     }
     expect(model.generate).not.toHaveBeenCalled();
@@ -176,7 +177,7 @@ describe('knowledge evidence and adapter boundaries', () => {
     ).toMatchObject({ feedback: 'no_evidence', sources: [] });
   });
 
-  it('asks for the applicable notice when the reranker drops a conflicting clause, and declines irrelevant or clipped clauses', async () => {
+  it('shows conflicting sources independently even if reranking drops one and the layout model fails', async () => {
     const first = { ...chunk, text: '甲场佣金为 10%。' };
     const second = { ...chunk, id: 'second', documentId: 'other', text: '乙场佣金为 15%。' };
     const model: StructuredModel = {
@@ -201,8 +202,10 @@ describe('knowledge evidence and adapter boundaries', () => {
       signal(),
       { reranker },
     );
-    expect(conflict).toMatchObject({ feedback: 'no_evidence', sources: [] });
-    expect(conflict.answer).not.toMatch(/10%|15%/u);
+    expect(conflict.sources.map((source) => source.id)).toEqual([first.id, second.id]);
+    expect(conflict.answer).toContain(first.text);
+    expect(conflict.answer).toContain(second.text);
+    expect(conflict.answer).toContain('您想核对哪场');
     for (const text of ['本周开放预展。', '佣金细则。'.repeat(500)]) {
       await expect(
         answerKnowledge(
@@ -216,6 +219,182 @@ describe('knowledge evidence and adapter boundaries', () => {
         ),
       ).resolves.toMatchObject({ feedback: 'no_evidence', sources: [] });
     }
+  });
+
+  it('combines complementary clauses, including an exception without the keyword, and omits a different role', async () => {
+    const rate = {
+      ...chunk,
+      text: '北京秋拍买方在 15 日内付清按落槌价的 16.5%，第 16 日起为 18%。',
+      title: '买方佣金优惠计划',
+    };
+    const phase = {
+      ...chunk,
+      id: 'phase',
+      title: '两阶段安排',
+      text: '两阶段分别从各阶段结束日计算。买卖抵扣不适用。北京秋拍买方付清当期价款的优惠费率为 16.5%。',
+    };
+    const seller = {
+      ...chunk,
+      documentId: 'other',
+      id: 'seller',
+      title: '卖方须知',
+      text: '卖方佣金依委托合同确定。',
+    };
+    const model: StructuredModel = {
+      async generate(name, schema, _system, input) {
+        expect(name).toBe('policy_evidence_layout');
+        expect(input).toMatchObject({
+          evidence: [{ sentences: [{ id: 1 }] }, { sentences: [{ id: 2 }, { id: 3 }, { id: 4 }] }],
+        });
+        return schema.parse({
+          mode: 'combine',
+          selected: [1, 2],
+
+          followUp: 'none',
+        });
+      },
+    };
+    const result = await answerKnowledge(
+      '北京秋拍买方佣金提前付清需要交多少？',
+      [],
+      model,
+      { retrieve: async () => [rate, phase, seller] },
+      signal(),
+    );
+    expect(result.answer).toContain(`费用标准：${rate.text} [1]`);
+    expect(result.answer).toContain('期限与起算：两阶段分别从各阶段结束日计算。 [2]');
+    expect(result.answer).toContain('例外情况：买卖抵扣不适用。 [2]');
+    expect(result.answer.match(/16\.5%/gu)).toHaveLength(1);
+    expect(result.answer).toContain('[1] 《买方佣金优惠计划》');
+    expect(result.answer).toContain('[2] 《两阶段安排》');
+    expect(result.sources.map((s) => s.id)).toEqual([rate.id, phase.id]);
+  });
+
+  it('renders an explicit comparison and asks only for the missing condition', async () => {
+    const sources = [
+      { ...chunk, title: '现场须知', text: '现场拍卖的保证金为 2 万元。' },
+      { ...chunk, id: 'online', title: '即刻拍须知', text: '即刻拍的保证金为 500 元。' },
+    ];
+    const model: StructuredModel = {
+      async generate(_name, schema) {
+        return schema.parse({
+          mode: 'separate',
+          selected: [2, 1],
+
+          followUp: 'channel',
+        });
+      },
+    };
+    const result = await answerKnowledge(
+      '保证金要交多少？',
+      [],
+      model,
+      { retrieve: async () => sources },
+      signal(),
+    );
+    expect(result.answer).toContain(
+      '《即刻拍须知》（v1）\n费用标准：即刻拍的保证金为 500 元。 [1]',
+    );
+    expect(result.answer).toContain(
+      '《现场须知》（v1）\n费用标准：现场拍卖的保证金为 2 万元。 [2]',
+    );
+    expect(result.answer).toContain('您参加的是哪种拍卖方式');
+  });
+
+  it('answers a buyer early-payment question with one shared guide title and no seller fees even when the model is unavailable', async () => {
+    const plan = {
+      ...chunk,
+      title: '北京买方佣金优惠计划',
+      text: '北京买方在第 15 日内付清适用 16.5%，第 16 日起适用 18%。买卖抵扣不适用。',
+    };
+    const phase = { ...plan, id: 'phase', text: '两阶段分别从各自结束日起算。' };
+    const seller = {
+      ...chunk,
+      id: 'seller',
+      documentId: 'sellerDoc',
+      url: 'https://www.cguardian.com/help-center/seller-guide?tabIndex=0',
+      title: '藏品送拍指南',
+      text: '须先由买家按规则付清价款，再向委托人支付扣除佣金的出售收益。',
+    };
+    const model: StructuredModel = {
+      async generate() {
+        throw Error('fixture outage');
+      },
+    };
+    const result = await answerKnowledge(
+      '北京秋拍买方佣金提前付清需要交多少？佣金费率、提前付清是否有优惠或滞纳规则是什么？',
+      [],
+      model,
+      { retrieve: async () => [seller, phase, plan] },
+      signal(),
+    );
+    expect(result.answer).toContain('16.5%');
+    expect(result.answer).toContain('各自结束日起算');
+    expect(result.answer).toContain('买卖抵扣不适用');
+    expect(result.answer.match(/《北京买方佣金优惠计划》/gu)).toHaveLength(1);
+    expect(result.answer).not.toMatch(/委托人|请提供|滞纳金/u);
+    expect(result.sources.map((s) => s.id).sort()).toEqual(['chunk', 'phase']);
+  });
+
+  it.each([[1, 3], [1, 1], [1]])(
+    'retains an alternative rate when layout selects invalid or incomplete evidence: %j',
+    async (...indices) => {
+      const selected = indices;
+      const sources = [
+        { ...chunk, text: '本场佣金为 10%。' },
+        { ...chunk, id: 'other', text: '第二阶段佣金为 15%。' },
+      ];
+      const model: StructuredModel = {
+        async generate(_name, schema) {
+          return schema.parse({ mode: 'combine', selected, followUp: 'none' });
+        },
+      };
+      const answer = await answerKnowledge(
+        '佣金是多少？',
+        [],
+        model,
+        { retrieve: async () => sources },
+        signal(),
+      );
+      expect(answer.sources.map((s) => s.id)).toEqual(sources.map((s) => s.id));
+      expect(answer.answer).not.toContain('请提供该场规则公告');
+    },
+  );
+
+  it('propagates cancellation during policy layout instead of publishing a fallback', async () => {
+    const controller = new AbortController();
+    const model: StructuredModel = {
+      async generate() {
+        controller.abort();
+        throw Error('stopped');
+      },
+    };
+    await expect(
+      answerKnowledge(
+        '佣金是多少？',
+        [],
+        model,
+        {
+          retrieve: async () => [
+            { ...chunk, text: '本场佣金为 10%。' },
+            { ...chunk, id: 'other', text: '第二阶段佣金为 15%。' },
+          ],
+        },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ code: 'RUN_CANCELLED' });
+  });
+
+  it('recovers a cited preview explanation from the guide without publishing incidental fees', () => {
+    const clean = '准备参加线下拍卖，可以先在网上查图录，再去预展查验实物。';
+    const guide = { ...chunk, text: clean + '办理竞买须签协议并交保证金。' };
+    const result = validateGroundedAnswer(
+      { answer: '预展供买家查验实物，申请竞买须交十万保证金。', citationIds: [chunk.id] },
+      [guide],
+      '拍卖预展是什么？',
+    );
+    expect(result.answer).toBe(clean);
+    expect(result.sources).toMatchObject([{ id: chunk.id, excerpt: clean }]);
   });
   it('uses the cross-encoder ordering for a confident result without invoking DeepSeek reranking', async () => {
     const fixture = rankingFixture();

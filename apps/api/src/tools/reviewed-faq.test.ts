@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { isSimpleKnowledgeQuestion, matchReviewedFaq } from './reviewed-faq.js';
-import { simpleAuctionTask } from './simple-auction-question.js';
 
 const now = new Date('2026-12-06T12:00:00Z');
 const entry = {
@@ -58,18 +57,6 @@ describe('reviewed FAQ and independent question scope', () => {
       '最近有哪些拍卖预展',
     ]) {
       expect(isSimpleKnowledgeQuestion(value)).toBe(false);
-    }
-  });
-
-  it('leaves dated, mixed, relative and unsupported catalogue filters to the planner', () => {
-    for (const value of [
-      '请推荐天津的书画拍场',
-      '请推荐北京的油画拍场',
-      '请推荐明天北京的书画拍场',
-      '请推荐北京的书画拍场，也帮我预约',
-      '推荐刚才那个拍场',
-    ]) {
-      expect(simpleAuctionTask(value)).toBeNull();
     }
   });
 });

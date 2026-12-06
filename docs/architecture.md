@@ -1,6 +1,6 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 21，更新于 2026-12-06。关联 DEC-001 至 DEC-018、TASK-018 r1。
+文档版本 25，更新于 2026-12-06。关联 DEC-001 至 DEC-022、TASK-023 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
@@ -10,7 +10,7 @@
 
 等待表单期间的同步分流最多等待 5 秒。模型不可用时，明确的单句拍卖问题可直接进入只读问答，涉及表单或意图不明的文本会收到澄清。两条结构化续填入口共用联系方式与拍场校验。混合消息字段校验失败时，只排队处理独立问题并保存说明，原草稿继续等待。见 [对话表单](conversation-forms.md)。
 
-用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。Agent 调用 DeepSeek Responses API。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
+用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。客服通过 OpenAI Node SDK 连接 DeepSeek Responses API。规划与完整证据归纳开启 Flash 高档思考，短路径及抽取使用 none（DEC-020）。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
 
 工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果。独立 worker 从 PostgreSQL 领取 run，每个副本最多并发执行 `WORKER_CONCURRENCY` 条，默认 1。等待表单期间的同步分流仍由请求所在的 API 完成。
 
@@ -48,8 +48,8 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 ## 业务范围
 
-1. 须知问答：检索已审核的演示资料，附来源、版本和生效日期；证据不足时说明无法确定。
-2. 拍场查询与推荐：查询虚构场次的城市、类别、时间和状态。程序过滤排序，模型解释理由；实时档期不从知识库回答。
+1. 须知问答：检索来源清单中已审核且有效的资料，附来源、版本和生效日期；证据不足时说明无法确定。
+2. 拍场查询与推荐：从业务 PostgreSQL 按城市、类别、日期和状态筛选。真实目录优先；推荐在没有匹配的未结束场次时，展示最近结束的真实专场并标明可预约拍后咨询（DEC-019）。
 3. 对话表单：初版实现“参拍咨询预约”，字段为称呼、联系方式、感兴趣的拍场、咨询内容及联系同意。完整后展示摘要，明确确认才提交。不是正式竞买登记，不处理身份证、支付或竞价。
 4. 多问题：将一条消息拆成有依赖的子任务，执行问答、查询，等待必要信息后继续表单。
 5. 历史与恢复：刷新、关闭页面、API 重启后保留消息和草稿，在已保存的流程边界继续执行。
@@ -74,7 +74,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 ## Agent 工作流
 
-输入鉴权之后，审核 FAQ 可直接返回明确答案。窄词表命中的独立只读问题走业务工具或知识短路径。其余输入使用结构化拆解、依赖 DAG 校验、工具调用或表单追问，然后汇总回答与引用。
+输入鉴权之后，审核 FAQ 可直接返回明确答案。少数独立的图录导航与定义问题可走知识短路径。聊天中的拍场查询和推荐均由 DeepSeek 提取结构化参数，再执行预定义 SQL（DEC-022）。其余输入使用结构化拆解、依赖 DAG 校验、工具调用或表单追问，然后汇总回答与引用。
 
 规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。agent-v2任务类型为知识问答、拍场查询、澄清、咨询收集；每次最多一个咨询任务。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，按拓扑顺序串行执行。当前汇总按顺序拼接各任务结果，不额外让模型改写引用；首次表单追问同时展示已完成问答及来源。
 
@@ -96,8 +96,8 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
 | `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
 | `idempotency_requests`（已定义） | 访客/run/操作/requestId唯一、请求摘要、完整结果 |
-| `auction_events`（已定义） | 演示拍卖会、城市、场馆、地址、预展/拍卖起止时间、来源说明 |
-| `auctions`（已定义） | 演示拍场、event_id外键、类别、厅名、起止时间、拍品数；状态按查询时间计算 |
+| `auction_events`（已定义） | 拍卖会、城市、场馆、地址、可选预展时间、拍卖起止时间、来源说明 |
+| `auctions`（已定义） | 拍场、event_id 外键、目录类别、多值细分题材、可选厅名、起止时间、可选拍品数；状态按查询时间计算 |
 | `knowledge_sources`（规划） | 当前以knowledge/sources.local.json承载同类来源映射，含dataset/document ID、URL、标题、版本、有效期和审核状态；数据库管理阶段再迁移 |
 
 时间存 UTC、显示 Asia/Shanghai；“下周”先转换成明确日期范围，不足则追问。
@@ -114,7 +114,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 问答运行失败时，可独立重试同一个公开 run。每次确认的重试保持事件序号并由服务端分配新的只读检查点 ID。原表单草稿和运行继续等待输入。
 
-混合子问题读取原消息之前的会话历史，复用审核 FAQ 和简单拍场只读入口。规划器接收的快照屏蔽常见电话和邮箱，并保留目录 ID 和日期。表单恢复沿用原检查点及已接受的写入命令。自动恢复次数耗尽时，尚可恢复的草稿可由访客重试原操作或取消。
+混合子问题读取原消息之前的会话历史，复用审核 FAQ 或由只读规划器提取拍场条件。规划器接收的快照屏蔽常见电话和邮箱，并保留目录 ID 和日期。表单恢复沿用原检查点及已接受的写入命令。自动恢复次数耗尽时，尚可恢复的草稿可由访客重试原操作或取消。
 
 每个 worker 进程有 1–16 个执行槽，共用 Node.js 事件循环。每槽一次领取一条 run，等待远程响应时其他槽可继续工作；任一槽空闲即继续领取。每条 run 独立续租和处理失败。停止进程时先停止领取，等待所有在途工作结束再关闭连接。每个在执行的 run 在同一数据库会话持有自己的检查点锁，LangGraph 使用同池的其他连接读写检查点。每进程检查点连接上限为并发数的 3 倍，按需建立连接，业务查询另有连接池。
 
@@ -122,7 +122,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 ## API 和 SSE
 
-已实现的拍卖目录 GET 接口见 [目录接口文档](auction-catalog.md)，只读公开演示数据不需要匿名会话。会话接口见 [会话模块](conversations.md)，运行及 SSE 见 [工作流模块](knowledge-workflow.md)，表单见 [表单与恢复](conversation-forms.md)。
+已实现的拍卖目录 GET 接口见 [目录接口文档](auction-catalog.md)，公开目录只读接口无需匿名会话。会话接口见 [会话模块](conversations.md)，运行及 SSE 见 [工作流模块](knowledge-workflow.md)，表单见 [表单与恢复](conversation-forms.md)。
 
 | 方法及路径 | 行为 |
 | --- | --- |
@@ -141,13 +141,13 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `GET /health/live` | 已实现，检查 API 进程存活 |
 | `GET /health/ready` | 验证业务 PostgreSQL 与关键迁移、检查点 PostgreSQL 与所需表，以及会话和模型的本地配置。就绪返回 200，否则返回 503 |
 
-Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin；开发监听 loopback。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
+Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin。WEB_ORIGIN 为回环地址时允许同协议、同端口的 localhost 与 127.0.0.1；部署域名保持精确匹配。首页进入客服，目录详情可通过直链访问（DEC-021）。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
 
 当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source、form.updated、run.waiting_input及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端序号去重，断线按游标补发，约15秒心跳；断线不取消后台运行。暂停时保存追问及等待事件，页面刷新历史和草稿，明确续填后重新连接运行。
 
 ## RAGFlow 检索与重排
 
-保证金、退款和佣金等问题优先交付有效审核来源中的可归属短原文，列出标题和版本。候选条款冲突或缺少相关原文时询问场次公告。一般性解释继续进入生成路径。详见[条款回答](knowledge-workflow.md)。
+保证金、退款和佣金的多来源证据由模型选择原句并区分互补条款与不同适用范围，程序按审核来源组织、引用。条件不确定时分来源列示并澄清；模型超时或选择无效时尽量保留可核对原文（DEC-021）。一般性解释继续进入生成路径。详见[条款回答](knowledge-workflow.md)。
 
 只接检索接口，不用 RAGFlow 的 Agent 再编排一遍业务。封装 `POST /api/v1/retrieval`，核验 HTTP 状态及 JSON code，将片段归一化成内容、文档 ID、标题、URL、版本、生效时间和得分。URL 由维护的来源清单补全，不假定检索结果自带公开链接。
 

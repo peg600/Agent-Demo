@@ -175,17 +175,17 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
     if (!row) throw fail('FORM_NOT_FOUND', '该任务尚未创建表单。', 404);
     return row;
   }
-  async function validate(client: PoolClient, fields: ConsultationFields, now: Date) {
-    const error = await findInvalidFormField(client, fields, now);
+  async function validate(client: PoolClient, fields: ConsultationFields) {
+    const error = await findInvalidFormField(client, fields);
     if (error) throw invalid(error);
   }
-  async function validateSubmission(client: PoolClient, row: DraftRow, now: Date) {
+  async function validateSubmission(client: PoolClient, row: DraftRow) {
     const fields = consultationFieldsSchema.parse(row.fields);
     if (fields.consent !== true) throw invalid('FORM_CONSENT_REQUIRED');
     if (!fields.contact) throw invalid('FORM_INVALID_CONTACT');
     if (!fields.auctionSessionId) throw invalid('FORM_INVALID_AUCTION');
     if (row.status !== 'ready' || missing(fields).length) throw invalid('FORM_VALIDATION');
-    await validate(client, fields, now);
+    await validate(client, fields);
     return fields;
   }
   async function oldOperation(
@@ -327,10 +327,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
               consent: null,
             });
             if (fields.contact && !validContact(fields.contact)) fields.contact = null;
-            if (
-              fields.auctionSessionId &&
-              !(await validAuction(client, fields.auctionSessionId, now))
-            )
+            if (fields.auctionSessionId && !(await validAuction(client, fields.auctionSessionId)))
               fields.auctionSessionId = null;
             const result = await client.query<DraftRow>(
               `INSERT INTO app.form_drafts (id, run_id, conversation_id, fields, status, updated_at) VALUES ($1, $2, $3, $4::jsonb, 'collecting', $5) RETURNING ${draftColumns}`,
@@ -369,7 +366,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
               ...consultationFieldsSchema.parse(row.fields),
               ...patch,
             });
-            await validate(client, fields, now);
+            await validate(client, fields);
             const changed = canonical(fields) !== canonical(row.fields);
             const updated = await client.query<DraftRow>(
               `UPDATE app.form_drafts SET fields = $2::jsonb, version = version + $3, confirmed_version = NULL, status = $4, updated_at = $5 WHERE id = $1 RETURNING ${draftColumns}`,
@@ -397,7 +394,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
             pending(run, requestId, 'confirm', expectedVersion);
             if (row.version !== expectedVersion)
               throw fail('FORM_VERSION_CONFLICT', '表单已更新，请重新核对最新版本。');
-            const fields = await validateSubmission(client, row, now);
+            const fields = await validateSubmission(client, row);
             const id = randomUUID();
             const result = consultationReceiptSchema.parse({
               id,
@@ -456,7 +453,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
           [run.conversationId, run.id],
         );
         if (active.rows[0]) throw fail('RUN_ACTIVE', '当前会话还有任务正在处理，请稍后继续表单。');
-        if (input.action === 'confirm') await validateSubmission(client, row, now);
+        if (input.action === 'confirm') await validateSubmission(client, row);
         else if (input.fields)
           await validate(
             client,
@@ -464,7 +461,6 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
               ...consultationFieldsSchema.parse(row.fields),
               ...input.fields,
             }),
-            now,
           );
         await client.query(
           "UPDATE app.workflow_runs SET status = 'queued', pending_resume = $2::jsonb, attempts = 0, resume_count = resume_count + 1, error_code = NULL, error_message = NULL, updated_at = $3, response_deadline_at = $4 WHERE id = $1",

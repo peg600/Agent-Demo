@@ -19,6 +19,8 @@ function validateCatalogue(now: Date) {
   for (const event of events) {
     if (
       Date.parse(event.startsAt) >= Date.parse(event.endsAt) ||
+      !event.previewStartsAt ||
+      !event.previewEndsAt ||
       Date.parse(event.previewStartsAt) >= Date.parse(event.previewEndsAt)
     ) {
       throw new Error(`Demo event has invalid time bounds: ${event.id}`);

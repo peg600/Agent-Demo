@@ -109,6 +109,7 @@
             "eventId": "demo-event-autumn-2026",
             "title": "中国嘉德2026秋季瓷器与工艺品专场",
             "category": "porcelain",
+            "subjects": ["瓷器", "工艺品"],
             "startsAt": "2026-12-12T01:30:00.000Z",
             "endsAt": "2026-12-13T10:00:00.000Z",
             "hall": "二号厅",
@@ -142,6 +143,7 @@
             "eventId": "demo-event-autumn-2026",
             "title": "中国嘉德2026秋季瓷器与工艺品专场",
             "category": "porcelain",
+            "subjects": ["瓷器", "工艺品"],
             "startsAt": "2026-12-12T01:30:00.000Z",
             "endsAt": "2026-12-13T10:00:00.000Z",
             "hall": "二号厅",
@@ -160,10 +162,30 @@
             "eventId": "demo-event-autumn-2026",
             "title": "中国嘉德2026秋季瓷器预展专场",
             "category": "porcelain",
+            "subjects": ["瓷器"],
             "startsAt": "2026-12-05T01:30:00.000Z",
             "endsAt": "2026-12-06T10:00:00.000Z",
             "hall": "一号厅",
             "lotCount": 128,
+            "description": "本地虚构演示拍场",
+            "isDemo": true,
+            "sourceNote": "本地演示数据",
+            "sourceUrl": null,
+            "status": "upcoming",
+            "eventTitle": "中国嘉德2026秋季拍卖会",
+            "city": "北京",
+            "venue": "嘉德艺术中心"
+          },
+          {
+            "id": "demo-beijing-lacquer-20261212",
+            "eventId": "demo-event-autumn-2026",
+            "title": "秋季漆器专场",
+            "category": "porcelain",
+            "subjects": ["漆器"],
+            "startsAt": "2026-12-12T01:30:00.000Z",
+            "endsAt": "2026-12-12T10:00:00.000Z",
+            "hall": "一号厅",
+            "lotCount": 10,
             "description": "本地虚构演示拍场",
             "isDemo": true,
             "sourceNote": "本地演示数据",
@@ -179,7 +201,10 @@
         "planTypes": ["auction"],
         "status": "completed",
         "answerIncludes": ["/sessions/demo-beijing-ceramics-20261212"],
-        "answerExcludes": ["/sessions/demo-beijing-ceramics-20261205"]
+        "answerExcludes": [
+          "/sessions/demo-beijing-ceramics-20261205",
+          "/sessions/demo-beijing-lacquer-20261212"
+        ]
       }
     },
     {
@@ -352,6 +377,7 @@
             "eventId": "demo-event-autumn-2026",
             "title": "中国嘉德2026秋季瓷器与工艺品专场",
             "category": "porcelain",
+            "subjects": ["瓷器", "工艺品"],
             "startsAt": "2026-12-12T01:30:00.000Z",
             "endsAt": "2026-12-13T10:00:00.000Z",
             "hall": "二号厅",

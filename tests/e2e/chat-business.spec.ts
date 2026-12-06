@@ -46,13 +46,41 @@ async function readDraft(page: Page, runId: string) {
   return formDraftResponseSchema.parse(await response.json()).data;
 }
 
+test('enters chat from home once, resumes on return and isolates expired visitor history', async ({
+  page,
+  context,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  });
+  await page.goto('/');
+  const start = page.getByRole('button', { name: '开始咨询' });
+  await expect(start).toBeVisible();
+  await expect(page.getByRole('link', { name: '拍场目录' })).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await start.click();
+  await expect(page.getByRole('textbox', { name: '聊天消息' })).toBeVisible();
+  const original = new URL(page.url()).pathname;
+  await page.goto('/');
+  await expect(page).toHaveURL(new RegExp(original + '$'));
+  expect(writes).toEqual(['/api/visitor-session', '/api/conversations']);
+  await context.clearCookies();
+  await page.goto(original);
+  await start.click();
+  await expect(page.getByRole('textbox', { name: '聊天消息' })).toBeVisible();
+  expect(new URL(page.url()).pathname).not.toBe(original);
+  const history = await page.request.get(original.replace('/chat/', '/api/conversations/'));
+  expect(history.status()).toBe(404);
+});
+
 test('publishes the reviewed FAQ preview and renders a single final message with its source', async ({
   page,
 }) => {
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
   const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
   await page.getByRole('textbox', { name: '聊天消息' }).fill('本地演示怎么查看拍卖图录？');
@@ -96,8 +124,7 @@ test('ends the visible wait when the real worker reaches the read-only response 
 }) => {
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
   const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
   await page
@@ -123,8 +150,7 @@ test('ends the visible wait when the real worker reaches the read-only response 
 test('records an empty knowledge result separately from a substantive answer', async ({ page }) => {
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await page.getByRole('textbox', { name: '聊天消息' }).fill('拍卖图录是什么？');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   const history = page.getByRole('list', { name: '消息历史' });
@@ -142,8 +168,7 @@ test('uses the low-confidence model rerank on the fast path and cites the select
 }) => {
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await page.getByRole('textbox', { name: '聊天消息' }).fill('拍卖预展是什么？');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   const history = page.getByRole('list', { name: '消息历史' });
@@ -164,8 +189,7 @@ test('continues serving reviewed FAQ and live catalogue results during a retriev
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
   expect((await request.post(`${provider}/_e2e/block-retrieval`)).ok()).toBe(true);
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   const ask = async (question: string) => {
     await page.getByRole('textbox', { name: '聊天消息' }).fill(question);
     await page.getByRole('button', { name: '发送消息', exact: true }).click();
@@ -178,7 +202,7 @@ test('continues serving reviewed FAQ and live catalogue results during a retriev
     history.getByText('在图录列表中选择拍品即可查看演示详情。', { exact: false }),
   ).toBeVisible();
   await ask('请推荐北京的书画拍场');
-  await expect(history.getByText(new RegExp(`目录：/sessions/${sessionId}`))).toBeVisible();
+  await expect(history.locator(`a[href="/sessions/${sessionId}"]`).first()).toBeVisible();
   expect((await request.post(`${provider}/_e2e/allow-retrieval`)).ok()).toBe(true);
   await ask('拍卖预展是什么？');
   await expect(
@@ -215,8 +239,7 @@ test('saves one mixed message, resumes its form and retries only the failed answ
   expect(block.ok()).toBe(true);
 
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
   const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
   const messagesPath = `/api/conversations/${conversationId}/messages`;
@@ -348,7 +371,7 @@ test('saves one mixed message, resumes its form and retries only the failed answ
 
   await composer.fill('请推荐北京的书画拍场');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
-  await expect(history.getByText(new RegExp(`目录：/sessions/${sessionId}`))).toBeVisible({
+  await expect(history.locator(`a[href="/sessions/${sessionId}"]`).first()).toBeVisible({
     timeout: 15_000,
   });
   expect(await readDraft(page, formRun.id)).toEqual(updated);
@@ -414,8 +437,7 @@ test('explains rejected contact while processing the independent question', asyn
     'Requires the isolated PostgreSQL test environment',
   );
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
   const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
   const composer = page.getByRole('textbox', { name: '聊天消息' });
@@ -449,8 +471,7 @@ test('requires an explicit second action to cancel an open consultation draft', 
   );
 
   await page.goto('/chat');
-  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
-  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
   const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
   await page.getByRole('textbox', { name: '聊天消息' }).fill(initialMessage);

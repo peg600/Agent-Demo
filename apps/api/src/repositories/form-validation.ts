@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 
 export const formValidationMessages = {
   FORM_INVALID_CONTACT: '请输入有效的手机号或邮箱。',
-  FORM_INVALID_AUCTION: '拍场已结束或不可预约，请重新选择。',
+  FORM_INVALID_AUCTION: '所选拍场不在目录中，请重新选择。',
   FORM_CONSENT_REQUIRED: '请先确认同意联系，再提交预约。',
   FORM_VALIDATION: '请补全预约的必填信息后再确认。',
   FORM_VERSION_CONFLICT: '草稿已更新，请核对最新版本后重试。',
@@ -16,10 +16,10 @@ export function validContact(value: string) {
   );
 }
 
-export async function validAuction(client: PoolClient, id: string, now: Date) {
+export async function validAuction(client: PoolClient, id: string) {
   const result = await client.query(
-    'SELECT a.id FROM app.auctions a JOIN app.auction_events e ON e.id = a.event_id WHERE a.id = $1 AND a.is_demo = true AND e.is_demo = true AND a.ends_at > $2',
-    [id, now],
+    'SELECT a.id FROM app.auctions a JOIN app.auction_events e ON e.id = a.event_id WHERE a.id = $1 AND a.is_demo = e.is_demo',
+    [id],
   );
   return !!result.rows[0];
 }
@@ -27,10 +27,9 @@ export async function validAuction(client: PoolClient, id: string, now: Date) {
 export async function findInvalidFormField(
   client: PoolClient,
   fields: Pick<ConsultationFields, 'contact' | 'auctionSessionId'>,
-  now: Date,
 ) {
   if (fields.contact && !validContact(fields.contact)) return 'FORM_INVALID_CONTACT';
-  if (fields.auctionSessionId && !(await validAuction(client, fields.auctionSessionId, now)))
+  if (fields.auctionSessionId && !(await validAuction(client, fields.auctionSessionId)))
     return 'FORM_INVALID_AUCTION';
   return null;
 }

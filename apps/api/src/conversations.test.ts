@@ -119,12 +119,12 @@ const apps: ReturnType<typeof buildApp>[] = [];
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
-function setup() {
+function setup(webOrigin = origin) {
   const fake = fakeRepository();
   let now = new Date('2026-11-27T00:00:00.000Z');
   const app = buildApp('silent', {
     conversationRepository: fake.repository,
-    conversationConfig: () => ({ sessionSecret: secret, webOrigin: origin }),
+    conversationConfig: () => ({ sessionSecret: secret, webOrigin }),
     clock: () => now,
   });
   apps.push(app);
@@ -214,6 +214,28 @@ describe('conversation HTTP boundary (no external services)', () => {
       }
     }
   });
+
+  it.each([
+    [origin, 'http://localhost:5173', 201],
+    ['http://localhost:5173', origin, 201],
+    [origin, 'http://localhost:5174', 403],
+    [origin, 'https://localhost:5173', 403],
+    [origin, 'http://localhost.example:5173', 403],
+    [origin, 'null', 403],
+    ['https://service.example', 'https://localhost', 403],
+  ] as const)(
+    'restricts writes for configured %s and requesting %s',
+    async (webOrigin, requestOrigin, status) => {
+      const { app } = setup(webOrigin);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/visitor-session',
+        headers: { origin: requestOrigin },
+        payload: {},
+      });
+      expect(response.statusCode).toBe(status);
+    },
+  );
 
   it('rejects forged/expired identities, creates a fresh identity after expiry', async () => {
     const { app, session, create, setNow } = setup();

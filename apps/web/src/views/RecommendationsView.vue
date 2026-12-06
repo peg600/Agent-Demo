@@ -24,7 +24,9 @@ function reset() {
     <header class="page-heading">
       <p class="eyebrow">SELECTED SESSIONS / 拍场推荐</p>
       <h1>从兴趣出发，寻找下一场</h1>
-      <p class="intro">按城市和类别匹配进行中或即将开始的演示拍场，推荐理由见拍场卡片。</p>
+      <p class="intro">
+        按城市和类别推荐进行中或即将开始的拍场。没有匹配场次时，可查看最近结束的专场并预约拍后咨询。
+      </p>
     </header>
     <form class="filters" aria-label="拍场推荐偏好" @submit.prevent="search">
       <label>城市<input v-model="draft.city" maxlength="40" placeholder="例如：北京" /></label>

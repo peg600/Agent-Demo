@@ -4,7 +4,7 @@ TASK-007 r1 / DEC-008 定义会话基础，TASK-008 / DEC-009 接入智能问答
 
 ## 本地入口与配置
 
-前端入口为 `/chat`，具体会话为 `/chat/:id`。保持同源 Vite 代理 `/api`，浏览器访问 `http://127.0.0.1:5173`。首次访问或身份失效时，页面要求显式建立匿名身份；有效身份可以继续读取原历史。
+首页直接进入 `/chat`，具体会话为 `/chat/:id`。首次访问点击“开始咨询”建立匿名凭证并打开会话。重访首页会恢复最近的会话。浏览器清除 Cookie 或凭证过期后，旧身份的历史仍然隔离。
 
 服务端需要 `DATABASE_URL`、至少32字符的 `SESSION_SECRET` 和 `WEB_ORIGIN`（默认 `http://127.0.0.1:5173`）。这些变量只在服务端使用。已有 `scripts/init-local-env.ps1` 可准备本地密钥；不要覆盖已有环境文件或把密钥提交到Git。修改浏览器端口时同步修改 `WEB_ORIGIN`。
 
@@ -12,7 +12,7 @@ TASK-007 r1 / DEC-008 定义会话基础，TASK-008 / DEC-009 接入智能问答
 
 ## 接口
 
-所有请求与响应契约位于 `packages/contracts/src/conversations.ts`。POST 使用 `Content-Type: application/json`；浏览器自动携带同源 cookie 和 Origin，服务端要求 Origin 严格匹配配置。
+所有请求与响应契约位于 `packages/contracts/src/conversations.ts`。POST 使用 `Content-Type: application/json`；浏览器自动携带同源 cookie 和 Origin，服务端校验 Origin。WEB_ORIGIN 配置为 localhost 或 127.0.0.1 时，同一协议和端口的这两个名字均可使用。其他域名必须精确匹配。两个本机地址各有自己的浏览器 Cookie，回看原历史请使用原地址。
 
 | 请求 | 输入和行为 |
 | --- | --- |

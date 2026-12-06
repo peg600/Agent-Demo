@@ -363,7 +363,6 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
               ...consultationFieldsSchema.parse(draft.fields),
               ...dispatch.fields,
             }),
-            now,
           );
           if (validationCode) {
             const validationMessage = formValidationMessages[validationCode];

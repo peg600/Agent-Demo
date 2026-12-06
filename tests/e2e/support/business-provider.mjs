@@ -42,6 +42,12 @@ function structuredOutput(name, input) {
   switch (name) {
     case 'customer_plan_v2':
       if (input.question === '我想预约参拍咨询') return plan('consultation', input.question);
+      if (input.question === catalogueQuestion)
+        return plan('auction', input.question, {
+          city: '北京',
+          category: 'painting',
+          recommend: true,
+        });
       return undefined;
     case 'consultation_fields':
       return emptyFields;
@@ -168,7 +174,10 @@ export function createBusinessProvider() {
         format?.type !== 'json_schema' ||
         typeof format.schema !== 'object' ||
         format.schema === null ||
-        body.reasoning?.effort !== 'none' ||
+        body.reasoning?.effort !==
+          (['customer_plan', 'customer_plan_v2', 'grounded_answer'].includes(format.name)
+            ? 'high'
+            : 'none') ||
         !Number.isInteger(body.max_output_tokens) ||
         body.max_output_tokens < 1
       )

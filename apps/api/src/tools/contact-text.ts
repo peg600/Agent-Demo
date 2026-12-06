@@ -6,7 +6,7 @@ export const normalized = (value: string) => value.normalize('NFKC').trim();
 const commonEmail = /[a-z0-9.!#$%&'*+/=?^_{|}~`-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/giu;
 // Protect directory IDs and ISO dates before considering adjacent digit groups as one phone.
 const catalogueTokens =
-  /((?<![a-z0-9-])demo-[a-z0-9-]{1,70}(?![a-z0-9-])|(?<!\d)(?:19|20)\d{2}-\d{2}-\d{2}(?!\d)(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?)/giu;
+  /((?<![a-z0-9-])(?:demo-[a-z0-9-]{1,70}|gd-\d{4}-[a-z]{2}\d{3}(?:-\d{3}-\d{3})?)(?![a-z0-9-])|(?<!\d)(?:19|20)\d{2}-\d{2}-\d{2}(?!\d)(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?)/giu;
 
 // Shared by new snapshots and legacy checkpoints just before a planner call.
 export function redactContacts(text: string): string {

@@ -13,7 +13,7 @@ docker compose --profile app up -d --build --scale worker=2 api worker
 docker compose ps api worker
 ```
 
-`app-init` 在业务 PostgreSQL 就绪后执行迁移并初始化检查点，成功后 API 与 worker 才能启动。API 的宿主端口默认是 `127.0.0.1:3001`，worker 无宿主端口。首次需要演示目录时，可以在新建的演示库运行 `docker compose --profile app run --rm --no-deps app-init node apps/api/dist/db/seed.js`。开发时选择宿主进程或 Compose 启动应用，避免同时使用同一队列而额外增加执行副本。
+`app-init` 在业务 PostgreSQL 就绪后执行迁移并初始化检查点，成功后 API 与 worker 才能启动。API 的宿主端口默认是 `127.0.0.1:3001`，worker 无宿主端口。导入已核对的 44 个嘉德秋拍真实专场可执行 `docker compose --profile app run --rm --no-deps app-init node apps/api/dist/db/sync-guardian.js`，支持重复同步。在独立演示库中可以运行 `docker compose --profile app run --rm --no-deps app-init node apps/api/dist/db/seed.js`。开发时选择宿主进程或 Compose 启动应用，避免同时使用同一队列而额外增加执行副本。
 
 副本数和每个进程的并发数可分别调整。保持默认配置时每个副本执行一条 run。以下 PowerShell 命令将正在运行的部署调为两个副本，每个副本最多同时执行两条 run。
 
@@ -28,7 +28,7 @@ API 仍可独立接收请求。数据库、RAGFlow 和 TEI 在容器里通过服
 
 ## 复现 worker 容量对照
 
-在仓库根目录运行 `./scripts/benchmark-workers.ps1 -CompareConcurrency`，依次测量 1×2、2×1、2×2、4×1。然后运行 `./scripts/benchmark-workers.ps1 -CompareConcurrency -SkipBuild -Reverse` 在同一镜像上倒序复测。不加 `-CompareConcurrency` 仍可复现 1×1、2×1、4×1 的副本数对照。脚本使用独立 Compose 项目和临时数据库，需要宿主端口 `127.0.0.1:53101`、Node.js 24 及访问本机 Docker 引擎的权限。每档 JSON 明细保存在 `.local/benchmarks/` 的本次运行目录。脚本退出时清理临时容器。外部服务使用固定响应与延迟。[本轮结果](result.md)
+在仓库根目录运行 `./scripts/benchmark-workers.ps1 -CompareConcurrency`，依次测量 1×2、2×1、2×2、4×1。然后运行 `./scripts/benchmark-workers.ps1 -CompareConcurrency -SkipBuild -Reverse` 在同一镜像上倒序复测。不加 `-CompareConcurrency` 仍可复现 1×1、2×1、4×1 的副本数对照。脚本使用独立 Compose 项目和临时数据库，需要宿主端口 `127.0.0.1:53101`、Node.js 24 及访问本机 Docker 引擎的权限。每档 JSON 明细保存在 `.local/benchmarks/` 的本次运行目录。脚本退出时清理临时容器。外部服务使用固定响应与延迟。[并发压测结果](history/TASK-018/r1-01-result.md)
 
 ## 文件与数据位置
 

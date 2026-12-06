@@ -1,0 +1,176 @@
+{
+  "requestsDispatched": 6,
+  "callsWithUsage": 6,
+  "missingUsage": 0,
+  "input": 5309,
+  "output": 485,
+  "total": 5794,
+  "knownCachedInput": 1536,
+  "knownUsageRmbEstimate": {
+    "min": 0.00574372,
+    "max": 0.00574372
+  },
+  "scenarios": [
+    {
+      "label": "booking",
+      "outcome": "ok",
+      "elapsedMs": 5748,
+      "runStatus": "waiting_input",
+      "queueMs": 201,
+      "firstUsefulMs": null,
+      "firstFormPromptMs": 2073,
+      "firstTurnDeliveryMs": 2073,
+      "endedConsultationIdempotent": true,
+      "providerCalls": [
+        {
+          "operation": "customer_plan_v2",
+          "http": 200,
+          "state": "response",
+          "durationMs": 635,
+          "usage": {
+            "input": 1007,
+            "output": 91,
+            "total": 1098,
+            "cachedInput": 768,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        },
+        {
+          "operation": "consultation_fields",
+          "http": 200,
+          "state": "response",
+          "durationMs": 276,
+          "usage": {
+            "input": 395,
+            "output": 28,
+            "total": 423,
+            "cachedInput": 0,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        }
+      ]
+    },
+    {
+      "label": "catalogue",
+      "outcome": "ok",
+      "elapsedMs": 1471,
+      "runStatus": "completed",
+      "queueMs": 429,
+      "firstUsefulMs": 1162,
+      "firstFormPromptMs": null,
+      "firstTurnDeliveryMs": 1163,
+      "endedConsultationIdempotent": null,
+      "providerCalls": []
+    },
+    {
+      "label": "filtered-fixed",
+      "outcome": "ok",
+      "elapsedMs": 2279,
+      "runStatus": "completed",
+      "queueMs": 231,
+      "firstUsefulMs": 2071,
+      "firstFormPromptMs": null,
+      "firstTurnDeliveryMs": 2072,
+      "endedConsultationIdempotent": null,
+      "providerCalls": [
+        {
+          "operation": "customer_plan_v2",
+          "http": 200,
+          "state": "response",
+          "durationMs": 609,
+          "usage": {
+            "input": 1095,
+            "output": 91,
+            "total": 1186,
+            "cachedInput": 0,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        }
+      ]
+    },
+    {
+      "label": "filtered",
+      "outcome": "failed",
+      "elapsedMs": 3358,
+      "runStatus": "completed",
+      "queueMs": 201,
+      "firstUsefulMs": null,
+      "firstFormPromptMs": null,
+      "firstTurnDeliveryMs": 3093,
+      "endedConsultationIdempotent": null,
+      "providerCalls": [
+        {
+          "operation": "customer_plan_v2",
+          "http": 200,
+          "state": "response",
+          "durationMs": 1721,
+          "usage": {
+            "input": 1023,
+            "output": 92,
+            "total": 1115,
+            "cachedInput": 768,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        }
+      ]
+    },
+    {
+      "label": "knowledge",
+      "outcome": "ok",
+      "elapsedMs": 3202,
+      "runStatus": "completed",
+      "queueMs": 785,
+      "firstUsefulMs": 3056,
+      "firstFormPromptMs": null,
+      "firstTurnDeliveryMs": 3057,
+      "endedConsultationIdempotent": null,
+      "providerCalls": [
+        {
+          "operation": "grounded_answer_fast",
+          "http": 200,
+          "state": "response",
+          "durationMs": 1836,
+          "usage": {
+            "input": 775,
+            "output": 103,
+            "total": 878,
+            "cachedInput": 0,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        }
+      ]
+    },
+    {
+      "label": "policy",
+      "outcome": "failed",
+      "elapsedMs": 3194,
+      "runStatus": "completed",
+      "queueMs": 170,
+      "firstUsefulMs": null,
+      "firstFormPromptMs": null,
+      "firstTurnDeliveryMs": 3055,
+      "endedConsultationIdempotent": null,
+      "providerCalls": [
+        {
+          "operation": "customer_plan_v2",
+          "http": 200,
+          "state": "response",
+          "durationMs": 1616,
+          "usage": {
+            "input": 1014,
+            "output": 80,
+            "total": 1094,
+            "cachedInput": 0,
+            "uncachedInput": null
+          },
+          "providerState": "completed"
+        }
+      ]
+    }
+  ]
+}

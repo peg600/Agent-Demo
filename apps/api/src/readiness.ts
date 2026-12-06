@@ -17,7 +17,7 @@ const businessSchema = `
   UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.consultations
   UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.idempotency_requests
   UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.auction_events
-  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.auctions
+  UNION ALL SELECT subjects[1], NULL, NULL, NULL FROM app.auctions
   LIMIT 0`;
 const checkpointSchema = `
   SELECT w.task_path

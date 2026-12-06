@@ -31,16 +31,22 @@ class ChatRequestError extends Error {
   ) {
     super(
       status === 401
-        ? '匿名身份尚未建立或已失效，请明确建立身份后继续。'
-        : status === 404
-          ? '找不到此会话，或当前匿名身份无权访问。'
-          : status === 409
-            ? (conflictMessages.get(code ?? '') ?? '重试内容与已保存内容不一致，请刷新历史后再试。')
-            : status === 422
-              ? (formErrorMessages.get(code ?? '') ?? '预约补充信息未通过校验，请核对最新草稿。')
-              : status === 503
-                ? '会话服务暂不可用，请稍后重试。'
-                : '请求未能完成，请稍后重试。',
+        ? '会话凭证已失效，请重新开始咨询。'
+        : status === 403 && code === 'ORIGIN_REJECTED'
+          ? '当前访问地址未获客服服务授权，请从配置的客服入口打开页面。'
+          : status === 429
+            ? '请求过于频繁，请稍等片刻再试。'
+            : status === 404
+              ? '找不到此会话，或当前匿名身份无权访问。'
+              : status === 409
+                ? (conflictMessages.get(code ?? '') ??
+                  '重试内容与已保存内容不一致，请刷新历史后再试。')
+                : status === 422
+                  ? (formErrorMessages.get(code ?? '') ??
+                    '预约补充信息未通过校验，请核对最新草稿。')
+                  : status === 503
+                    ? '会话服务暂不可用，请稍后重试。'
+                    : '请求未能完成，请稍后重试。',
     );
   }
 }
@@ -275,7 +281,11 @@ export function useConversations() {
       page.value = result.page;
       const wasReady = ready.value;
       ready.value = true;
-      if (!wasReady) void loadDetail();
+      if (!wasReady) {
+        const latest = result.data[0];
+        if (latest && !selectedId.value) await router.replace(`/chat/${latest.id}`);
+        else void loadDetail();
+      }
     } catch (cause) {
       if (current('list', job)) listError.value = errorMessage(cause, job);
     } finally {
@@ -285,8 +295,7 @@ export function useConversations() {
   }
 
   async function establishIdentity() {
-    if (identityLoading.value) return;
-    clearIdentity();
+    if (identityLoading.value || !identityRequired.value) return;
     identityError.value = '';
     const job = start('identity');
     identityLoading.value = true;
@@ -294,10 +303,13 @@ export function useConversations() {
       await request('/api/visitor-session', visitorSessionResponseSchema, job, {});
       if (!current('identity', job)) return;
       identityRequired.value = false;
-      ready.value = true;
-      page.value = 1;
       await router.replace('/chat');
-      if (current('identity', job)) void loadList(1);
+      await loadList(1);
+      if (identityRequired.value) {
+        identityError.value = '浏览器未能保留会话凭证。请允许此网站使用 Cookie，然后重新开始咨询。';
+      } else if (current('identity', job) && ready.value && !conversations.value.length) {
+        await createConversation();
+      }
     } catch (cause) {
       if (current('identity', job)) identityError.value = errorMessage(cause, job);
     } finally {
