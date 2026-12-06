@@ -267,8 +267,18 @@ export async function registerConversationRoutes(
     app.post(
       '/api/runs/:id/cancel',
       endpoint(workflowRunResponseSchema, async (request, _reply, settings, now) => {
-        z.object({}).strict().parse(request.body);
-        return { data: await runs.cancel(requiredDigest(request, settings), id(request), now) };
+        const { expectedFormSequence } = z
+          .object({ expectedFormSequence: z.number().int().nonnegative().optional() })
+          .strict()
+          .parse(request.body);
+        return {
+          data: await runs.cancel(
+            requiredDigest(request, settings),
+            id(request),
+            now,
+            expectedFormSequence,
+          ),
+        };
       }),
     );
     const retryQuestion = runs.retryQuestion?.bind(runs);
@@ -282,6 +292,33 @@ export async function registerConversationRoutes(
             id(request),
             requestId,
             now,
+          );
+          if (data.status === 'queued') {
+            reply.status(202);
+            workflows.wake();
+          }
+          return { data };
+        }),
+      );
+    }
+    if (runs.retryForm) {
+      const retryForm = runs.retryForm.bind(runs);
+      app.post(
+        '/api/runs/:id/retry-form',
+        endpoint(workflowRunResponseSchema, async (request, reply, settings, now) => {
+          const { requestId, expectedSequence } = z
+            .object({
+              requestId: z.uuid(),
+              expectedSequence: z.number().int().nonnegative(),
+            })
+            .strict()
+            .parse(request.body);
+          const data = await retryForm(
+            requiredDigest(request, settings),
+            id(request),
+            requestId,
+            now,
+            expectedSequence,
           );
           if (data.status === 'queued') {
             reply.status(202);

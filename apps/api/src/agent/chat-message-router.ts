@@ -1,3 +1,9 @@
+import {
+  normalized,
+  hasPhoneSpan,
+  matchesSource,
+  questionContainsField,
+} from '../tools/contact-text.js';
 import { consultationPatchSchema, type ConsultationPatch } from '@gard/contracts';
 import { z } from 'zod';
 import { createStructuredModel, type StructuredModel } from '../adapters/deepseek.js';
@@ -38,62 +44,6 @@ const actionOnly =
 
 const routeTimeoutMs = 5_000;
 const providerUnavailable = new Set(['MODEL_UNAVAILABLE', 'MODEL_NOT_CONFIGURED', 'TOOL_TIMEOUT']);
-const phoneShape = /^\+?(?:[0-9]|\([0-9]+\))[0-9 ()-]*[0-9]$/u;
-const emailShape = /^[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;
-const digits = (value: string) => value.replace(/\D/gu, '');
-const normalized = (value: string) => value.normalize('NFKC').trim();
-
-function phoneSpans(text: string) {
-  // Capture the maximal fragment before checking its boundaries so the match
-  // cannot backtrack to a shorter valid-looking prefix.
-  return Array.from(text.matchAll(/(?:\+ ?)?(?:\([0-9]+\)|[0-9])[0-9 ()-]*/gu));
-}
-
-function hasPhoneSpan(text: string, expected?: string) {
-  return phoneSpans(text).some((match) => {
-    const span = match[0].trimEnd();
-    const number = digits(span);
-    if (expected === undefined) return number.length >= 7;
-    const start = match.index;
-    const before = text[start - 1] ?? '';
-    const after = text[start + span.length] ?? '';
-    return (
-      !/[\w@]/u.test(before) &&
-      !/[\w@]/u.test(after) &&
-      number.length <= 15 &&
-      number === digits(expected) &&
-      span.startsWith('+') === expected.startsWith('+')
-    );
-  });
-}
-
-function matchesSource(key: string, source: string, value: string) {
-  if (key === 'auctionSessionId') return source.includes(value);
-  const needle = normalized(value);
-  const haystack = normalized(source);
-  if (key === 'contact' && phoneShape.test(needle) && digits(needle).length >= 7)
-    return hasPhoneSpan(haystack, needle);
-  if (key === 'contact' && emailShape.test(needle))
-    return Array.from(
-      haystack.matchAll(/[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/giu),
-      ([email]) => email,
-    ).includes(needle);
-  return haystack.includes(needle);
-}
-
-function questionContainsField(question: string, key: string, value: string) {
-  const text = normalized(question);
-  const field = normalized(value);
-  if (text.includes(field)) return true;
-  const number = digits(field);
-  return (
-    key === 'contact' &&
-    phoneShape.test(field) &&
-    number.length >= 7 &&
-    phoneSpans(text).some(([span]) => digits(span).includes(number))
-  );
-}
-
 function isStandaloneAuctionQuestion(text: string) {
   const value = normalized(text);
   const sentence = value.replace(/[。.!?]+$/u, '');

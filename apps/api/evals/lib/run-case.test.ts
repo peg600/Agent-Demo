@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import type { StructuredModel } from '../../src/adapters/deepseek.js';
 import { loadCases } from './dataset.js';
 import { fixtureRetriever } from './fixtures.js';
@@ -18,10 +19,10 @@ function scenario(id: string) {
   if (!entry) throw new Error(`case not found: ${id}`);
   return entry;
 }
-function scripted(type: 'knowledge' | 'consultation' | 'clarify', answer = '', citation = '') {
+function scripted(type: 'knowledge' | 'consultation' | 'clarify') {
   const calls: string[] = [];
   const model: StructuredModel = {
-    async generate(name, schema) {
+    async generate(name, schema, _instructions, input) {
       calls.push(name);
       switch (name) {
         case 'customer_plan_v2':
@@ -31,7 +32,7 @@ function scripted(type: 'knowledge' | 'consultation' | 'clarify', answer = '', c
                 taskId: 'task-1',
                 type,
                 dependsOn: [],
-                question: '虚构评测问题',
+                question: z.object({ question: z.string() }).parse(input).question,
                 arguments: {
                   q: null,
                   city: null,
@@ -51,10 +52,6 @@ function scripted(type: 'knowledge' | 'consultation' | 'clarify', answer = '', c
             auctionSessionId: null,
             question: null,
           });
-        case 'knowledge_ranking':
-          return schema.parse({ ids: [citation] });
-        case 'grounded_answer':
-          return schema.parse({ answer, citationIds: [citation] });
         default:
           throw new Error(`unexpected model call ${name}`);
       }
@@ -68,15 +65,19 @@ async function run(entry: EvalCase, model: StructuredModel) {
 
 describe('evaluation against the executed workflow', () => {
   it.each([
-    ['佣金为 115%', 'chunk-commission-1', 'expected rate'],
-    ['佣金为 15%', 'chunk-deposit-1', 'cited documents'],
-    ['佣金为１５％', 'chunk-commission-1', null],
+    ['演示佣金为 115%。', 'doc-commission', 'expected rate'],
+    ['演示佣金为 15%。', 'doc-other', 'cited documents'],
+    ['演示佣金为１５％。', 'doc-commission', null],
   ] as const)(
     'checks the reported fact and its source (%s, %s)',
-    async (answer, citation, failure) => {
-      const { model, calls } = scripted('knowledge', answer, citation);
-      const report = await run(scenario('knowledge-commission'), model);
-      expect(calls.filter((call) => call === 'customer_plan_v2')).toHaveLength(1);
+    async (text, documentId, failure) => {
+      const { model, calls } = scripted('knowledge');
+      const entry = scenario('knowledge-commission');
+      const chunks = entry.fixtures!.chunks!.map((chunk) =>
+        chunk.documentId === 'doc-commission' ? { ...chunk, text, documentId } : chunk,
+      );
+      const report = await runCase(entry, model, fixtureRetriever(chunks));
+      expect(calls).toEqual(['customer_plan_v2']);
       expect(report.planTypes).toEqual(['knowledge']);
       if (failure) expect(report.failures.join()).toContain(failure);
       else expect(report.failures).toEqual([]);

@@ -116,18 +116,26 @@ function fixture() {
       receipt = { id: values[0], draftId: values[1], reference: values[2], submittedAt: now };
     } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'waiting_input'"))
       pendingWaiting = true;
-    else if (sql.startsWith('INSERT INTO app.workflow_runs') && mixedMessage) {
-      if (failFollowUp) throw new Error('simulated follow-up insertion failure');
+    else if (sql.startsWith('SELECT id, sequence, chat_follow_up') && mixedMessage) {
       if (
-        values[2] === id &&
-        values[3] === mixedMessage.clientId &&
-        values[4] === mixedMessage.runId
+        values[0] === id &&
+        values[1] === mixedMessage.clientId &&
+        values[2] === mixedMessage.runId
       )
+        rows = [{ id: mixedMessage.id, sequence: 3, question: mixedMessage.question }];
+    } else if (sql.startsWith('SELECT role, COALESCE') && values[0] === id && values[1] === 3) {
+      rows = [
+        { role: 'assistant', content: '目录：/sessions/demo-first\n目录：/sessions/demo-second' },
+        { role: 'user', content: '我的电话是１３８ ００１３ ８０００' },
+      ];
+    } else if (sql.startsWith('INSERT INTO app.workflow_runs') && mixedMessage) {
+      if (failFollowUp) throw new Error('simulated follow-up insertion failure');
+      if (values[1] === id && values[2] === mixedMessage.id)
         pendingFollowUp = {
           id: String(values[0]),
           sourceMessageId: mixedMessage.id,
-          input: mixedMessage.question,
-          graphVersion: /chat_follow_up, '([^']+)'/.exec(sql)?.[1] ?? '',
+          input: String(values[3]),
+          graphVersion: /'([^']+)', \$5::jsonb/.exec(sql)?.[1] ?? '',
         };
     } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'queued'"))
       run.status = 'queued';
@@ -470,6 +478,10 @@ describe('mixed chat form-to-question handoff', () => {
     expect(followUp).toBeGreaterThan(pause);
     expect(calls.at(-1)?.[0]).toBe('COMMIT');
     expect(calls[followUp]?.[0]).toContain('ON CONFLICT (user_message_id) DO NOTHING');
+    expect(JSON.parse(String(calls[followUp]?.[1]?.[4]))).toEqual([
+      { role: 'user', content: '我的电话是[联系方式]' },
+      { role: 'assistant', content: '目录：/sessions/demo-first\n目录：/sessions/demo-second' },
+    ]);
     expect(f.followUps).toEqual([
       {
         id: expect.any(String),

@@ -80,6 +80,10 @@ function setup() {
       return run;
     }),
     retryQuestion,
+    retryForm: vi.fn<NonNullable<WorkflowRepository['retryForm']>>(async (auth, id) => {
+      owned(auth, id);
+      return { ...run, status: 'queued' };
+    }),
     claim: vi.fn(),
     heartbeat: vi.fn(),
     append: vi.fn(),
@@ -95,6 +99,27 @@ function setup() {
   return { app, repository, retryQuestion, run };
 }
 describe('workflow HTTP and SSE boundaries', () => {
+  it('only accepts an explicit retry of the observed form failure with the original visitor cookie', async () => {
+    const { app, repository, run } = setup();
+    const requestId = randomUUID();
+    const url = `/api/runs/${run.id}/retry-form`;
+    const payload = { requestId, expectedSequence: 7 };
+    expect(
+      (await app.inject({ method: 'POST', url, headers: { origin }, payload })).statusCode,
+    ).toBe(401);
+    expect(
+      (await app.inject({ method: 'POST', url, headers, payload: { ...payload, fields: {} } }))
+        .statusCode,
+    ).toBe(400);
+    expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(202);
+    expect(repository.retryForm).toHaveBeenCalledExactlyOnceWith(
+      digest,
+      run.id,
+      requestId,
+      expect.any(Date),
+      7,
+    );
+  });
   it('accepts question retries and passes the same request ID through on replay', async () => {
     const { app, retryQuestion, run } = setup();
     const requestId = randomUUID();

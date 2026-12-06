@@ -15,11 +15,18 @@ import {
 
 const initialMessage = '我想预约参拍咨询';
 const mixedMessage = '我叫演示访客。保证金什么时候退？';
-const answer = '演示保证金将在拍卖会结束后七个工作日内退还。';
+const depositClause = '演示保证金将在拍卖会结束后七个工作日内退还。';
 const provider = 'http://127.0.0.1:3102';
 const sessionId = 'demo-session-autumn-ink';
 const contactMessage = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
 const rejectedMixedMessage = '我的电话是12345。请推荐北京的书画拍场';
+
+// These scenarios share one real worker and one switchable retrieval fixture.
+test.describe.configure({ mode: 'default' });
+test.afterEach(async ({ request }) => {
+  if (process.env.GARD_E2E_DATABASE_URL)
+    expect((await request.post(`${provider}/_e2e/allow-retrieval`)).ok()).toBe(true);
+});
 
 async function listRuns(page: Page, conversationId: string) {
   const response = await page.request.get(`/api/conversations/${conversationId}/runs`);
@@ -150,6 +157,37 @@ test('uses the low-confidence model rerank on the fast path and cites the select
   await expect(history.getByText('演示保证金须知', { exact: false })).toHaveCount(0);
 });
 
+test('continues serving reviewed FAQ and live catalogue results during a retrieval outage', async ({
+  page,
+  request,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  expect((await request.post(`${provider}/_e2e/block-retrieval`)).ok()).toBe(true);
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  const ask = async (question: string) => {
+    await page.getByRole('textbox', { name: '聊天消息' }).fill(question);
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  };
+  const history = page.getByRole('list', { name: '消息历史' });
+  await ask('拍卖预展是什么？');
+  await expect(history.getByText('本次知识查询暂不可用，请稍后重试。')).toBeVisible();
+  await ask('本地演示怎么查看拍卖图录？');
+  await expect(
+    history.getByText('在图录列表中选择拍品即可查看演示详情。', { exact: false }),
+  ).toBeVisible();
+  await ask('请推荐北京的书画拍场');
+  await expect(history.getByText(new RegExp(`目录：/sessions/${sessionId}`))).toBeVisible();
+  expect((await request.post(`${provider}/_e2e/allow-retrieval`)).ok()).toBe(true);
+  await ask('拍卖预展是什么？');
+  await expect(
+    history
+      .locator('.message-assistant > p')
+      .filter({ hasText: '演示预展是正式开拍前供访客现场查看拍品的活动。' }),
+  ).toBeVisible();
+});
+
 test('saves one mixed message, resumes its form and retries only the failed answer', async ({
   page,
   request,
@@ -276,7 +314,7 @@ test('saves one mixed message, resumes its form and retries only the failed answ
   expect((await answerRetry).status()).toBe(202);
   const history = page.getByRole('list', { name: '消息历史' });
   await expect(
-    history.locator('.message-assistant > p').and(page.getByText(answer, { exact: true })),
+    history.locator('.message-assistant > p').filter({ hasText: depositClause }),
   ).toHaveCount(1, { timeout: 15_000 });
   await expect(history.getByText(mixedMessage, { exact: true })).toHaveCount(1);
   await expect(retryAnswer).toHaveCount(0);
@@ -298,7 +336,10 @@ test('saves one mixed message, resumes its form and retries only the failed answ
   expect(
     messages.filter(
       (message) =>
-        message.role === 'assistant' && message.runId === followUp.id && message.content === answer,
+        message.role === 'assistant' &&
+        message.runId === followUp.id &&
+        message.content.includes(depositClause) &&
+        message.sources.some((source) => source.excerpt === depositClause),
     ),
   ).toHaveLength(1);
   expect(

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createCheckpointedEngine } from './engine.js';
 import { orderedTasks, planTasks, type AgentTask } from './planner.js';
+import { planFormTasks } from './form-planner.js';
+import { redactContacts } from '../tools/contact-text.js';
 import { AgentError, bounded } from './errors.js';
 import type { StructuredModel } from '../adapters/deepseek.js';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
@@ -73,6 +75,83 @@ function fixture(
 }
 
 describe('LangGraph plan and checkpointed execution (no services)', () => {
+  it.each([
+    ['请给abc@example.com发邮件并查第二场', '请给[联系方式]发邮件并查第二场'],
+    ['联系138.0013.8000查拍场', '联系[联系方式]查拍场'],
+    ['联系+86 138‑0013–8000查拍场', '联系[联系方式]查拍场'],
+    ['138 0013 8000 2026-12-06 10:00 开拍', '[联系方式] 2026-12-06 10:00 开拍'],
+    ['拍场demo-12345678电话１３８００１３８０００', '拍场demo-12345678电话[联系方式]'],
+    ['/sessions/demo-12345678 2026-12-06 10:00', '/sessions/demo-12345678 2026-12-06 10:00'],
+  ])('redacts only contacts and preserves the catalogue context in %s', (text, expected) => {
+    expect(redactContacts(text)).toBe(expected);
+  });
+  it.each([false, true])(
+    'sends contact-free history to the planner, including older snapshots (v2=%s)',
+    async (v2) => {
+      const request: RunInput = {
+        ...input,
+        input: '刚才第二场什么时候开始？',
+        history: [
+          {
+            role: 'user',
+            content: '我的邮箱是 visitor@example.test，电话是１３８ ００１３ ８０００',
+          },
+          { role: 'assistant', content: '/sessions/demo-a\n/sessions/demo-b' },
+        ],
+      };
+      const structured = model([task('one')]);
+      const generate = vi.spyOn(structured, 'generate');
+      if (v2) await planFormTasks(structured, request, signal(), 5);
+      else await planTasks(structured, request, signal(), 5, new Date());
+      const payload = JSON.stringify(generate.mock.calls[0]?.[3]);
+      expect(payload).toContain('/sessions/demo-b');
+      expect(payload).toContain('[联系方式]');
+      expect(payload).not.toMatch(/example|００１３|0013/u);
+    },
+  );
+
+  it.each([undefined, 'retry-checkpoint'])(
+    'serves a mixed-message FAQ directly, including a fresh retry %s',
+    async (checkpointId) => {
+      const generate = vi.fn(async () => {
+        throw new Error('model is offline');
+      });
+      const engine = createCheckpointedEngine({
+        model: { generate },
+        retriever: { retrieve: vi.fn() },
+        auctions: {} as AuctionRepository,
+        checkpointer: new MemorySaver(),
+        findReviewedFaq: async () => ({ answer: '审核答复', source: chunk }),
+        validateModel: () => {
+          throw new Error('credentials unavailable');
+        },
+      });
+      await expect(
+        engine.execute(
+          {
+            ...input,
+            input: '哪里可以查看图录？',
+            chatFollowUp: true,
+            ...(checkpointId && { checkpointId }),
+          },
+          { signal: signal(), emit: async () => {} },
+        ),
+      ).resolves.toMatchObject({ answer: '审核答复' });
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps failed mixed-message fast knowledge independently retryable', async () => {
+    const { engine } = fixture([], async () => {
+      throw new Error('offline');
+    });
+    await expect(
+      engine.execute(
+        { ...input, input: '什么是拍卖预展', chatFollowUp: true },
+        { signal: signal(), emit: async () => {} },
+      ),
+    ).rejects.toMatchObject({ code: 'CHAT_QUESTION_FAILED' });
+  });
   it('publishes only the reviewed direct FAQ answer before its reviewed details and citations', async () => {
     const { id, documentId, title, url, version, excerpt } = chunk;
     const source = { id, documentId, title, url, version, excerpt };

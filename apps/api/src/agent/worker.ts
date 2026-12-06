@@ -61,13 +61,14 @@ export function createWorkflowWorker(
   let stopped = true;
   let timer: ReturnType<typeof setInterval> | undefined;
   let current: Promise<void> | undefined;
+  let wakeRequested = false;
   let expiryScan: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let lastReport = -Infinity;
 
   async function executeOne() {
     const run = await repository.claim(now(), leaseSeconds);
-    if (!run || stopped) return;
+    if (!run || stopped) return false;
     const abort = new AbortController();
     controller = abort;
     let timeout = false;
@@ -178,12 +179,26 @@ export function createWorkflowWorker(
     } catch (error) {
       // The graph may already have committed a checkpoint (or a consultation).
       // Leave the lease recoverable if publishing/checkpoint storage fails.
+      const resumeDependencyFailure =
+        run.resume &&
+        error instanceof AgentExecutionError &&
+        [
+          'MODEL_UNAVAILABLE',
+          'MODEL_NOT_CONFIGURED',
+          'AGENT_NOT_CONFIGURED',
+          'CHECKPOINT_BUSY',
+          'FORM_UNAVAILABLE',
+          'TOOL_TIMEOUT',
+        ].includes(error.code);
       if (
         publishing ||
+        resumeDependencyFailure ||
         (timeout && run.resume) ||
         (error instanceof AgentExecutionError && error.code === 'CHECKPOINT_UNAVAILABLE')
-      )
-        throw error;
+      ) {
+        report();
+        return true;
+      }
       if (!stopped && !lostLease) {
         const requested = timeout
           ? 'RUN_TIMEOUT'
@@ -198,6 +213,7 @@ export function createWorkflowWorker(
       clearTimeout(deadline);
       if (controller === abort) controller = undefined;
     }
+    return true;
   }
   function report() {
     if (now().getTime() - lastReport >= 30_000) {
@@ -206,12 +222,22 @@ export function createWorkflowWorker(
     }
   }
   function wake() {
-    if (stopped || current) return;
-    current = executeOne()
+    if (stopped) return;
+    wakeRequested = true;
+    if (current) return;
+    current = drain()
       .catch(report)
       .finally(() => {
         current = undefined;
+        if (wakeRequested) wake();
       });
+  }
+  async function drain() {
+    while (!stopped) {
+      wakeRequested = false;
+      const worked = await executeOne();
+      if (!worked && !wakeRequested) break;
+    }
   }
   function poll() {
     // Expiry must advance even when the only worker is occupied by another run.

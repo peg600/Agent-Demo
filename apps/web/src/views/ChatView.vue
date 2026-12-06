@@ -58,7 +58,13 @@ const {
   reconnect,
   cancelRun,
   retryQuestion,
+  parkedForm,
+  retryForm,
+  cancelParkedForm,
 } = workflow;
+function confirmCancelParkedForm() {
+  if (window.confirm('确定取消这份已保留的预约草稿吗？')) void cancelParkedForm();
+}
 const statusLabels = {
   queued: '等待处理',
   running: '正在处理',
@@ -317,6 +323,25 @@ function onInput(event: Event) {
               <p>{{ workflowError }}</p>
               <button class="secondary" @click="reconnect">重新连接</button>
             </div>
+          </section>
+          <section v-if="parkedForm" class="workflow-panel" aria-label="预约恢复">
+            <p v-if="activeRun?.id !== parkedForm.id">预约处理暂时中断，草稿已保留。</p>
+            <button
+              type="button"
+              class="secondary"
+              :disabled="runBusyForChanges || sending || cancelling"
+              @click="retryForm"
+            >
+              重试原预约操作
+            </button>
+            <button
+              type="button"
+              class="secondary"
+              :disabled="runBusyForChanges || sending || cancelling"
+              @click="confirmCancelParkedForm"
+            >
+              取消保留的草稿
+            </button>
           </section>
           <ConsultationForm
             v-if="formDraft"

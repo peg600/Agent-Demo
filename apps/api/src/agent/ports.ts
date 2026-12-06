@@ -103,8 +103,20 @@ export interface WorkflowRepository {
     after: number,
     now: Date,
   ): Promise<{ data: RunEvent[]; run: WorkflowRun }>;
-  cancel(digest: string, id: string, now: Date): Promise<WorkflowRun>;
+  cancel(
+    digest: string,
+    id: string,
+    now: Date,
+    expectedFormSequence?: number,
+  ): Promise<WorkflowRun>;
   retryQuestion?(digest: string, id: string, requestId: string, now: Date): Promise<WorkflowRun>;
+  retryForm?(
+    digest: string,
+    id: string,
+    requestId: string,
+    now: Date,
+    expectedSequence: number,
+  ): Promise<WorkflowRun>;
   claim(now: Date, leaseSeconds: number): Promise<ClaimedRun | null>;
   expireResponses?(now: Date): Promise<void>;
   heartbeat(id: string, token: string, now: Date, leaseSeconds: number): Promise<boolean>;

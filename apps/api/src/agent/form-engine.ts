@@ -260,7 +260,7 @@ export async function executeFormGraph(
           candidate = await extractFormFields(
             deps.model,
             resume.text,
-            { fields: state.draft?.fields },
+            { missing: state.draft?.missing },
             signal,
           );
         } catch (error) {

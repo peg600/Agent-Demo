@@ -12,6 +12,7 @@ import type { AuctionRepository } from '../repositories/auction-repository.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
 import { createCheckpointedEngine } from './engine.js';
 import { orderedFormTasks } from './form-planner.js';
+import { extractFormFields } from '../tools/form-fields.js';
 import type { AgentWaiting, FormRuntime, RunInput } from './ports.js';
 
 const args = {
@@ -139,6 +140,19 @@ function waiting(value: Awaited<ReturnType<ReturnType<typeof fixture>['execute']
   return value;
 }
 describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
+  it('discards identity copied from dependencies but accepts the user’s formatted phone on initial extraction', async () => {
+    const model: StructuredModel = {
+      async generate(_name, schema) {
+        return schema.parse({ name: '他人', contact: '13800138000' });
+      },
+    };
+    const context = { dependencies: [{ answer: '示例联系人叫他人，电话13800138000' }] };
+    const signal = new AbortController().signal;
+    await expect(extractFormFields(model, '想预约咨询', context, signal)).resolves.toEqual({});
+    await expect(
+      extractFormFields(model, '我的电话是１３８ ００１３ ８０００', context, signal),
+    ).resolves.toEqual({ contact: '13800138000' });
+  });
   it('limits a plan to one form and keeps DAG validation', () => {
     expect(() => orderedFormTasks({ tasks: [task, { ...task, taskId: 'second' }] })).toThrow();
     expect(() => orderedFormTasks({ tasks: [{ ...task, dependsOn: ['missing'] }] })).toThrow();

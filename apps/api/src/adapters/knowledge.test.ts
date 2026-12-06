@@ -8,7 +8,11 @@ import {
 } from './ragflow.js';
 import { createStructuredModel, type StructuredModel } from './deepseek.js';
 import type { KnowledgeReranker } from './tei-reranker.js';
-import { answerKnowledge, validateGroundedAnswer } from '../tools/knowledge.js';
+import {
+  answerFastKnowledge,
+  answerKnowledge,
+  validateGroundedAnswer,
+} from '../tools/knowledge.js';
 
 const now = new Date('2026-11-27T12:00:00Z');
 const source = {
@@ -130,6 +134,88 @@ describe('knowledge evidence and adapter boundaries', () => {
     expect(
       validateGroundedAnswer({ answer: 'test', citationIds: ['chunk', 'chunk'] }, [chunk]).sources,
     ).toHaveLength(1);
+  });
+  it('quotes the whole reviewed refund passage with its provenance and exceptions without generating policy', async () => {
+    const clause = '仅适用于甲场。保证金七个工作日内退还；竞得者须先结清款项。';
+    const policy = {
+      ...chunk,
+      title: '甲场须知',
+      excerpt: '保证金七个工作日内退还。',
+      text: clause,
+    };
+    const retrieval = { retrieve: async () => [policy] };
+    const model = {
+      generate: vi.fn(async () => {
+        throw new Error('Unexpected model call for an extractive clause');
+      }),
+    } satisfies StructuredModel;
+    for (const result of [
+      await answerKnowledge('保证金什么时候退？', [], model, retrieval, signal()),
+      await answerFastKnowledge('保证金什么时候退？', model, retrieval, signal()),
+    ]) {
+      expect(result.answer).toContain(clause);
+      expect(result.answer).toContain('甲场须知');
+      expect(result.answer).toContain('提供该场规则公告');
+      expect(result.sources).toMatchObject([{ id: chunk.id, version: 'v1', excerpt: clause }]);
+    }
+    expect(model.generate).not.toHaveBeenCalled();
+    // Matching the citation ID alone must not authorize a new scope or number.
+    expect(
+      validateGroundedAnswer(
+        {
+          answer: '所有场次的保证金一个工作日内退还。',
+          citationIds: [chunk.id],
+        },
+        [policy],
+      ),
+    ).toMatchObject({ feedback: 'no_evidence', sources: [] });
+    expect(
+      validateGroundedAnswer({ answer: '所有场次均为一个工作日。', citationIds: [chunk.id] }, [
+        policy,
+      ]),
+    ).toMatchObject({ feedback: 'no_evidence', sources: [] });
+  });
+
+  it('asks for the applicable notice when the reranker drops a conflicting clause, and declines irrelevant or clipped clauses', async () => {
+    const first = { ...chunk, text: '甲场佣金为 10%。' };
+    const second = { ...chunk, id: 'second', documentId: 'other', text: '乙场佣金为 15%。' };
+    const model: StructuredModel = {
+      async generate(name, schema) {
+        expect(name).toBe('knowledge_ranking');
+        return schema.parse({ ids: [first.id] });
+      },
+    };
+    const reranker: KnowledgeReranker = {
+      rank: async () => [
+        { index: 0, score: 0.4 },
+        { index: 1, score: 0.38 },
+      ],
+    };
+    const conflict = await answerKnowledge(
+      '我的佣金是多少？',
+      [],
+      model,
+      {
+        retrieve: async () => [first, second],
+      },
+      signal(),
+      { reranker },
+    );
+    expect(conflict).toMatchObject({ feedback: 'no_evidence', sources: [] });
+    expect(conflict.answer).not.toMatch(/10%|15%/u);
+    for (const text of ['本周开放预展。', '佣金细则。'.repeat(500)]) {
+      await expect(
+        answerKnowledge(
+          '佣金是多少？',
+          [],
+          model,
+          {
+            retrieve: async () => [{ ...chunk, text }],
+          },
+          signal(),
+        ),
+      ).resolves.toMatchObject({ feedback: 'no_evidence', sources: [] });
+    }
   });
   it('uses the cross-encoder ordering for a confident result without invoking DeepSeek reranking', async () => {
     const fixture = rankingFixture();

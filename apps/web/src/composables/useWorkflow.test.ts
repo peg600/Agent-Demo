@@ -152,6 +152,41 @@ describe('workflow lifecycle without external services', () => {
     );
     state.reset();
   });
+  it('exposes a parked draft even when another answer is selected and retries only its saved operation', async () => {
+    const draft = {
+      ...run(conversationA, 'failed'),
+      retryableForm: true,
+      lastEventSequence: 7,
+      formResumeMessageId: mixedMessageId,
+    };
+    const answer = { ...run(conversationA, 'completed'), id: nextRunId };
+    const waiting = { ...draft, status: 'waiting_input' as const, retryableForm: false };
+    const followUp = { ...answer, id: conversationB, userMessageId: mixedMessageId };
+    let resumed = false;
+    const requests: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/runs'))
+          return json(resumed ? [waiting, followUp, answer] : [draft, answer]);
+        if (url.endsWith('/retry-form')) {
+          requests.push(JSON.parse(String(init?.body)));
+          resumed = true;
+          return json(waiting);
+        }
+        return json(answer);
+      }),
+    );
+    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
+    await state.load(conversationA, answer.id);
+    expect(state.run.value?.id).toBe(answer.id);
+    expect(state.parkedForm.value?.id).toBe(draft.id);
+    await state.retryForm();
+    expect(requests).toEqual([{ requestId: expect.any(String), expectedSequence: 7 }]);
+    expect(state.run.value?.id).toBe(followUp.id);
+    expect(state.parkedForm.value).toBeUndefined();
+    state.reset();
+  });
   it('ignores a late result from a previously selected conversation', async () => {
     let release!: (value: Response) => void;
     vi.stubGlobal(

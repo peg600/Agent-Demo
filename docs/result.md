@@ -1,20 +1,26 @@
-# 知识检索的 cross-encoder 重排实施结果
+# 拍场客服流程可靠性与验收结果
 
-TASK-015 r2，2026-12-06，依据 DEC-015、DEC-016。首答优化的 [r1 验收](history/TASK-015/r1-01-result.md)单独保存。
+TASK-016 r1，2026-12-06，待验收。上一轮的[重排实施结果](history/TASK-015/r2-01-result.md)已归档。基线提交 `f7e5765` 收录此前已完成的单聊天框、DeepSeek、GPU 重排及相关测试。
 
-## 实施
+## 实际改动
 
-- 默认由应用调用 GPU TEI 的 `BAAI/bge-reranker-base` 对 RAGFlow 审核过滤后的候选评分。快路径和规划路径共享策略，最多评分 10 个候选，最多给回答模型 5 个。审核 FAQ 和直接目录查询继续独立交付。
-- TEI 单次预算为 600 毫秒。只有评分低或首名与另一文档接近，且能给生成答案保留 4 秒时，才让 DeepSeek 在 1.5 秒内尝试重排一次。它只能选候选 ID。TEI 失败时使用 RAGFlow 顺序，DeepSeek 失败时使用 cross-encoder 顺序。空证据仍以原交付协议给用户。阈值、退化条件和观测字段见 [知识工作流](knowledge-workflow.md)和 [观测](observability.md)。
-- 本地 `.env` 使用 `RERANK_MODE=cross_encoder`、`RERANK_BASE_URL=http://127.0.0.1:8082`。独立 GPU 服务 `tei-rerank` 自动下载并缓存模型，启动及检查方式见 [Docker 本地配置](docker-local.md)。
+| 流程 | 实现和用户影响 |
+| --- | --- |
+| 工作队列 | `agent/worker.ts` 在一次领取完成后继续排空积压，空队列和异常仍等待下一次唤醒或轮询，保留租约和单进程串行处理。 |
+| 只读问答 | `agent/engine.ts` 让混合问题及只读重试使用同一快速路径；两个会话仓储通过 `repositories/model-history.ts` 读取原消息之前的对话，保留已显示的拍场顺序和目录链接。用户重试子问题时独立执行问答。 |
+| 字段与隐私 | `tools/contact-text.ts`、两个规划器及表单提取屏蔽通用规划上下文中的常见联系方式，并核对本轮所报的姓名与联系方式。续填模型只附带缺项。表单专用分流及首次提取仍接收当次输入，原始消息和草稿仍按访客归属保存。 |
+| 草稿故障恢复 | `workflow-repository.ts`、运行契约、路由和聊天界面保留已接受的操作及原检查点。暂停恢复的运行按失败事件序号重试或取消；数据库已有正式回执时优先交付回执。 |
+| 条款回答 | `tools/knowledge.ts` 对识别出的保证金、退款和佣金类问题直接引用短原文、标题和版本。候选存在不同相关条款时询问适用公告。普通生成回复也检查是否引入未经核对的收费或退款承诺。 |
+| 运行支持 | `evals/probe-knowledge.ts` 通过实际适配器分别验证已知问题的文档召回、引用、事实和耗时；值班定位及恢复步骤见[观测说明](observability.md)和[探针命令](evaluation.md#实际知识服务探针)。 |
 
-## 验证
+## 验证证据
 
-- Compose 合并配置通过。离线评测集 13 个用例通过格式校验。
-- `pnpm test` 通过 25 个测试文件、226 个用例。`pnpm lint`、`pnpm typecheck`、`pnpm build` 和 Prettier 检查通过。测试覆盖高置信、低分或近分、服务不可用、异常评分或候选 ID、预算不足和取消。
-- 隔离 PostgreSQL 上的 `pnpm test:e2e --workers=1` 通过 9 项 Chromium 验收。协议替身覆盖高置信候选重新排序、低置信 DeepSeek 兜底及有效引用，原有 FAQ、超时和表单回归通过。
-- 本机 RTX 5060 Ti 上的 `tei-rerank` 已健康，日志确认 CUDA 加载，`/info` 返回 `BAAI/bge-reranker-base` 和 `float16`。通过应用的实际适配器串行复测 12 次，每次 10 个虚构中文候选，相关片段均排第一。预热后中位数 23 毫秒，最大 38 毫秒。首次下载时 safetensors 请求失败，TEI 自动下载同仓库的 PyTorch 权重后启动成功。
+- `pnpm check` 通过依赖加载、ESLint、API 和 Web 类型检查、25 个文件共 247 项单测以及生产构建。Prettier 检查通过，评测集 13 项通过结构校验。
+- 在空的隔离 PostgreSQL 库运行 `pnpm test:e2e --workers=1`，11 项 Chromium 验收全部通过。RAGFlow、TEI 和 DeepSeek 使用 HTTP 协议替身。检索返回 503 时，聊天中的审核 FAQ 与拍场目录仍有实质回答，恢复检索后重新收到有来源的回答。
+- 故障注入模拟已接受的混合消息耗尽三次 worker 领取。原草稿仍可见，另一份预约无法覆盖它，显式恢复后草稿只增加一个版本且只创建一个问答子运行。
+- 上一轮审查在默认一秒轮询、4 个独立会话和约 20 ms 模拟工具调用下，完成耗时依次为 27、1043、2054、3066 ms。本轮同类单 worker 内存对照为 29、60、91、122 ms。该数据只反映领取调度。
+- 知识探针分别以已知正确事实、错误事实及检索服务 503 运行，返回退出码 0、1、1；错误事实可区分于文档未检索到。测试临时数据库容器已清理。
 
-## 真实服务验收
+## 真实服务与范围
 
-- 当前根 `.env` 与进程仍缺 `DEEPSEEK_API_KEY`、`RAGFLOW_API_KEY`、`RAGFLOW_DATASET_IDS`。生产混合检索、真实 DeepSeek 低置信兜底、基于业务语料的阈值校准和首答 P95 尚未测量。
+本机未配置 `DEEPSEEK_API_KEY`、`RAGFLOW_API_KEY` 和 `RAGFLOW_DATASET_IDS`，真实语料召回率、供应商调用结果和从用户发送到首个有效答案的线上 P95 仍待实测。拍场与拍卖会沿用现有演示目录。来源清单目前记录文档审核与有效期，场次条款适用性仍需对应公告。普通生成式 RAG 继续整段校验后交付。

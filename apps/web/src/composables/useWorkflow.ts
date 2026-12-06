@@ -45,11 +45,13 @@ export function useWorkflow(options: {
   const canRetryQuestion = computed(
     () => run.value?.status === 'failed' && run.value.retryableQuestion === true,
   );
+  const parkedForm = computed(() => runs.value.find((item) => item.retryableForm));
   let generation = 0;
   let lifecycle = new AbortController();
   let conversationId = '';
   let sourceMessageId: string | undefined;
-  let pendingQuestionRetry: { runId: string; requestId: string; submittedAt: number } | undefined;
+  let pendingRetry:
+    { runId: string; sequence: number; requestId: string; submittedAt: number } | undefined;
   let cursor = 0;
   let finalAnswerReceived = false;
   let liveRunId: string | undefined;
@@ -434,46 +436,70 @@ export function useWorkflow(options: {
     await load(conversationId, run.value?.id, sourceMessageId);
   }
   async function retryQuestion() {
-    if (!run.value || !canRetryQuestion.value || busy.value) return;
+    if (run.value && canRetryQuestion.value) await retry(run.value, 'question');
+  }
+  async function retryForm() {
+    if (parkedForm.value) await retry(parkedForm.value, 'form');
+  }
+  async function retry(target: WorkflowRun, kind: 'question' | 'form') {
+    if (busyForChanges.value || cancelling.value) return;
     const version = generation;
-    const id = run.value.id;
-    const afterSequence = run.value.lastEventSequence;
-    if (pendingQuestionRetry?.runId !== id)
-      pendingQuestionRetry = { runId: id, requestId: crypto.randomUUID(), submittedAt: Date.now() };
-    const pending = pendingQuestionRetry;
+    const id = target.id;
+    const afterSequence = target.lastEventSequence;
+    if (pendingRetry?.runId !== id || pendingRetry.sequence !== afterSequence)
+      pendingRetry = {
+        runId: id,
+        sequence: afterSequence,
+        requestId: crypto.randomUUID(),
+        submittedAt: Date.now(),
+      };
+    const pending = pendingRetry;
     retryingQuestion.value = true;
     error.value = '';
     try {
-      await json(`/api/runs/${id}/retry-question`, workflowRunResponseSchema, lifecycle.signal, {
+      await json(`/api/runs/${id}/retry-${kind}`, workflowRunResponseSchema, lifecycle.signal, {
         requestId: pending.requestId,
+        ...(kind === 'form' && { expectedSequence: afterSequence }),
       });
-      if (pendingQuestionRetry === pending) pendingQuestionRetry = undefined;
+      if (pendingRetry === pending) pendingRetry = undefined;
       if (valid(version))
-        await load(conversationId, id, sourceMessageId, afterSequence, pending.submittedAt);
+        await load(
+          conversationId,
+          id,
+          kind === 'form' ? (target.formResumeMessageId ?? undefined) : sourceMessageId,
+          afterSequence,
+          pending.submittedAt,
+        );
     } catch (cause) {
       if (!valid(version)) return;
       if (cause instanceof WorkflowRequestError && cause.status === 401) report(cause, version);
-      else error.value = '问答重试请求未完成，可以再次重试或重新连接。';
+      else
+        error.value =
+          kind === 'form'
+            ? '预约恢复请求未完成，可以再次重试或重新连接。'
+            : '问答重试请求未完成，可以再次重试或重新连接。';
     } finally {
       if (valid(version)) retryingQuestion.value = false;
     }
   }
   async function cancelRun() {
-    if (
-      !run.value ||
-      !['queued', 'running', 'waiting_input'].includes(run.value.status) ||
-      cancelling.value
-    )
-      return;
+    if (run.value && ['queued', 'running', 'waiting_input'].includes(run.value.status))
+      await cancel(run.value.id);
+  }
+  async function cancelParkedForm() {
+    if (parkedForm.value && !busyForChanges.value)
+      await cancel(parkedForm.value.id, parkedForm.value.lastEventSequence);
+  }
+  async function cancel(id: string, expectedFormSequence?: number) {
+    if (cancelling.value) return;
     const version = generation;
-    const id = run.value.id;
     cancelling.value = true;
     try {
       const result = await json(
         `/api/runs/${id}/cancel`,
         workflowRunResponseSchema,
         lifecycle.signal,
-        {},
+        expectedFormSequence === undefined ? {} : { expectedFormSequence },
       );
       if (!valid(version)) return;
       setRun(result.data);
@@ -513,5 +539,8 @@ export function useWorkflow(options: {
     reconnect,
     cancelRun,
     retryQuestion,
+    parkedForm,
+    retryForm,
+    cancelParkedForm,
   };
 }

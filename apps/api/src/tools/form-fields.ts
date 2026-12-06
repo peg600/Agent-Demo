@@ -1,3 +1,4 @@
+import { matchesSource } from './contact-text.js';
 import { consultationPatchSchema, type ConsultationPatch } from '@gard/contracts';
 import type { StructuredModel } from '../adapters/deepseek.js';
 import { checkAbort } from '../agent/errors.js';
@@ -20,6 +21,11 @@ export async function extractFormFields(
   checkAbort(signal);
   // A null extraction means "not stated", not "erase a previously collected field".
   return Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => typeof value === 'string'),
+    Object.entries(fields).filter(
+      ([key, value]) =>
+        typeof value === 'string' &&
+        // Dependencies can identify a selected session, but never supply the visitor's identity.
+        ((key !== 'name' && key !== 'contact') || matchesSource(key, text, value)),
+    ),
   );
 }

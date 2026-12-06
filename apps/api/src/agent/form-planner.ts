@@ -1,3 +1,4 @@
+import { redactContacts } from '../tools/contact-text.js';
 import { z } from 'zod';
 import type { StructuredModel } from '../adapters/deepseek.js';
 import { taskSchema } from './planner.js';
@@ -53,8 +54,11 @@ export async function planFormTasks(
               timeZone: 'Asia/Shanghai',
               dateStyle: 'short',
             }).format(new Date()),
-            question: input.input,
-            history: input.history,
+            question: redactContacts(input.input),
+            history: input.history.map((turn) => ({
+              ...turn,
+              content: redactContacts(turn.content),
+            })),
             correction: attempt ? '上次结构或依赖无效，请修正。' : null,
           },
           signal,

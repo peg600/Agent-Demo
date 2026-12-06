@@ -1,3 +1,4 @@
+import { readModelHistory } from './model-history.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { consultationFieldsSchema, resumeFormSchema } from '@gard/contracts';
@@ -433,20 +434,7 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
             runId: null,
           };
         }
-        // Snapshot only prior turns, bounded independently of the model context window.
-        const recent = await client.query<{ role: 'user' | 'assistant'; content: string }>(
-          "SELECT role, LEFT(content, 4000) AS content FROM app.messages WHERE conversation_id = $1 AND role IN ('user', 'assistant') ORDER BY sequence DESC LIMIT 20",
-          [id],
-        );
-        let remaining = 20000;
-        const history = recent.rows
-          .map((turn) => {
-            const content = turn.content.slice(0, remaining);
-            remaining -= content.length;
-            return { role: turn.role, content };
-          })
-          .filter((turn) => turn.content.length > 0)
-          .reverse();
+        const history = await readModelHistory(client, id, current.nextSequence);
         const inserted = await client.query<MessageRow>(
           `INSERT INTO app.messages (id, conversation_id, client_message_id, role, content, sequence, created_at, chat_follow_up)
            VALUES ($1, $2, $3, 'user', $4, $5, $6, $7) RETURNING ${messageColumns}`,

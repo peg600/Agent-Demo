@@ -12,7 +12,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:checkpoints": "tsx src/db/setup-checkpoints.ts",
     "db:seed": "tsx src/db/seed.ts",
-    "eval": "tsx evals/run.ts"
+    "eval": "tsx evals/run.ts",
+    "probe:knowledge": "tsx evals/probe-knowledge.ts"
   },
   "dependencies": {
     "@gard/contracts": "workspace:*",

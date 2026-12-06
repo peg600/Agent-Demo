@@ -48,7 +48,7 @@ describe('workflow repository transaction boundary', () => {
             lastEventSequence: 4,
           },
         ];
-      if (sql.includes("scope = 'chat.retry'")) return accepted ? [{ seen: true }] : [];
+      if (sql.includes('scope = $4 AND request_id')) return accepted ? [{ seen: true }] : [];
       if (sql.startsWith('INSERT INTO app.idempotency_requests')) accepted = true;
       return [];
     });
@@ -87,7 +87,9 @@ describe('workflow repository transaction boundary', () => {
     expect(expiry?.[0]).toMatch(/status IN \('queued', 'running'\) AND pending_resume IS NULL/);
     expect(expiry?.[0]).toContain('response_deadline_at <= $1');
     expect(expiry?.[1]).toEqual([now]);
-    const failed = query.mock.calls.find(([sql]) => sql.includes("SET status = 'failed'"));
+    const failed = query.mock.calls.find(([sql]) =>
+      sql.includes("SET status = 'failed', error_code = $2"),
+    );
     expect(failed?.[1]).toEqual([id, 'RUN_TIMEOUT', expect.any(String), now]);
     const event = query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO app.run_events'));
     expect(event?.[1]).toEqual([
@@ -186,7 +188,119 @@ describe('workflow repository transaction boundary', () => {
     expect(failed?.[1]).toEqual([id, 'INVALID_RESUME', expect.any(String), now]);
     expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
   });
+  it('parks an exhausted valid resume with its draft, accepted command and checkpoint intact', async () => {
+    const resume = {
+      action: 'update',
+      fields: { name: '小李' },
+      expectedVersion: 2,
+      requestId: token,
+      interruptId: 'native',
+    };
+    let scanned = false;
+    const { query, repository } = driver((sql) => {
+      if (sql.includes('SKIP LOCKED') && !scanned) {
+        scanned = true;
+        return [
+          { id, conversationId: id, graphVersion: 'agent-v2', attempts: 3, pendingResume: resume },
+        ];
+      }
+      if (sql.includes("SET status = 'failed', error_code = 'FORM_RECOVERY_PAUSED'"))
+        return [{ id }];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: 7 }];
+      return [];
+    });
+    await expect(repository.claim(now, 20)).resolves.toBeNull();
+    const statements = query.mock.calls.map(([sql]) => sql);
+    expect(
+      statements.some(
+        (sql) =>
+          sql.includes("error_code = 'FORM_RECOVERY_PAUSED'") &&
+          sql.includes("status IN ('collecting', 'ready')"),
+      ),
+    ).toBe(true);
+    expect(
+      statements.some((sql) =>
+        /SET (fields|pending_resume|checkpoint_id)|UPDATE app.form_drafts/.test(sql),
+      ),
+    ).toBe(false);
+    expect(
+      query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO app.run_events'))?.[1]?.[3],
+    ).toBe('run.failed');
+  });
+  it('retries only the parked form operation, fenced by the failure sequence and idempotency key', async () => {
+    let applied = false;
+    const parked = {
+      id,
+      conversationId: id,
+      userMessageId: token,
+      status: 'failed',
+      retryableForm: true,
+      createdAt: now,
+      updatedAt: now,
+      errorCode: 'FORM_RECOVERY_PAUSED',
+      errorMessage: '草稿已保留',
+      lastEventSequence: 7,
+    };
+    const { query, repository } = driver((sql) => {
+      if (sql.includes('FROM app.visitor_sessions')) return [{ id }];
+      if (sql.includes('FOR UPDATE OF r')) return [parked];
+      if (sql.includes('scope = $4 AND request_id')) return applied ? [{ requestHash: '7' }] : [];
+      if (sql.startsWith('INSERT INTO app.idempotency_requests')) applied = true;
+      return [];
+    });
+    await expect(repository.retryForm!('digest', id, token, now, 6)).rejects.toMatchObject({
+      code: 'FORM_RETRY_CONFLICT',
+    });
+    await expect(repository.retryForm!('digest', id, token, now, 7)).resolves.toMatchObject({
+      status: 'queued',
+      retryableForm: false,
+    });
+    await repository.retryForm!('digest', id, token, now, 7);
+    await expect(repository.retryForm!('digest', id, token, now, 9)).rejects.toMatchObject({
+      code: 'FORM_RETRY_CONFLICT',
+    });
+    const writes = query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE app.workflow_runs'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.[0]).not.toMatch(/checkpoint_id|pending_resume|resume_count/);
+    expect(
+      query.mock.calls.some(
+        ([sql]) =>
+          sql.startsWith('INSERT INTO app.messages') || sql.startsWith('UPDATE app.form_drafts'),
+      ),
+    ).toBe(false);
+  });
 
+  it('only cancels a retained draft at the observed failure sequence', async () => {
+    const current = {
+      id,
+      conversationId: id,
+      userMessageId: token,
+      status: 'failed',
+      retryableForm: true,
+      createdAt: now,
+      updatedAt: now,
+      errorCode: 'FORM_RECOVERY_PAUSED',
+      errorMessage: '草稿已保留',
+      lastEventSequence: 7,
+    };
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('FROM app.visitor_sessions')) return [{ id }];
+      if (sql.includes('FOR UPDATE OF r')) return [current];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: 8 }];
+      if (sql.includes('FROM app.workflow_runs r WHERE r.id = $1'))
+        return [{ ...current, status: 'cancelled', retryableForm: false }];
+      return [];
+    });
+    await expect(repository.cancel('digest', id, now, 6)).rejects.toMatchObject({
+      code: 'FORM_RETRY_CONFLICT',
+    });
+    await expect(repository.cancel('digest', id, now, 7)).resolves.toMatchObject({
+      status: 'cancelled',
+    });
+    const closed = query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE app.form_drafts'));
+    expect(closed).toHaveLength(1);
+    expect(closed[0]?.[1]).toEqual([id, now]);
+  });
   it('does not publish an answer after cancellation or lease loss', async () => {
     const { repository, query, release } = driver(() => []);
     await expect(
@@ -292,7 +406,7 @@ describe('conversation message and run atomicity', () => {
   }
   it('atomically queues a new user message with bounded prior history', async () => {
     const { conversations, query } = driver((sql) =>
-      sql.includes('LEFT(content, 4000)')
+      sql.includes("sequence < $2 AND role IN ('user', 'assistant')")
         ? Array.from({ length: 20 }, () => ({ role: 'user', content: 'a'.repeat(4000) }))
         : response(sql),
     );

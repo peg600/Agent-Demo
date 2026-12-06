@@ -21,14 +21,62 @@ const noEvidence: AgentAnswer = {
   sources: [],
   feedback: 'no_evidence',
 };
+
+// The source manifest approves documents, but does not certify which auction
+// a particular clause applies to. Only an exact reviewed FAQ can assert that.
+const policyTopics = [
+  /保证金|押金|担保金/u,
+  /退款|退还|退回|退费|退钱|退保证金|保证金.{0,16}退|钱.{0,8}到账/u,
+  /佣金|佣率|服务费|手续费|费率|酬金/u,
+];
+const policyQuantity =
+  /[\d一二三四五六七八九十两百千万半]+(?:\s*[%％元天日周月]|\s*个?工作日)|百分之/u;
+const unclearPolicy: AgentAnswer = {
+  answer: '现有资料无法确认适用条款。请提供具体拍场的规则公告，以便核对。',
+  sources: [],
+  feedback: 'no_evidence',
+};
+
+function quotePolicy(
+  topics: RegExp[],
+  retrieved: KnowledgeChunk[],
+  ranked: KnowledgeChunk[],
+): AgentAnswer {
+  const relevant = (chunk: KnowledgeChunk) => topics.every((topic) => topic.test(chunk.text));
+  const selected = ranked.find(relevant);
+  // Check all retrieved evidence, including clauses removed by the reranker.
+  // Never clip the quote: an exception or qualification can be at its end.
+  if (
+    !selected ||
+    selected.text.length > 2_000 ||
+    retrieved.some(
+      (chunk) =>
+        relevant(chunk) &&
+        (chunk.documentId !== selected.documentId || chunk.text !== selected.text),
+    )
+  )
+    return unclearPolicy;
+  return {
+    answer: `《${selected.title}》（${selected.version}）原文：\n${selected.text}\n\n如需确认该条款是否适用于您参加的拍场，请提供该场规则公告。`,
+    sources: [answerSourceSchema.parse({ ...selected, excerpt: selected.text })],
+  };
+}
+
 export function validateGroundedAnswer(value: unknown, chunks: KnowledgeChunk[]): AgentAnswer {
   const parsed = groundedAnswerSchema.safeParse(value);
   if (!parsed.success || !parsed.data.citationIds.length) return noEvidence;
   const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
   if (parsed.data.citationIds.some((id) => !byId.has(id))) return noEvidence;
-  const sources: AnswerSource[] = [...new Set(parsed.data.citationIds)].map((id) =>
-    answerSourceSchema.parse(byId.get(id)),
-  );
+  const cited = [...new Set(parsed.data.citationIds)].map((id) => byId.get(id)!);
+  // An ordinary explanation must not introduce a generated fee or refund
+  // commitment, including a bare number attributed to a policy document.
+  if (
+    policyTopics.some((topic) => topic.test(parsed.data.answer)) ||
+    (policyQuantity.test(parsed.data.answer) &&
+      cited.some((chunk) => policyTopics.some((topic) => topic.test(chunk.text))))
+  )
+    return unclearPolicy;
+  const sources: AnswerSource[] = cited.map((chunk) => answerSourceSchema.parse(chunk));
   return { answer: parsed.data.answer, sources };
 }
 
@@ -156,6 +204,14 @@ async function answerFromEvidence(
   const chunks = await rankEvidence(question, retrieved.slice(0, 10), model, signal, ranking);
   checkAbort(signal);
   if (!chunks.length) return noEvidence;
+  const topics = policyTopics.filter((topic) => topic.test(question));
+  if (topics.length) {
+    const result = quotePolicy(topics, retrieved, chunks);
+    await recordOperation('chain', 'tool.knowledge', startedAt, {
+      metadata: { fast, chunks: chunks.length, sources: result.sources.length, extractive: true },
+    });
+    return result;
+  }
   const answer = await model.generate(
     fast ? 'grounded_answer_fast' : 'grounded_answer',
     fast ? conciseAnswerSchema : groundedAnswerSchema,

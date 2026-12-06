@@ -20,7 +20,12 @@ const columns = `r.id, r.conversation_id AS "conversationId", r.user_message_id 
    (SELECT d.id FROM app.form_drafts d WHERE d.run_id = r.id) AS "formDraftId",
    (r.status = 'failed' AND r.graph_version = 'qa-v1' AND EXISTS (
       SELECT 1 FROM app.messages m WHERE m.id = r.user_message_id AND m.chat_follow_up IS NOT NULL
-    )) AS "retryableQuestion"`;
+    )) AS "retryableQuestion",
+   (r.status = 'failed' AND r.error_code IS NOT DISTINCT FROM 'FORM_RECOVERY_PAUSED') AS "retryableForm",
+   CASE WHEN r.error_code = 'FORM_RECOVERY_PAUSED' THEN
+     (SELECT m.id FROM app.messages m WHERE m.run_id = r.id AND m.chat_follow_up IS NOT NULL
+       AND m.client_message_id::text = r.pending_resume->>'requestId')
+   END AS "formResumeMessageId"`;
 type RunRow = Omit<WorkflowRun, 'createdAt' | 'updatedAt' | 'responseDeadlineAt'> & {
   createdAt: Date;
   updatedAt: Date;
@@ -163,6 +168,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
     message: string,
     now: Date,
     resumeConversationId?: string,
+    recoverDraft = false,
   ) {
     if (resumeConversationId) {
       // The form write owns the same run lock. If its receipt committed before a
@@ -185,6 +191,27 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         return;
       }
     }
+    // Only the graph can discover whether its last native interrupt was consumed.
+    // Keep the accepted command and checkpoint intact until an explicit retry.
+    if (recoverDraft || code === timeoutCode) {
+      const parked = await client.query(
+        `UPDATE app.workflow_runs SET status = 'failed', error_code = 'FORM_RECOVERY_PAUSED',
+           error_message = $2, lease_token = NULL, lease_until = NULL, updated_at = GREATEST(updated_at, $3)
+         WHERE id = $1 AND graph_version = 'agent-v2' AND EXISTS (
+           SELECT 1 FROM app.form_drafts WHERE run_id = $1 AND status IN ('collecting', 'ready')
+         ) RETURNING id`,
+        [id, '预约处理暂时中断，草稿已保留，可以重试原操作或取消草稿。', now],
+      );
+      if (parked.rowCount) {
+        await event(
+          client,
+          id,
+          { type: 'run.failed', message: '预约处理暂时中断，草稿已保留。', taskId: null },
+          now,
+        );
+        return;
+      }
+    }
     await client.query(
       "UPDATE app.workflow_runs SET status = 'failed', error_code = $2, error_message = $3, lease_token = NULL, lease_until = NULL, updated_at = GREATEST(updated_at, $4) WHERE id = $1",
       [id, code, message, now],
@@ -194,6 +221,71 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       [id, now],
     );
     await event(client, id, { type: 'run.failed', message, taskId: null }, now);
+  }
+  function retryRun(
+    digest: string,
+    id: string,
+    requestId: string,
+    now: Date,
+    expectedSequence?: number,
+  ) {
+    return transaction(async (client) => {
+      const current = await owned(client, digest, id, now, true);
+      const form = expectedSequence !== undefined;
+      const scope = form ? 'form.retry' : 'chat.retry';
+      const requestHash = form ? String(expectedSequence) : requestId;
+      const seen = await client.query<{ requestHash: string }>(
+        'SELECT request_hash AS "requestHash" FROM app.idempotency_requests WHERE visitor_id = $1 AND run_id = $2 AND scope = $4 AND request_id = $3',
+        [current.visitor, id, requestId, scope],
+      );
+      if (seen.rows[0]) {
+        if (form && seen.rows[0].requestHash !== requestHash)
+          throw new ConversationError(409, 'FORM_RETRY_CONFLICT', '这次重试已用于另一版预约状态。');
+        return run(current);
+      }
+      if (form && (!current.retryableForm || current.lastEventSequence !== expectedSequence))
+        throw new ConversationError(
+          409,
+          'FORM_RETRY_CONFLICT',
+          '预约状态已变化，请刷新后核对草稿。',
+        );
+      if (!form && !current.retryableQuestion)
+        throw new ConversationError(409, 'QUESTION_NOT_RETRYABLE', '这项回答当前无法重试。');
+      await client.query('SELECT id FROM app.conversations WHERE id = $1 FOR UPDATE', [
+        current.conversationId,
+      ]);
+      const active = await client.query(
+        "SELECT id FROM app.workflow_runs WHERE conversation_id = $1 AND status IN ('queued', 'running')",
+        [current.conversationId],
+      );
+      if (active.rows[0])
+        throw new ConversationError(409, 'RUN_ACTIVE', '当前会话还有任务正在处理，请稍后重试。');
+      const responseDeadlineAt = responseDeadline(now);
+      if (form) {
+        await client.query(
+          "UPDATE app.workflow_runs SET status = 'queued', attempts = 0, error_code = NULL, error_message = NULL, updated_at = GREATEST(updated_at, $2), response_deadline_at = $3 WHERE id = $1",
+          [id, now, responseDeadlineAt],
+        );
+      } else
+        await client.query(
+          "UPDATE app.workflow_runs SET status = 'queued', attempts = 0, checkpoint_id = $3, error_code = NULL, error_message = NULL, updated_at = GREATEST(updated_at, $2), response_deadline_at = $4 WHERE id = $1",
+          [id, now, randomUUID(), responseDeadlineAt],
+        );
+      await client.query(
+        "INSERT INTO app.idempotency_requests (id, visitor_id, run_id, scope, request_id, request_hash, result, created_at) VALUES ($1, $2, $3, $6, $4, $7, '{}'::jsonb, $5)",
+        [randomUUID(), current.visitor, id, requestId, now, scope, requestHash],
+      );
+      return run({
+        ...current,
+        status: 'queued',
+        errorCode: null,
+        errorMessage: null,
+        retryableQuestion: false,
+        retryableForm: false,
+        updatedAt: now > current.updatedAt ? now : current.updatedAt,
+        responseDeadlineAt,
+      });
+    });
   }
   return {
     detail(digest, id, now) {
@@ -208,7 +300,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         );
         if (!conversation.rows[0]) throw missing();
         const result = await client.query<RunRow>(
-          `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, r.created_at DESC, r.id DESC LIMIT 20`,
+          `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, "retryableForm" DESC, r.created_at DESC, r.id DESC LIMIT 20`,
           [conversationId],
         );
         return result.rows.map(run);
@@ -243,10 +335,24 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         };
       }, true);
     },
-    cancel(digest, id, now) {
+    cancel(digest, id, now, expectedFormSequence) {
       return transaction(async (client) => {
         const current = await owned(client, digest, id, now, true);
-        if (!['queued', 'running', 'waiting_input'].includes(current.status)) return run(current);
+        if (
+          (expectedFormSequence !== undefined || current.retryableForm) &&
+          current.status !== 'cancelled' &&
+          (!current.retryableForm || current.lastEventSequence !== expectedFormSequence)
+        )
+          throw new ConversationError(
+            409,
+            'FORM_RETRY_CONFLICT',
+            '预约状态已变化，请刷新后核对草稿。',
+          );
+        if (
+          !current.retryableForm &&
+          !['queued', 'running', 'waiting_input'].includes(current.status)
+        )
+          return run(current);
         const submitted = await client.query(
           'SELECT c.id FROM app.consultations c JOIN app.form_drafts d ON d.id = c.draft_id WHERE d.run_id = $1',
           [id],
@@ -258,7 +364,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
             '咨询已提交，取消任务不能撤回已保存的预约。',
           );
         await client.query(
-          "UPDATE app.workflow_runs SET status = 'cancelled', lease_token = NULL, lease_until = NULL WHERE id = $1",
+          "UPDATE app.workflow_runs SET status = 'cancelled', error_code = NULL, error_message = NULL, pending_resume = NULL, lease_token = NULL, lease_until = NULL WHERE id = $1",
           [id],
         );
         await client.query(
@@ -278,45 +384,9 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         return run(result.rows[0]!);
       });
     },
-    retryQuestion(digest, id, requestId, now) {
-      return transaction(async (client) => {
-        const current = await owned(client, digest, id, now, true);
-        const seen = await client.query(
-          "SELECT 1 FROM app.idempotency_requests WHERE visitor_id = $1 AND run_id = $2 AND scope = 'chat.retry' AND request_id = $3",
-          [current.visitor, id, requestId],
-        );
-        if (seen.rows[0]) return run(current);
-        if (!current.retryableQuestion)
-          throw new ConversationError(409, 'QUESTION_NOT_RETRYABLE', '这项回答当前无法重试。');
-        await client.query('SELECT id FROM app.conversations WHERE id = $1 FOR UPDATE', [
-          current.conversationId,
-        ]);
-        const active = await client.query(
-          "SELECT id FROM app.workflow_runs WHERE conversation_id = $1 AND status IN ('queued', 'running')",
-          [current.conversationId],
-        );
-        if (active.rows[0])
-          throw new ConversationError(409, 'RUN_ACTIVE', '当前会话还有任务正在处理，请稍后重试。');
-        const responseDeadlineAt = responseDeadline(now);
-        await client.query(
-          "UPDATE app.workflow_runs SET status = 'queued', attempts = 0, checkpoint_id = $3, error_code = NULL, error_message = NULL, updated_at = GREATEST(updated_at, $2), response_deadline_at = $4 WHERE id = $1",
-          [id, now, randomUUID(), responseDeadlineAt],
-        );
-        await client.query(
-          "INSERT INTO app.idempotency_requests (id, visitor_id, run_id, scope, request_id, request_hash, result, created_at) VALUES ($1, $2, $3, 'chat.retry', $4, $4::text, '{}'::jsonb, $5)",
-          [randomUUID(), current.visitor, id, requestId, now],
-        );
-        return run({
-          ...current,
-          status: 'queued',
-          errorCode: null,
-          errorMessage: null,
-          retryableQuestion: false,
-          updatedAt: now > current.updatedAt ? now : current.updatedAt,
-          responseDeadlineAt,
-        });
-      });
-    },
+    retryQuestion: (digest, id, requestId, now) => retryRun(digest, id, requestId, now),
+    retryForm: (digest, id, requestId, now, expectedSequence) =>
+      retryRun(digest, id, requestId, now, expectedSequence),
     expireResponses(now) {
       return transaction(async (client) => {
         // An accepted form resume can have dispatched an idempotent write before the
@@ -375,6 +445,9 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
               '任务无法继续恢复，请重新发送问题。',
               now,
               resumeConversationId,
+              row.graphVersion === 'agent-v2' &&
+                (row.pendingResume == null ||
+                  resumeFormSchema.safeParse(row.pendingResume).success),
             );
             continue;
           }

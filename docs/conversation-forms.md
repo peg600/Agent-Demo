@@ -29,6 +29,7 @@ TASK-011 r1 / DEC-011，分流与续填行为更新于 TASK-014 r1。业务为�
 | `GET /api/runs/:id/form` | 读取所属访客草稿、缺项、版本和回执 |
 | `POST /api/runs/:id/resume` | 请求ID、中断ID和草稿版本绑定的续填或确认 |
 | `POST /api/runs/:id/retry-question` | 只重试混合消息的失败问答，用请求 ID 防止重复排队 |
+| `POST /api/runs/:id/retry-form` | 对标有 `retryableForm` 的故障运行，用 `requestId` 和 `expectedSequence` 重新排队原操作，继续使用原检查点和业务幂等键 |
 
 续填请求包含requestId、interruptId、expectedVersion、action=update，以及text或fields。确认请求必须是action=confirm、confirmed=true，且指向当前草稿版本。请求不接受owner字段、任意图节点或任意Command参数。
 
@@ -60,6 +61,6 @@ TASK-011 r1 / DEC-011，分流与续填行为更新于 TASK-014 r1。业务为�
 
 验收应覆盖缺项追问、结构化纠正、取消同意、保存新版本后确认、超过3轮续填、插问后恢复、刷新/进程重启、并发resume、同请求重试、提交后检查点前崩溃以及已提交取消。模拟SQL测试和内存检查点测试不替代真实PostgreSQL事务与浏览器验证。
 
-当前仍为匿名本地演示。历史与草稿含用户提供的字段，按会话归属读取。路由追踪和字段校验错误只记录分类与字段类型。自由文本及规划使用的历史可能随请求发送给 DeepSeek，真实客户接入前需完成模型输入脱敏。表单数据保存在本地演示库。
+当前为匿名本地演示。原始消息和草稿按访客归属读取。路由追踪和字段校验错误只记录分类与字段类型。两种规划器在发送本轮问题及历史前屏蔽常见电话与邮箱；表单专用分流和字段抽取仍会处理用户当次输入原文。首次提取核对姓名、联系方式的本轮来源，续填抽取只附带缺项。
 
 实现依据：[LangGraph中断恢复](https://docs.langchain.com/oss/javascript/langgraph/interrupts)及已安装包声明。外部服务兼容性仍待实际联调。

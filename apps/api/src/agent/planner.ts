@@ -1,3 +1,4 @@
+import { redactContacts } from '../tools/contact-text.js';
 import { z } from 'zod';
 import { auctionCategorySchema, auctionStatusSchema } from '@gard/contracts';
 import type { StructuredModel } from '../adapters/deepseek.js';
@@ -78,8 +79,11 @@ export async function planTasks(
               timeZone: 'Asia/Shanghai',
               dateStyle: 'short',
             }).format(now),
-            history: input.history,
-            question: input.input,
+            history: input.history.map((turn) => ({
+              ...turn,
+              content: redactContacts(turn.content),
+            })),
+            question: redactContacts(input.input),
             correction: attempt ? '上次结果结构或依赖校验失败，请重新给出有效且无环计划。' : null,
           },
           signal,

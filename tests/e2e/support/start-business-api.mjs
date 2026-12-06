@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolated-database.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -12,25 +13,6 @@ import {
 const api = new URL('../../../apps/api/', import.meta.url);
 const { Pool } = createRequire(new URL('package.json', api))('pg');
 const provider = createBusinessProvider();
-
-function isolatedDatabase(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error('Use a fresh loopback database named gard_e2e_<suffix>.');
-  }
-  if (
-    !['postgresql:', 'postgres:'].includes(url.protocol) ||
-    !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
-    !/^\/gard_e2e_[a-z0-9_]+$/.test(url.pathname) ||
-    url.search ||
-    url.hash
-  ) {
-    throw new Error('Use a fresh loopback database named gard_e2e_<suffix>.');
-  }
-  return url.href;
-}
 
 function launch(args, env) {
   return spawn(process.execPath, args, { cwd: fileURLToPath(api), env, stdio: 'inherit' });

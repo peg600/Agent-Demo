@@ -1,3 +1,4 @@
+import { readModelHistory } from './model-history.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -538,21 +539,29 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
         if (pending.success && pending.data.action === 'update') {
           // Release the active slot and enqueue the follow-up in the same transaction.
           // The original chat message supplies a unique creation key for the read-only run.
-          await client.query(
-            `INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, graph_version, created_at, updated_at, response_deadline_at)
-             SELECT $1, conversation_id, id, chat_follow_up, 'qa-v1', $2, $2, $6
-             FROM app.messages
-             WHERE conversation_id = $3 AND client_message_id = $4 AND run_id = $5 AND chat_follow_up IS NOT NULL
-             ON CONFLICT (user_message_id) DO NOTHING`,
-            [
-              randomUUID(),
-              now,
-              run.conversationId,
-              pending.data.requestId,
-              runId,
-              run.responseDeadlineAt,
-            ],
+          const message = await client.query<{ id: string; sequence: number; question: string }>(
+            `SELECT id, sequence, chat_follow_up AS question FROM app.messages
+             WHERE conversation_id = $1 AND client_message_id = $2 AND run_id = $3 AND chat_follow_up IS NOT NULL`,
+            [run.conversationId, pending.data.requestId, runId],
           );
+          const source = message.rows[0];
+          if (source) {
+            const history = await readModelHistory(client, run.conversationId, source.sequence);
+            await client.query(
+              `INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, graph_version, history, created_at, updated_at, response_deadline_at)
+               VALUES ($1, $2, $3, $4, 'qa-v1', $5::jsonb, $6, $6, $7)
+               ON CONFLICT (user_message_id) DO NOTHING`,
+              [
+                randomUUID(),
+                run.conversationId,
+                source.id,
+                source.question,
+                JSON.stringify(history),
+                now,
+                run.responseDeadlineAt,
+              ],
+            );
+          }
         }
         return true;
       });

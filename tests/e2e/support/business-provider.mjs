@@ -76,10 +76,6 @@ function structuredOutput(name, input) {
           recommend: true,
         });
       return undefined;
-    case 'grounded_answer':
-      if (input.question === depositQuestion && input.evidence?.[0]?.id === depositChunk)
-        return { answer: depositAnswer, citationIds: [depositChunk] };
-      return undefined;
     case 'knowledge_ranking':
       if (input.question === previewQuestion && input.candidates?.[0]?.id === depositChunk)
         return { ids: [previewChunk] };
@@ -98,7 +94,7 @@ function structuredOutput(name, input) {
 }
 
 export function createBusinessProvider() {
-  let retrievalAvailable = false;
+  let retrievalAvailable = true;
   return createServer(async (request, response) => {
     const json = (status, payload) => {
       response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -135,11 +131,11 @@ export function createBusinessProvider() {
         return json(400, {});
       }
       if (request.url === '/api/v1/retrieval') {
+        if (!retrievalAvailable) return json(503, {});
         if (body.dataset_ids?.[0] !== 'e2e-deposit-dataset') return json(400, {});
         if (body.question === '拍卖图录是什么？')
           return json(200, { code: 0, data: { chunks: [] } });
         if (![depositQuestion, previewQuestion].includes(body.question)) return json(400, {});
-        if (body.question === depositQuestion && !retrievalAvailable) return json(503, {});
         const deposit = {
           id: depositChunk,
           document_id: 'e2e-deposit-document',

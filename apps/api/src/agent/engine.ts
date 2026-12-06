@@ -61,7 +61,7 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
         signal,
         recursionLimit: 40,
       };
-      if (!input.resume && !input.chatFollowUp && !input.checkpointId) {
+      if (!input.resume && (!input.checkpointId || input.chatFollowUp)) {
         const faq = await deps.findReviewedFaq?.(input.input, signal);
         const simpleKnowledge = isSimpleKnowledgeQuestion(input.input);
         const auction = simpleAuctionTask(input.input);
@@ -103,6 +103,8 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
               deadlineAt: options.responseDeadlineAt,
             });
           checkAbort(signal);
+          if (input.chatFollowUp && result.feedback === 'feedback')
+            throw new AgentError('CHAT_QUESTION_FAILED', '这次没有查到结果，可以重试回答。');
           await emit({ type: 'task.completed', message: '本项查询处理结束。', taskId });
           checkAbort(signal);
           return result;

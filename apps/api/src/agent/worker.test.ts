@@ -86,14 +86,14 @@ describe('durable workflow worker without external services', () => {
     expect(repository.complete).not.toHaveBeenCalled();
     expect(repository.fail).not.toHaveBeenCalled();
   });
-  it('claims once, fences writes, and commits the answer through the repository', async () => {
+  it('fences writes, commits once, and stops draining once the queue is empty', async () => {
     const { repository, engine, claim } = fixture();
     const worker = createWorkflowWorker(repository, engine);
     worker.start();
     worker.wake();
     await vi.waitFor(() => expect(repository.complete).toHaveBeenCalledOnce());
     await worker.stop();
-    expect(repository.claim).toHaveBeenCalledOnce();
+    expect(repository.claim).toHaveBeenCalledTimes(2);
     expect(repository.complete).toHaveBeenCalledWith(
       claim.runId,
       claim.leaseToken,
@@ -113,6 +113,50 @@ describe('durable workflow worker without external services', () => {
     await worker.stop();
     expect(repository.complete).not.toHaveBeenCalled();
     expect(repository.fail).not.toHaveBeenCalled();
+  });
+  it('drains a burst before the next poll and preserves a wake during an empty claim', async () => {
+    const { repository, engine, claim } = fixture();
+    const runs = Array.from({ length: 4 }, () => ({ ...claim, runId: randomUUID() }));
+    let release!: (value: null) => void;
+    const first = new Promise<null>((resolve) => {
+      release = resolve;
+    });
+    const claimNext = vi.mocked(repository.claim).mockReset().mockReturnValueOnce(first);
+    for (const run of runs) claimNext.mockResolvedValueOnce(run);
+    claimNext.mockResolvedValue(null);
+    const worker = createWorkflowWorker(repository, engine, { pollMs: 60_000 });
+    try {
+      worker.start();
+      worker.wake();
+      release(null);
+      await vi.waitFor(() => expect(repository.complete).toHaveBeenCalledTimes(4));
+      expect(vi.mocked(repository.complete).mock.calls.map(([id]) => id)).toEqual(
+        runs.map((item) => item.runId),
+      );
+      expect(claimNext).toHaveBeenCalledTimes(6);
+    } finally {
+      await worker.stop();
+    }
+  });
+  it('leaves a temporarily unavailable form operation for bounded native replay', async () => {
+    const { repository, engine, claim } = fixture();
+    Object.assign(claim, {
+      resume: {
+        requestId: randomUUID(),
+        action: 'confirm',
+        confirmed: true,
+        interruptId: 'saved',
+        expectedVersion: 2,
+      },
+    });
+    vi.mocked(engine.execute).mockRejectedValue(new AgentExecutionError('MODEL_UNAVAILABLE'));
+    const report = vi.fn();
+    const worker = createWorkflowWorker(repository, engine, { report });
+    worker.start();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledOnce());
+    await worker.stop();
+    expect(repository.fail).not.toHaveBeenCalled();
+    expect(vi.mocked(engine.execute).mock.calls[0]?.[0].resume).toBe(Reflect.get(claim, 'resume'));
   });
   it('marks timeouts with a fixed safe failure', async () => {
     const { repository, engine } = fixture();
