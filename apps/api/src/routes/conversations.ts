@@ -24,7 +24,8 @@ import {
 } from '@gard/contracts';
 import type { FormRepository, WorkflowRepository } from '../agent/ports.js';
 import { createChatMessageRouter } from '../agent/chat-message-router.js';
-import { streamRunEvents } from './run-stream.js';
+import { streamEvents } from './run-stream.js';
+import type { ConversationEventRepository } from '../repositories/conversation-events.js';
 import {
   ConversationError,
   unauthenticated,
@@ -62,6 +63,8 @@ export async function registerConversationRoutes(
   config: () => ConversationConfig = readConversationConfig,
   workflows?: {
     repository: WorkflowRepository;
+    events: ConversationEventRepository;
+    idleMs: number;
     forms?: FormRepository;
     routeChatMessage?: ReturnType<typeof createChatMessageRouter>;
   },
@@ -236,6 +239,8 @@ export async function registerConversationRoutes(
   if (workflows) {
     const runs = workflows.repository;
     const forms = workflows.forms;
+    const store = workflows.events;
+    const idleMs = workflows.idleMs;
     if (forms) {
       app.get(
         '/api/runs/:id/form',
@@ -263,9 +268,9 @@ export async function registerConversationRoutes(
     });
     app.get(
       '/api/conversations/:id/runs',
-      endpoint(workflowRunsResponseSchema, async (request, _reply, settings, now) => ({
-        data: await runs.list(requiredDigest(request, settings), id(request), now),
-      })),
+      endpoint(workflowRunsResponseSchema, async (request, _reply, settings, now) =>
+        runs.snapshot(requiredDigest(request, settings), id(request), now),
+      ),
     );
     app.get(
       '/api/runs/:id',
@@ -331,28 +336,62 @@ export async function registerConversationRoutes(
         }),
       );
     }
-    app.get('/api/runs/:id/events', async (request, reply) => {
+    async function events(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      scope: 'conversation' | 'run',
+    ) {
       reply.header('Cache-Control', 'no-store');
       try {
         const settings = config();
         const auth = requiredDigest(request, settings);
-        const runId = id(request);
+        // PostgreSQL UUID notifications use the canonical lowercase spelling.
+        const target = id(request).toLowerCase();
         const query = runEventsQuerySchema.parse(request.query);
         const header = request.headers['last-event-id'];
         const after =
           header === undefined
             ? query.after
             : z.coerce.number().int().min(0).max(2147483647).parse(header);
-        const initial = await runs.events(auth, runId, after, clock());
+        if (scope === 'conversation') {
+          const initial = await store.read(auth, target, null, clock());
+          if (after > initial.latestCursor)
+            throw new ConversationError(400, 'INVALID_CURSOR', '事件游标超出范围。');
+          return await streamEvents({
+            reply,
+            after,
+            streams,
+            clock,
+            idleMs,
+            subscribe: (wake) => store.subscribe(target, wake),
+            read: (cursor) => store.read(auth, target, cursor, clock()),
+            sequence: (event) => event.conversationSeq,
+          });
+        }
+        const initial = await runs.events(auth, target, after, clock());
         if (after > initial.run.lastEventSequence)
           throw new ConversationError(400, 'INVALID_CURSOR', '事件游标超出范围。');
-        return await streamRunEvents(
+        const conversationId = initial.run.conversationId;
+        const session = await store.read(auth, conversationId, null, clock());
+        return await streamEvents({
           reply,
-          initial,
           after,
-          (cursor) => runs.events(auth, runId, cursor, clock()),
           streams,
-        );
+          clock,
+          idleMs: 0,
+          subscribe: (wake) => store.subscribe(conversationId, wake),
+          read: async (cursor) => {
+            const { data, run } = await runs.events(auth, target, cursor, clock());
+            return {
+              data,
+              latestCursor: run.lastEventSequence,
+              active: run.status === 'queued' || run.status === 'running',
+              expiresAt: session.expiresAt,
+              lastActivityAt: new Date(run.updatedAt),
+            };
+          },
+          sequence: (event) => event.seq,
+        });
       } catch (error) {
         if (reply.sent) return;
         if (error instanceof z.ZodError)
@@ -367,6 +406,10 @@ export async function registerConversationRoutes(
           .status(503)
           .send({ error: { code: 'RUN_UNAVAILABLE', message: '运行状态暂不可用。' } });
       }
-    });
+    }
+    app.get('/api/conversations/:id/events', (request, reply) =>
+      events(request, reply, 'conversation'),
+    );
+    app.get('/api/runs/:id/events', (request, reply) => events(request, reply, 'run'));
   }
 }

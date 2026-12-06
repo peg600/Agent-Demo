@@ -69,7 +69,7 @@ describe('chat message acknowledgement and retry', () => {
           if (sent.length === 1) throw new TypeError('Connection lost');
           return json({ data: accepted, duplicate: true, processing: 'clarified', runId: null });
         }
-        if (url.includes('/runs')) return json({ data: [] });
+        if (url.includes('/runs')) return json({ data: [], eventCursor: 0, previews: [] });
         if (url.includes('/messages'))
           return json({
             data: accepted ? [accepted, guidance] : [],
@@ -152,7 +152,7 @@ describe('chat message acknowledgement and retry', () => {
       if (url.includes('/events'))
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
       if (url === `/api/runs/${run.id}`) return json({ data: run });
-      if (url.endsWith('/runs')) return json({ data: [] });
+      if (url.endsWith('/runs')) return json({ data: [], eventCursor: 0, previews: [] });
       if (url.includes('/messages'))
         return json({ data: [], hasMore: false, nextBeforeSequence: null });
       if (url.includes('?page='))
@@ -164,6 +164,8 @@ describe('chat message acknowledgement and retry', () => {
       const event = {
         id: 'a62c81ad-09fb-4df3-aae1-87bbfa399068',
         runId: run.id,
+        conversationSeq: seq,
+        userMessageId: messageId,
         seq,
         type,
         message,

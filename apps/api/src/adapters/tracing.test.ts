@@ -186,6 +186,7 @@ describe('Langfuse exporter payload', () => {
         heartbeat: vi.fn().mockResolvedValue(validLease),
         detail: vi.fn(),
         list: vi.fn(),
+        snapshot: vi.fn(),
         events: vi.fn(),
         cancel: vi.fn(),
         append: vi.fn(),

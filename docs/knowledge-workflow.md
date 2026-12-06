@@ -29,7 +29,7 @@ qa-v1开放知识问答、拍场查询/推荐和澄清三种任务；新agent-v2
 | `MAX_TOOL_CALLS_PER_RUN` | 默认8，上限8，含工具重试及崩溃恢复的保守计费 |
 | `TOOL_TIMEOUT_MS`、`MODEL_TIMEOUT_MS` | 默认15000/60000；上限60000/120000 |
 
-数据库准备后执行 `pnpm db:migrate`。第一次使用检查点时执行 `pnpm db:checkpoints`。前者应用 Drizzle 迁移 0000–0007，后者初始化 `workflow` schema。正常启动时需要已完成迁移和初始化。
+数据库准备后执行 `pnpm db:migrate`。第一次使用检查点时执行 `pnpm db:checkpoints`。前者应用 Drizzle 迁移 0000–0008，后者初始化 `workflow` schema。正常启动时需要已完成迁移和初始化。
 
 将 [演示须知](../knowledge/demo-consultation.md) 上传到RAGFlow并完成解析和Embedding。复制 [来源样例](../knowledge/sources.example.json) 为knowledge/sources.local.json，填实际文档/知识库ID，核对版本及有效期后设approved=true。样例不是官方资料，默认未审核；本地映射文件已被Git忽略。细节见 [知识库接入](../knowledge/README.md)。
 
@@ -41,16 +41,17 @@ FAQ 文件的顶层是 `entries` 数组。每项提供 `questions`（独立且�
 
 ## 接口与事件
 
-普通消息通过 `POST /api/conversations/:id/messages` 排队。已有待填表单时，入口也可恢复该 run，或将含糊输入记录为 `clarified` 并在聊天中追问。同一 `clientMessageId` 与同正文重发时复用首次接受的动作。混合消息先续填，再创建后续只读问答。POST 只返回当前动作的一个 runId，直接澄清时为空。混合消息先返回原表单 runId，待原 run 再次暂停后，Vue 使用本条服务端消息 ID 在运行列表中找到独立问答。问答仍在运行就切换订阅，已完成就从历史加载。同一时刻跟踪一个 run；在同一 run 断线重连续用其事件序号。当前会话有活动 run 时，新消息返回 409。
+普通消息通过 `POST /api/conversations/:id/messages` 排队。已有待填表单时，入口也可恢复该 run，或将含糊输入记录为 `clarified` 并在聊天中追问。同一 `clientMessageId` 与同正文重发时复用首次接受的动作。混合消息先续填，再创建后续只读问答。POST 只返回当前动作的一个 runId，直接澄清时为空。混合消息先返回原表单 runId。问答 run 创建后，Vue 通过同一条会话流收到带新 runId 和 userMessageId 的事件。当前会话有活动 run 时，新消息返回 409。
 
 | 接口 | 行为 |
 | --- | --- |
-| `GET /api/conversations/:id/runs` | 最多20个运行，活动运行优先 |
+| `GET /api/conversations/:id/runs` | 同一数据库快照返回最近 20 个运行、eventCursor 和当前尝试的预览 |
 | `GET /api/runs/:id` | queued/running/waiting_input/completed/failed/cancelled状态、固定错误信息、最后事件序号及表单定位信息 |
-| `GET /api/runs/:id/events?after=N` | SSE，支持Last-Event-ID（优先于query），按序号补发 |
+| `GET /api/conversations/:id/events?after=N` | 会话流，id 是 conversationId，N 是已处理的 conversationSeq。每条事件带 runId、run 内 seq 和 userMessageId |
+| `GET /api/runs/:id/events?after=N` | 兼容旧客户端，N 是这个 run 的序号。两种流均支持 Last-Event-ID，优先于 query |
 | `POST /api/runs/:id/cancel` | JSON空对象，要求同源Origin，取消幂等 |
 
-SSE 统一使用 `event: run-event` 和持久化事件序号。审核 FAQ 含补充段时，`answer.preview` 携带直接答复。最终文本事件包括 `answer.delta`（实质答复）、`answer.no_evidence`（证据不足）和 `answer.feedback`（澄清或服务反馈），与助手消息、来源及 `run.completed` 同事务提交。前端按序号重放和去重，以最终全文替换首段。每次批量读取重新检查身份，连接断开后可重连。`responseDeadlineAt` 是本轮答复截止时间，混合消息的独立问答继承该时限。
+SSE 统一使用 `event: run-event` 和持久化事件序号。审核 FAQ 含补充段时，`answer.preview` 携带直接答复。最终文本事件包括 `answer.delta`（实质答复）、`answer.no_evidence`（证据不足）和 `answer.feedback`（澄清或服务反馈），与助手消息、来源及 `run.completed` 同事务提交。前端按序号重放和去重，以最终全文替换首段。每次批量读取重新核验会话归属及访客有效期。监听先就绪，再从已处理的游标补读。排队或运行中的任务保持连接；只剩等待输入或终态任务时，空闲两分钟发送 idle 帧并断开。心跳只保活，不续算空闲时间。前端遇到意外断流会重连，遇到 idle 后等用户下次发送或操作表单再连接。刷新页面先取运行快照与水位，再读取历史。`responseDeadlineAt` 是本轮答复截止时间，混合消息的独立问答继承该时限。
 
 ## 一致性和恢复
 

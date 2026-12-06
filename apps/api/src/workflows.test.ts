@@ -9,6 +9,7 @@ import {
 } from './repositories/conversation-repository.js';
 import type { WorkflowRepository } from './agent/ports.js';
 import type { ConversationRepository } from './repositories/conversation-repository.js';
+import type { ConversationEventRepository } from './repositories/conversation-events.js';
 
 const secret = 'test-secret-at-least-32-characters-long';
 const origin = 'http://127.0.0.1:5173';
@@ -63,6 +64,10 @@ function setup() {
     },
   );
   const repository: WorkflowRepository = {
+    snapshot: vi.fn(async (auth, id) => {
+      owned(auth, id);
+      return { data: [run], eventCursor: 2, previews: [] };
+    }),
     detail: vi.fn(async (auth, id) => {
       owned(auth, id);
       return run;
@@ -91,12 +96,37 @@ function setup() {
     fail: vi.fn(),
     close: vi.fn(),
   };
+  const store: ConversationEventRepository = {
+    read: vi.fn(async (auth, id, after) => {
+      owned(auth, id);
+      return {
+        data:
+          after === null
+            ? []
+            : events
+                .filter((e) => e.seq > after)
+                .map((e) => ({
+                  ...e,
+                  conversationSeq: e.seq,
+                  userMessageId: run.userMessageId,
+                })),
+        latestCursor: 2,
+        active: false,
+        expiresAt: new Date(Date.now() + 60_000),
+        lastActivityAt: new Date(run.updatedAt),
+      };
+    }),
+    subscribe: vi.fn(async () => () => {}),
+    close: vi.fn(async () => {}),
+  };
   const app = buildApp('silent', {
     workflowRepository: repository,
+    conversationEventRepository: store,
+    conversationStreamIdleMs: 30,
     conversationConfig: () => ({ sessionSecret: secret, webOrigin: origin }),
   });
   apps.push(app);
-  return { app, repository, retryQuestion, run };
+  return { app, repository, retryQuestion, run, store };
 }
 describe('workflow HTTP and SSE boundaries', () => {
   it('only accepts an explicit retry of the observed form failure with the original visitor cookie', async () => {
@@ -203,6 +233,7 @@ describe('workflow HTTP and SSE boundaries', () => {
       `/api/runs/${run.id}`,
       `/api/runs/${run.id}/events`,
       `/api/conversations/${run.conversationId}/runs`,
+      `/api/conversations/${run.conversationId}/events`,
     ]) {
       expect((await app.inject({ url })).statusCode).toBe(401);
       expect(
@@ -250,6 +281,28 @@ describe('workflow HTTP and SSE boundaries', () => {
     expect(response.body).toContain('id: 2\nevent: run-event');
     expect(response.body).not.toContain('id: 1\n');
     expect(response.body).toContain('run.completed');
+  });
+  it('replays only later conversation events, then closes idle without polling or cancelling', async () => {
+    const { app, run, repository, store } = setup();
+    const response = await app.inject({
+      url: `/api/conversations/${run.conversationId}/events?after=0`,
+      headers: { ...headers, 'last-event-id': '1' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('id: 2\nevent: run-event');
+    expect(response.body).not.toContain('id: 1\n');
+    expect(response.body).toContain('"conversationSeq":2');
+    expect(response.body).toContain('event: idle');
+    expect(store.read).toHaveBeenCalledTimes(2);
+    expect(repository.cancel).not.toHaveBeenCalled();
+  });
+  it('rejects a future cursor or foreign conversation before subscribing', async () => {
+    const { app, run, store } = setup();
+    const events = (id: string, after: number) =>
+      app.inject({ url: `/api/conversations/${id}/events?after=${after}`, headers });
+    expect((await events(randomUUID(), 0)).statusCode).toBe(404);
+    expect((await events(run.conversationId, 3)).statusCode).toBe(400);
+    expect(store.subscribe).not.toHaveBeenCalled();
   });
   it('rejects malformed/future cursors before starting the stream', async () => {
     const { app, run } = setup();

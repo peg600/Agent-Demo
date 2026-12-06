@@ -17,6 +17,10 @@ import {
 } from './repositories/conversation-repository.js';
 import { registerConversationRoutes, type ConversationConfig } from './routes/conversations.js';
 import { createWorkflowRepository } from './repositories/workflow-repository.js';
+import {
+  createConversationEventRepository,
+  type ConversationEventRepository,
+} from './repositories/conversation-events.js';
 import type { FormRepository, WorkflowRepository } from './agent/ports.js';
 import { createFormRepository } from './repositories/form-repository.js';
 import { shutdownTracing } from './adapters/tracing.js';
@@ -30,6 +34,8 @@ export function buildApp(
     conversationRepository?: ConversationRepository;
     conversationConfig?: () => ConversationConfig;
     workflowRepository?: WorkflowRepository;
+    conversationEventRepository?: ConversationEventRepository;
+    conversationStreamIdleMs?: number;
     formRepository?: FormRepository;
     routeChatMessage?: ReturnType<typeof createChatMessageRouter>;
     readiness?: ReturnType<typeof createReadiness>;
@@ -69,6 +75,8 @@ export function buildApp(
   app.addHook('onClose', () => repository.close());
   const conversationRepository = options.conversationRepository ?? createConversationRepository();
   const workflowRepository = options.workflowRepository ?? createWorkflowRepository();
+  const conversationEvents =
+    options.conversationEventRepository ?? createConversationEventRepository();
   const forms = options.formRepository ?? createFormRepository();
   app.register(async (scope) => {
     await registerConversationRoutes(
@@ -78,6 +86,8 @@ export function buildApp(
       options.conversationConfig,
       {
         repository: workflowRepository,
+        events: conversationEvents,
+        idleMs: options.conversationStreamIdleMs ?? 120_000,
         forms,
         ...(options.routeChatMessage && { routeChatMessage: options.routeChatMessage }),
       },
@@ -86,6 +96,7 @@ export function buildApp(
   app.addHook('onClose', () => conversationRepository.close());
   app.addHook('onClose', async () => {
     await workflowRepository.close();
+    await conversationEvents.close();
     await forms.close();
     await shutdownTracing();
   });

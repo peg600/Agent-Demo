@@ -66,7 +66,16 @@ export const resumeRunResponseSchema = z.object({
   data: workflowRunSchema,
   duplicate: z.boolean(),
 });
-export const workflowRunsResponseSchema = z.object({ data: z.array(workflowRunSchema) });
+export const conversationEventSchema = runEventSchema.extend({
+  conversationSeq: z.number().int().positive(),
+  userMessageId: z.uuid(),
+});
+export type ConversationEvent = z.infer<typeof conversationEventSchema>;
+export const workflowRunsResponseSchema = z.object({
+  data: z.array(workflowRunSchema),
+  eventCursor: z.number().int().nonnegative(),
+  previews: z.array(runEventSchema),
+});
 export const runEventsQuerySchema = z
   .object({ after: z.coerce.number().int().min(0).max(2147483647).default(0) })
   .strict();

@@ -97,6 +97,11 @@ export interface AgentEngine {
 export interface WorkflowRepository {
   detail(digest: string, id: string, now: Date): Promise<WorkflowRun>;
   list(digest: string, conversationId: string, now: Date): Promise<WorkflowRun[]>;
+  snapshot(
+    digest: string,
+    conversationId: string,
+    now: Date,
+  ): Promise<{ data: WorkflowRun[]; eventCursor: number; previews: RunEvent[] }>;
   events(
     digest: string,
     id: string,

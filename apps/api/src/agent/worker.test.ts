@@ -20,6 +20,7 @@ function fixture() {
   const repository: WorkflowRepository = {
     detail: vi.fn(),
     list: vi.fn(),
+    snapshot: vi.fn(),
     events: vi.fn(),
     cancel: vi.fn(),
     claim: vi.fn().mockResolvedValueOnce(claim).mockResolvedValue(null),

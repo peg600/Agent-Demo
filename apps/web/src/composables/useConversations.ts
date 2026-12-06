@@ -107,7 +107,11 @@ export function useConversations() {
   const consultation = useConsultationForm({
     isBusy: () => workflow.busyForChanges.value || sending.value,
     onUnauthorized: clearIdentity,
-    onAccepted: (id, runId) => workflow.load(id, runId),
+    onAction: workflow.beginAction,
+    onAccepted: async (id, run) => {
+      workflow.trackAccepted(id, run.id, run.userMessageId, Date.now());
+      await workflow.load(id, run.id);
+    },
   });
 
   function clearAnswerTiming(metric?: AnswerMetric) {
@@ -354,16 +358,19 @@ export function useConversations() {
     detailLoading.value = true;
     detailError.value = '';
     try {
+      // Take the events watermark before loading history. Events committed in
+      // between are either replayed by the stream or already present in history.
+      await workflow.load(id);
+      if (!current('detail', job)) return;
       const [detail, history] = await Promise.all([
         request(`/api/conversations/${id}`, conversationDetailResponseSchema, job),
         request(`/api/conversations/${id}/messages?limit=30`, messageListResponseSchema, job),
       ]);
       if (!current('detail', job)) return;
       conversation.value = detail.data;
-      messages.value = history.data;
+      mergeMessages(history.data);
       beforeSequence.value = history.nextBeforeSequence;
       hasMore.value = history.hasMore;
-      void workflow.load(id);
     } catch (cause) {
       if (current('detail', job)) detailError.value = errorMessage(cause, job);
     } finally {
@@ -461,6 +468,7 @@ export function useConversations() {
     const submittedAt = (entry.submittedAt ??= Date.now());
     const job = start('send');
     sending.value = true;
+    workflow.beginAction();
     sendError.value = '';
     savedNotice.value = '';
     try {
@@ -492,11 +500,11 @@ export function useConversations() {
               runId: result.runId,
               sequence: result.data.sequence,
             };
-          workflow.trackAccepted(id, result.runId, result.data.id, submittedAt, !result.duplicate);
         } else {
           clearAnswerTiming();
-          void workflow.load(id, result.runId, result.data.id, 0, submittedAt);
         }
+        workflow.trackAccepted(id, result.runId, result.data.id, submittedAt);
+        if (result.duplicate) void workflow.load(id, result.runId);
         if (consultation.editable.value) void refreshHistory();
         else void loadList();
       } else {

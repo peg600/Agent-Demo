@@ -287,23 +287,71 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       });
     });
   }
+  async function listOwnedRuns(
+    client: PoolClient,
+    digest: string,
+    conversationId: string,
+    now: Date,
+  ) {
+    const visitor = await owner(client, digest, now);
+    const conversation = await client.query(
+      'SELECT id FROM app.conversations WHERE id = $1 AND visitor_id = $2',
+      [conversationId, visitor],
+    );
+    if (!conversation.rows[0]) throw missing();
+    const result = await client.query<RunRow>(
+      `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, "retryableForm" DESC, r.created_at DESC, r.id DESC LIMIT 20`,
+      [conversationId],
+    );
+    return result.rows.map(run);
+  }
   return {
     detail(digest, id, now) {
       return transaction(async (client) => run(await owned(client, digest, id, now)), true);
     },
     list(digest, conversationId, now) {
+      return transaction((client) => listOwnedRuns(client, digest, conversationId, now), true);
+    },
+    snapshot(digest, conversationId, now) {
       return transaction(async (client) => {
-        const visitor = await owner(client, digest, now);
-        const conversation = await client.query(
-          'SELECT id FROM app.conversations WHERE id = $1 AND visitor_id = $2',
-          [conversationId, visitor],
-        );
-        if (!conversation.rows[0]) throw missing();
-        const result = await client.query<RunRow>(
-          `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, "retryableForm" DESC, r.created_at DESC, r.id DESC LIMIT 20`,
+        const data = await listOwnedRuns(client, digest, conversationId, now);
+        const cursor = await client.query<{ last_seq: number }>(
+          'SELECT last_seq FROM app.conversation_event_cursors WHERE conversation_id=$1',
           [conversationId],
         );
-        return result.rows.map(run);
+        // A retried run may contain an earlier attempt's preview. Only replay a
+        // preview after the latest run.started, never an answer from a prior attempt.
+        const previewRuns = data.filter(
+          (r) => r.status === 'running' || r.errorCode === 'RUN_TIMEOUT',
+        );
+        const rows = previewRuns.length
+          ? (
+              await client.query<{
+                id: string;
+                runId: string;
+                seq: number;
+                type: string;
+                message: string | null;
+                taskId: string | null;
+                createdAt: Date;
+              }>(
+                `SELECT DISTINCT ON (e.run_id) e.id, e.run_id AS "runId", e.seq, e.type, e.message,
+              e.task_id AS "taskId", e.created_at AS "createdAt"
+            FROM app.run_events e WHERE e.run_id = ANY($1::uuid[]) AND e.type='answer.preview'
+              AND NOT EXISTS (SELECT 1 FROM app.run_events later WHERE later.run_id=e.run_id
+                AND later.seq>e.seq AND later.type='run.started')
+            ORDER BY e.run_id, e.seq DESC`,
+                [previewRuns.map((r) => r.id)],
+              )
+            ).rows
+          : [];
+        return {
+          data,
+          eventCursor: cursor.rows[0]!.last_seq,
+          previews: rows.map((row) =>
+            runEventSchema.parse({ ...row, createdAt: row.createdAt.toISOString() }),
+          ),
+        };
       }, true);
     },
     events(digest, id, after, now) {

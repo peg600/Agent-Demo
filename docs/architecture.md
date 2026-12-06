@@ -1,6 +1,6 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 25，更新于 2026-12-06。关联 DEC-001 至 DEC-022、TASK-023 r1。
+文档版本 26，更新于 2026-12-06。关联 DEC-001 至 DEC-023、TASK-024 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
@@ -92,7 +92,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `conversations`（已定义） | `id`、`visitor_id`归属、标题、时间、消息数量、下一消息序号；同访客client_conversation_id唯一 |
 | `messages`（已定义） | 会话、角色、内容、序号、run_id、sources、output_key；同会话client_message_id及sequence唯一，每run/output_key的assistant消息唯一 |
 | `workflow_runs`（已定义） | 归属会话、原消息、输入和历史快照、状态、图版本、答复截止时间、租约令牌和期限、重试次数、错误和恢复信息 |
-| `run_events`（已定义） | 事件类型、文本、taskId及时间；`(run_id, seq)`唯一 |
+| `run_events`、`conversation_event_cursors` | 每个事件保留 run 内序号，并在提交事务中分配会话序号。两个维度分别有唯一索引 |
 | `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
 | `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
 | `idempotency_requests`（已定义） | 访客/run/操作/requestId唯一、请求摘要、完整结果 |
@@ -131,8 +131,9 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `GET /api/conversations/:id` | 获取自己的会话详情 |
 | `GET /api/conversations/:id/messages` | 分页读取自己的历史 |
 | `POST /api/conversations/:id/messages` | 保存消息与运行返回202/runId；幂等重试返回200，同会话已有活动运行则409；旧存档不自动补跑 |
-| `GET /api/conversations/:id/runs` | 最近20个运行，活动任务优先 |
-| `GET /api/runs/:id/events` | SSE，支持 Last-Event-ID 及 after 游标 |
+| `GET /api/conversations/:id/runs` | 一致快照包含最近 20 个运行、会话游标和可恢复的当前尝试预览 |
+| `GET /api/conversations/:id/events` | 聊天页会话流，使用会话内游标和 runId 分发 |
+| `GET /api/runs/:id/events` | 兼容旧客户端的运行流，仍使用 run 内游标 |
 | `GET /api/runs/:id` | 状态、固定错误文案、最后事件序号、interruptId和formDraftId |
 | `GET /api/runs/:id/form` | 草稿、缺项、版本及回执 |
 | `POST /api/runs/:id/resume` | 请求 ID、interrupt ID、草稿版本和输入 |
@@ -143,7 +144,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin。WEB_ORIGIN 为回环地址时允许同协议、同端口的 localhost 与 127.0.0.1；部署域名保持精确匹配。首页进入客服，目录详情可通过直链访问（DEC-021）。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
 
-当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source、form.updated、run.waiting_input及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端序号去重，断线按游标补发，约15秒心跳；断线不取消后台运行。暂停时保存追问及等待事件，页面刷新历史和草稿，明确续填后重新连接运行。
+当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source、form.updated、run.waiting_input及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端按会话游标去重，从同一连接读取表单与后续问答的事件，通过 runId 分发。API 每进程共享一个 PostgreSQL LISTEN 连接，通知后按已提交的顺序读事件。约 15 秒心跳只写网络。无活动 run 两分钟关闭连接，下次发送或操作表单时恢复；长时间填写的草稿仍在服务端（DEC-023）。
 
 ## RAGFlow 检索与重排
 

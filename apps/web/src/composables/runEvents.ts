@@ -1,22 +1,25 @@
-import { runEventSchema, type RunEvent } from '@gard/contracts';
+import { conversationEventSchema, type ConversationEvent } from '@gard/contracts';
 
-// Streaming responses can split both UTF-8 characters and SSE lines at arbitrary offsets.
-export function createRunEventParser(runId: string, after = 0) {
+// Keep partial lines between network reads. Only advance the caller's durable
+// cursor after it has applied a complete event.
+export function createConversationEventParser(after = 0) {
   let pending = '';
   let cursor = after;
+  let idle = false;
   return {
-    get cursor() {
-      return cursor;
+    get idle() {
+      return idle;
     },
-    push(chunk: string): RunEvent[] {
+    push(chunk: string): ConversationEvent[] {
       pending += chunk;
-      if (pending.length > 131072) throw new Error('Event stream frame too large');
-      const events: RunEvent[] = [];
+      const events: ConversationEvent[] = [];
       while (true) {
         const separator = /\r?\n\r?\n/.exec(pending);
-        if (!separator || separator.index === undefined) break;
-        const frame = pending.slice(0, separator.index);
-        pending = pending.slice(separator.index + separator[0].length);
+        const length = separator?.index ?? pending.length;
+        if (length > 131072) throw new Error('Event stream frame too large');
+        if (!separator) break;
+        const frame = pending.slice(0, length);
+        pending = pending.slice(length + separator[0].length);
         let eventName = '';
         let id = '';
         const data: string[] = [];
@@ -29,13 +32,13 @@ export function createRunEventParser(runId: string, after = 0) {
           if (field === 'id') id = value;
           if (field === 'data') data.push(value);
         }
+        if (eventName === 'idle') idle = true;
         if (eventName !== 'run-event') continue;
-        const event = runEventSchema.parse(JSON.parse(data.join('\n')));
-        if (event.runId !== runId || id !== String(event.seq))
-          throw new Error('Unexpected event identity');
-        if (event.seq <= cursor) continue;
-        if (event.seq !== cursor + 1) throw new Error('Event sequence gap');
-        cursor = event.seq;
+        const event = conversationEventSchema.parse(JSON.parse(data.join('\n')));
+        if (id !== String(event.conversationSeq)) throw new Error('Unexpected event identity');
+        if (event.conversationSeq <= cursor) continue;
+        if (event.conversationSeq !== cursor + 1) throw new Error('Event sequence gap');
+        cursor = event.conversationSeq;
         events.push(event);
       }
       return events;

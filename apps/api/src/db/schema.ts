@@ -212,6 +212,8 @@ export const runEvents = appSchema.table(
     runId: uuid('run_id')
       .notNull()
       .references(() => workflowRuns.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id').notNull(),
+    conversationSeq: integer('conversation_seq').notNull(),
     seq: integer('seq').notNull(),
     type: text('type').notNull(),
     message: text('message'),
@@ -220,9 +222,19 @@ export const runEvents = appSchema.table(
   },
   (t) => [
     uniqueIndex('run_events_sequence_idx').on(t.runId, t.seq),
+    uniqueIndex('run_events_conversation_seq_idx').on(t.conversationId, t.conversationSeq),
     check('run_events_sequence', sql`${t.seq} > 0`),
   ],
 );
+
+// Event producers also hold run locks. Keep the ordering lock independent of the
+// conversation row used to serialize chat messages and form changes.
+export const conversationEventCursors = appSchema.table('conversation_event_cursors', {
+  conversationId: uuid('conversation_id')
+    .primaryKey()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  lastSeq: integer('last_seq').notNull().default(0),
+});
 
 export const auctionEvents = appSchema.table(
   'auction_events',

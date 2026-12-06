@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createRequire } from 'node:module';
+import { isolatedDatabase } from './support/isolated-database.mjs';
+import { observeConversationStream } from './support/conversation-stream';
 import {
   formDraftResponseSchema,
   knowledgeUnavailableAnswer,
@@ -6,7 +9,6 @@ import {
   readyHealthSchema,
   resumeFormSchema,
   resumeRunResponseSchema,
-  runEventSchema,
   sendMessageResponseSchema,
   sendMessageSchema,
   workflowRunResponseSchema,
@@ -20,6 +22,7 @@ const provider = 'http://127.0.0.1:3102';
 const sessionId = 'demo-session-autumn-ink';
 const contactMessage = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
 const rejectedMixedMessage = '我的电话是12345。请推荐北京的书画拍场';
+const { Client } = createRequire(new URL('../../apps/api/package.json', import.meta.url))('pg');
 
 // These scenarios share one real worker and one switchable retrieval fixture.
 test.describe.configure({ mode: 'default' });
@@ -79,6 +82,7 @@ test('publishes the reviewed FAQ preview and renders a single final message with
   page,
 }) => {
   test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  await observeConversationStream(page);
   await page.goto('/chat');
   await page.getByRole('button', { name: '开始咨询' }).click();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
@@ -99,12 +103,7 @@ test('publishes the reviewed FAQ preview and renders a single final message with
 
   const [run] = await listRuns(page, conversationId);
   expect(run).toMatchObject({ status: 'completed' });
-  const response = await page.request.get(`/api/runs/${run!.id}/events`);
-  expect(response.ok()).toBe(true);
-  const events = (await response.text())
-    .split('\n')
-    .filter((line) => line.startsWith('data: '))
-    .map((line) => runEventSchema.parse(JSON.parse(line.slice(6))));
+  const events = await page.evaluate(() => window.streamProbe.connections.flatMap((c) => c.events));
   expect(events.filter(({ type }) => type.startsWith('answer.'))).toMatchObject([
     { type: 'answer.preview', message: preview },
     { type: 'answer.delta', message: `${preview}\n\n${details}` },
@@ -145,6 +144,156 @@ test('ends the visible wait when the real worker reaches the read-only response 
   await expect
     .poll(async () => (await listRuns(page, conversationId)).at(0))
     .toMatchObject({ status: 'failed', errorCode: 'RUN_TIMEOUT' });
+});
+
+test('replays B in full from the conversation cursor after losing the connection between A and B', async ({
+  page,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  test.setTimeout(45_000);
+  await observeConversationStream(page);
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '开始咨询' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  const ask = async (value: string) => {
+    await page.getByRole('textbox', { name: '聊天消息' }).fill(value);
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  };
+  await ask(initialMessage);
+  const card = page.getByRole('region', { name: '参拍咨询预约' });
+  await expect(card).toBeVisible();
+  const [form] = await listRuns(page, conversationId);
+  const before = await readDraft(page, form!.id);
+  const db = new Client({ connectionString: isolatedDatabase(process.env.GARD_E2E_DATABASE_URL) });
+  await db.connect();
+  try {
+    // Hold only the first claim of the read-only child. A can commit its
+    // draft, waiting event and new queued B in the normal transaction.
+    await db.query(`CREATE FUNCTION app.e2e_gate_child_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.conversation_id = TG_ARGV[0]::uuid THEN
+          PERFORM pg_advisory_xact_lock(2061127, 24);
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await db.query(`CREATE TRIGGER e2e_gate_child_claim BEFORE UPDATE OF status ON app.workflow_runs
+      FOR EACH ROW WHEN (OLD.status = 'queued' AND NEW.status = 'running' AND NEW.graph_version = 'qa-v1')
+      EXECUTE FUNCTION app.e2e_gate_child_claim('${conversationId}')`);
+    await db.query('SELECT pg_advisory_lock(2061127, 24)');
+    const streamPath = `**/api/conversations/${conversationId}/events*`;
+    const releaseReconnect = Promise.withResolvers<void>();
+    try {
+      await ask(mixedMessage);
+      await expect(card.getByText('演示访客', { exact: true })).toBeVisible();
+      const waiting = () =>
+        page.evaluate(
+          (id) =>
+            window.streamProbe.connections
+              .flatMap((c) => c.events)
+              .filter((e) => e.runId === id && e.type === 'run.waiting_input'),
+          form!.id,
+        );
+      await expect.poll(waiting).toHaveLength(2);
+      const cut = (await waiting()).at(-1)!.conversationSeq;
+      const child = (await listRuns(page, conversationId)).find((r) => r.id !== form!.id)!;
+      expect(child).toMatchObject({ status: 'queued', lastEventSequence: 0 });
+      const updated = await readDraft(page, form!.id);
+      expect(updated).toMatchObject({ version: before.version + 1, fields: { name: '演示访客' } });
+
+      // Hold subsequent HTTP subscriptions while the real worker finishes B.
+      await page.route(streamPath, async (route) => {
+        await releaseReconnect.promise;
+        await route.continue();
+      });
+      await page.evaluate(() => window.streamProbe.disconnect());
+      await db.query('SELECT pg_advisory_unlock(2061127, 24)');
+      await expect.poll(async () => (await readRun(page, child.id)).status).toBe('completed');
+      const messages = messageListResponseSchema.parse(
+        await (await page.request.get(`/api/conversations/${conversationId}/messages`)).json(),
+      ).data;
+      const answers = messages.filter((m) => m.runId === child.id && m.role === 'assistant');
+      expect(answers).toHaveLength(1);
+      expect(answers[0]!.content).toContain(depositClause);
+
+      releaseReconnect.resolve();
+      const subscriptions = () => page.evaluate(() => window.streamProbe.connections);
+      await expect
+        .poll(async () => (await subscriptions()).at(-1)?.events.at(-1)?.type)
+        .toBe('run.completed');
+      const streams = await subscriptions();
+      expect(streams).toHaveLength(2);
+      expect(streams[1]!.after).toBe(cut);
+      expect(streams[1]!.events[0]).toMatchObject({
+        runId: child.id,
+        type: 'run.started',
+        conversationSeq: cut + 1,
+      });
+      expect(streams[1]!.events.filter((e) => e.type === 'answer.delta')).toMatchObject([
+        { runId: child.id, message: answers[0]!.content },
+      ]);
+      const history = page.getByRole('list', { name: '消息历史' });
+      await expect(
+        history.locator('.message-assistant > p').filter({ hasText: depositClause }),
+      ).toHaveCount(1);
+      await expect(history.getByText(mixedMessage, { exact: true })).toHaveCount(1);
+      expect(await readDraft(page, form!.id)).toEqual(updated);
+      expect(await listRuns(page, conversationId)).toHaveLength(2);
+    } finally {
+      releaseReconnect.resolve();
+      await page.unroute(streamPath);
+    }
+  } finally {
+    await db.query('SELECT pg_advisory_unlock_all()');
+    await db.query('DROP TRIGGER IF EXISTS e2e_gate_child_claim ON app.workflow_runs');
+    await db.query('DROP FUNCTION IF EXISTS app.e2e_gate_child_claim()');
+    await db.end();
+  }
+});
+
+test('idles the conversation stream for two minutes and reconnects when a draft is edited', async ({
+  page,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  test.setTimeout(160_000);
+  await observeConversationStream(page);
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '开始咨询' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  await page.getByRole('textbox', { name: '聊天消息' }).fill(initialMessage);
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  const card = page.getByRole('region', { name: '参拍咨询预约' });
+  await expect(card).toBeVisible();
+  const [form] = await listRuns(page, conversationId);
+  const before = await readDraft(page, form!.id);
+  const idleFrom = Date.now();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            window.streamProbe.connections[0]?.idle && window.streamProbe.connections[0]?.closed,
+        ),
+      { timeout: 130_000, intervals: [1000] },
+    )
+    .toBe(true);
+  expect(Date.now() - idleFrom).toBeGreaterThan(115_000);
+  const initial = await page.evaluate(() => window.streamProbe.connections);
+  expect(initial).toHaveLength(1);
+  const cut = initial[0]!.events.at(-1)!.conversationSeq;
+  await card.getByLabel('感兴趣的拍场').selectOption(sessionId);
+  await expect
+    .poll(async () => (await readDraft(page, form!.id)).fields.auctionSessionId)
+    .toBe(sessionId);
+  await expect
+    .poll(() => page.evaluate(() => window.streamProbe.connections[1]?.events.at(-1)?.type))
+    .toBe('run.waiting_input');
+  expect(await page.evaluate(() => window.streamProbe.connections.map((s) => s.after))).toEqual([
+    0,
+    cut,
+  ]);
+  expect((await readDraft(page, form!.id)).version).toBe(before.version + 1);
 });
 
 test('records an empty knowledge result separately from a substantive answer', async ({ page }) => {

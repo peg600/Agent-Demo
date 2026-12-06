@@ -22,7 +22,8 @@ class FormRequestError extends Error {
 export function useConsultationForm(options: {
   isBusy(): boolean;
   onUnauthorized(): void;
-  onAccepted(conversationId: string, runId: string): Promise<void>;
+  onAction?(): void;
+  onAccepted(conversationId: string, run: WorkflowRun): Promise<void>;
 }) {
   const draft = shallowRef<FormDraft | null>(null);
   const formRun = shallowRef<WorkflowRun | null>(null);
@@ -221,6 +222,7 @@ export function useConsultationForm(options: {
     error.value = '';
     notice.value = '';
     const payload = pending.payload;
+    options.onAction?.();
     try {
       const response = await request(
         `/api/runs/${id}/resume`,
@@ -237,7 +239,7 @@ export function useConsultationForm(options: {
         action.action === 'confirm'
           ? '已接收确认，正在保存预约；最终结果以回执为准。'
           : '已接收补充信息，正在更新草稿。';
-      await options.onAccepted(conversation, id);
+      await options.onAccepted(conversation, response.data);
     } catch (cause) {
       if (!current(version)) return;
       if (cause instanceof FormRequestError && cause.status === 409) {
@@ -255,6 +257,7 @@ export function useConsultationForm(options: {
     const id = formRun.value.id;
     submitting.value = true;
     error.value = '';
+    options.onAction?.();
     try {
       const result = await request(
         `/api/runs/${id}/cancel`,
@@ -265,7 +268,7 @@ export function useConsultationForm(options: {
       if (!current(version)) return;
       formRun.value = result.data;
       pending = null;
-      await options.onAccepted(conversationId, id);
+      await options.onAccepted(conversationId, result.data);
     } catch (cause) {
       if (current(version)) {
         await refresh();

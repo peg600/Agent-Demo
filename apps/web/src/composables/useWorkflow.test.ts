@@ -6,414 +6,264 @@ const conversationA = '857a9b9c-849c-48dc-af02-e1094ba56bf2';
 const conversationB = '93d49f78-51e7-4077-88c3-73053f112351';
 const runId = 'c80de3f1-57be-400b-bbda-69369a5769b3';
 const nextRunId = '9508699a-a18b-4131-8d15-10d718cbea32';
+const messageId = 'a93dcf07-466c-408e-8e23-684f57d516ad';
 const mixedMessageId = 'c6541ca7-7afd-4bc6-8bb0-bde58df54d07';
-function run(conversationId: string, status: WorkflowRun['status']): WorkflowRun {
+const timestamp = '2026-11-27T00:00:00Z';
+function run(status: WorkflowRun['status'], id = runId): WorkflowRun {
   return {
-    id: runId,
-    conversationId,
-    userMessageId: 'a93dcf07-466c-408e-8e23-684f57d516ad',
+    id,
+    conversationId: conversationA,
+    userMessageId: id === runId ? messageId : mixedMessageId,
     status,
-    createdAt: '2026-11-27T00:00:00Z',
-    updatedAt: '2026-11-27T00:00:00Z',
+    createdAt: timestamp,
+    updatedAt: timestamp,
     errorCode: null,
     errorMessage: null,
     lastEventSequence: 0,
     interruptId: null,
   };
 }
-const json = (data: unknown) =>
-  new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } });
-function frame(id: string, type: string, seq: number, message: string | null = null) {
-  const data = {
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+function data(id: string, type: string, seq: number, message: string | null = null) {
+  return {
     id: 'a62c81ad-09fb-4df3-aae1-87bbfa399068',
     runId: id,
+    userMessageId: id === runId ? messageId : mixedMessageId,
     taskId: null,
-    createdAt: '2026-11-27T00:00:00Z',
+    createdAt: timestamp,
     seq,
     type,
     message,
   };
-  return `id: ${seq}\nevent: run-event\ndata: ${JSON.stringify(data)}\n\n`;
 }
-function streamEvent(id: string, type: string, seq: number, message: string | null = null) {
-  return new Response(frame(id, type, seq, message), {
-    headers: { 'Content-Type': 'text/event-stream' },
-  });
+function frame(
+  id: string,
+  type: string,
+  seq: number,
+  conversationSeq: number,
+  message: string | null = null,
+) {
+  return `id: ${conversationSeq}\nevent: run-event\ndata: ${JSON.stringify({ ...data(id, type, seq, message), conversationSeq })}\n\n`;
 }
 function eventStream() {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({ start: (value) => (controller = value) });
-  const encoder = new TextEncoder();
   return {
     response: new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
-    send(type: string, seq: number, message?: string) {
-      controller.enqueue(encoder.encode(frame(runId, type, seq, message)));
-    },
-    close() {
-      controller.close();
-    },
+    send: (payload: string) => controller.enqueue(new TextEncoder().encode(payload)),
+    close: () => controller.close(),
   };
 }
-afterEach(() => vi.unstubAllGlobals());
+const idle = 'event: idle\ndata: {}\n\n';
+const setup = () => useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
-describe('workflow lifecycle without external services', () => {
-  it('pauses without blocking independent questions and reports the waiting run', async () => {
-    const waiting = { ...run(conversationA, 'waiting_input'), interruptId: 'interrupt-1' };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => json([waiting])),
-    );
-    const onRuns = vi.fn(async () => {});
-    const state = useWorkflow({
-      onUnauthorized: vi.fn(),
-      onTerminal: vi.fn(async () => {}),
-      onRuns,
-    });
-    await state.load(conversationA);
-    expect(state.busy.value).toBe(false);
-    expect(state.connection.value).toBe('idle');
-    expect(onRuns).toHaveBeenCalledWith([waiting]);
-    state.reset();
-  });
-  it.each(['queued', 'failed'] as const)(
-    'discovers a %s follow-up by the original message after the form pauses',
-    async (followUpStatus) => {
-      const running = run(conversationA, 'running');
-      const waiting = { ...running, status: 'waiting_input', interruptId: 'interrupt-1' };
-      const followUp = {
-        ...run(conversationA, followUpStatus),
-        id: nextRunId,
-        userMessageId: mixedMessageId,
-      };
-      let listRequests = 0;
-      let formRequests = 0;
-      const fetch = vi.fn(async (url: string) => {
-        if (url.includes('/conversations/'))
-          return json(++listRequests === 1 ? [running] : [waiting, followUp]);
-        if (url.includes('/events')) return streamEvent(runId, 'run.waiting_input', 1);
-        if (url.includes(runId)) return json(++formRequests === 1 ? running : waiting);
-        return json({ ...followUp, status: 'completed' });
-      });
-      vi.stubGlobal('fetch', fetch);
-      const onTerminal = vi.fn(async () => {});
-      const onRuns = vi.fn(async () => {});
-      const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal, onRuns });
-      await state.load(conversationA, runId, mixedMessageId);
-      await vi.waitFor(() => expect(state.run.value?.id).toBe(nextRunId));
-      expect(onRuns).toHaveBeenCalledWith([waiting, followUp]);
-      if (followUpStatus === 'queued') {
-        await vi.waitFor(() => expect(state.run.value?.status).toBe('completed'));
-        expect(fetch.mock.calls.some(([url]) => url === `/api/runs/${nextRunId}`)).toBe(true);
-      } else {
-        expect(state.run.value?.status).toBe('failed');
-      }
-      expect(listRequests).toBe(2);
-      state.reset();
-    },
-  );
-  it('retries only the failed question and follows its new events after the previous attempt', async () => {
-    const failed = {
-      ...run(conversationA, 'failed'),
-      id: nextRunId,
-      userMessageId: mixedMessageId,
-      retryableQuestion: true,
-      lastEventSequence: 4,
-    };
-    const paused = { ...run(conversationA, 'waiting_input'), interruptId: 'interrupt-1' };
-    const retries: unknown[] = [];
-    let current: WorkflowRun = failed;
-    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/retry-question')) {
-        retries.push(JSON.parse(String(init?.body)));
-        if (retries.length === 1) throw new TypeError('Network interrupted');
-        current = { ...failed, status: 'running', retryableQuestion: false };
-        return json(current);
-      }
-      if (url.endsWith('/runs')) return json([paused, current]);
-      if (url.includes('/events')) {
-        current = { ...current, status: 'completed', lastEventSequence: 5 };
-        return streamEvent(nextRunId, 'run.completed', 5);
-      }
-      return json(current);
+describe('conversation event lifecycle', () => {
+  it('starts from the snapshot when active, reuses a stream after a run ends, and reconnects only on input after idle', async () => {
+    const opening = eventStream();
+    const reopened = eventStream();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/runs'))
+        return json({ data: [run('running')], eventCursor: 9, previews: [] });
+      if (url.endsWith('after=9')) return opening.response;
+      if (url.endsWith('after=12')) return reopened.response;
+      return json({ data: run('completed', url.endsWith(nextRunId) ? nextRunId : runId) });
     });
     vi.stubGlobal('fetch', fetch);
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
+    const state = setup();
     await state.load(conversationA);
+    await vi.waitFor(() => expect(state.connection.value).toBe('connected'));
+    opening.send(frame(runId, 'run.completed', 4, 10));
+    await vi.waitFor(() => expect(state.run.value?.status).toBe('completed'));
+    expect(state.connection.value).toBe('connected');
+    state.beginAction();
+    state.trackAccepted(conversationA, nextRunId, mixedMessageId, Date.now());
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/events'))).toHaveLength(1);
+    opening.send(
+      frame(nextRunId, 'answer.preview', 1, 11, '新回答') +
+        frame(nextRunId, 'run.completed', 2, 12),
+    );
+    // Return the finished question, then let the server retire the idle connection.
+    opening.send(idle);
+    await vi.waitFor(() => expect(state.connection.value).toBe('idle'));
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/events'))).toHaveLength(1);
+    state.beginAction();
+    await vi.waitFor(() => expect(state.connection.value).toBe('connected'));
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe(
+      `/api/conversations/${conversationA}/events?after=12`,
+    );
+    state.reset();
+  });
+  it('resumes after A paused and before the first full B frame without knowing B or repeating a POST', async () => {
+    const original = eventStream();
+    const restored = eventStream();
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        requests.push(url);
+        if (url.endsWith('/runs'))
+          return json({ data: [run('running')], eventCursor: 40, previews: [] });
+        if (url.endsWith('after=40')) return original.response;
+        if (url.endsWith('after=41')) return restored.response;
+        return json({
+          data: url.endsWith(nextRunId) ? run('completed', nextRunId) : run('waiting_input'),
+        });
+      }),
+    );
+    const onTerminal = vi.fn(async () => false);
+    const state = useWorkflow({ onTerminal, onUnauthorized: vi.fn() });
+    await state.load(conversationA);
+    const bStart = frame(nextRunId, 'run.started', 1, 42);
+    original.send(frame(runId, 'run.waiting_input', 9, 41) + bStart.slice(0, -4));
+    original.close();
+    await vi.waitFor(
+      () => expect(requests).toContain(`/api/conversations/${conversationA}/events?after=41`),
+      { timeout: 3000 },
+    );
+    restored.send(
+      bStart +
+        frame(nextRunId, 'answer.delta', 2, 43, '保证金将在七个工作日内退还。') +
+        frame(nextRunId, 'run.completed', 3, 44) +
+        idle,
+    );
+    await vi.waitFor(() => expect(state.run.value?.status).toBe('completed'));
     expect(state.run.value?.id).toBe(nextRunId);
+    expect(state.partialAnswer.value).toBe('保证金将在七个工作日内退还。');
+    expect(state.events.value.map((event) => event.seq)).toEqual([1, 2, 3]);
+    expect(state.runs.value.find((item) => item.id === runId)?.status).toBe('waiting_input');
+    expect(requests.filter((url) => url.endsWith('/runs'))).toHaveLength(1);
+    expect(onTerminal).toHaveBeenCalledTimes(2);
+    state.reset();
+  });
+  it('loads only the current preview on refresh and opens no stream for a parked run', async () => {
+    const timedOut = { ...run('failed'), errorCode: 'RUN_TIMEOUT' };
+    const preview = data(runId, 'answer.preview', 4, '本次可信内容');
+    const fetch = vi.fn(async () =>
+      json({ data: [timedOut], eventCursor: 51, previews: [preview] }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const state = setup();
+    await state.load(conversationA);
+    expect(state.partialAnswer.value).toBe('本次可信内容');
+    expect(state.events.value.map((item) => item.seq)).toEqual([4]);
+    expect(state.connection.value).toBe('idle');
+    expect(fetch).toHaveBeenCalledOnce();
+    state.reset();
+  });
+  it('ignores a stale snapshot and auth errors from a conversation that was left', async () => {
+    let release!: (r: Response) => void;
+    const old = new Promise<Response>((resolve) => (release = resolve));
+    const snapshot = {
+      data: [{ ...run('waiting_input'), conversationId: conversationB }],
+      eventCursor: 9,
+      previews: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => (url.includes(conversationA) ? old : json(snapshot))),
+    );
+    const unauthorized = vi.fn();
+    const state = useWorkflow({ onUnauthorized: unauthorized, onTerminal: vi.fn(async () => {}) });
+    const first = state.load(conversationA);
+    await state.load(conversationB);
+    release(new Response(null, { status: 401 }));
+    await first;
+    expect(unauthorized).not.toHaveBeenCalled();
+    expect(state.run.value?.conversationId).toBe(conversationB);
+    state.reset();
+  });
+  it('keeps the retry request id and resumes at the conversation cursor, not the failed run sequence', async () => {
+    const failed = { ...run('failed', nextRunId), lastEventSequence: 4, retryableQuestion: true };
+    const requests: unknown[] = [];
+    const stream = eventStream();
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/runs'))
+        return json({ data: [run('waiting_input'), failed], eventCursor: 22, previews: [] });
+      if (url.includes('/events')) return stream.response;
+      if (url.endsWith('/retry-question')) {
+        requests.push(JSON.parse(String(init?.body)));
+        if (requests.length === 1) throw new TypeError('Temporary failure');
+        return json({ data: run('queued', nextRunId) });
+      }
+      return json({ data: run('completed', nextRunId) });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const state = setup();
+    await state.load(conversationA);
     expect(state.canRetryQuestion.value).toBe(true);
     await state.retryQuestion();
     expect(state.error.value).toContain('问答重试请求未完成');
     await state.retryQuestion();
-    expect(retries).toHaveLength(2);
-    expect(retries[1]).toEqual(retries[0]);
-    await vi.waitFor(() => expect(state.run.value?.status).toBe('completed'));
-    expect(fetch.mock.calls.some(([url]) => url === `/api/runs/${nextRunId}/events?after=4`)).toBe(
-      true,
+    expect(requests[0]).toEqual(requests[1]);
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/events')).map(([url]) => url)).toEqual(
+      [`/api/conversations/${conversationA}/events?after=22`],
     );
+    stream.send(frame(nextRunId, 'run.completed', 5, 23));
+    await vi.waitFor(() => expect(state.run.value?.status).toBe('completed'));
     state.reset();
   });
-  it('exposes a parked draft even when another answer is selected and retries only its saved operation', async () => {
+  it('retries the parked form using its saved run sequence rather than the conversation cursor', async () => {
     const draft = {
-      ...run(conversationA, 'failed'),
+      ...run('failed'),
       retryableForm: true,
       lastEventSequence: 7,
       formResumeMessageId: mixedMessageId,
     };
-    const answer = { ...run(conversationA, 'completed'), id: nextRunId };
-    const waiting = { ...draft, status: 'waiting_input' as const, retryableForm: false };
-    const followUp = { ...answer, id: conversationB, userMessageId: mixedMessageId };
-    let resumed = false;
     const requests: unknown[] = [];
+    const stream = eventStream();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url.endsWith('/runs'))
-          return json(resumed ? [waiting, followUp, answer] : [draft, answer]);
-        if (url.endsWith('/retry-form')) {
-          requests.push(JSON.parse(String(init?.body)));
-          resumed = true;
-          return json(waiting);
-        }
-        return json(answer);
+          return json({
+            data: [draft, run('completed', nextRunId)],
+            eventCursor: 19,
+            previews: [],
+          });
+        if (url.includes('/events')) return stream.response;
+        requests.push(JSON.parse(String(init?.body)));
+        return json({ data: run('queued') });
       }),
     );
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
-    await state.load(conversationA, answer.id);
-    expect(state.run.value?.id).toBe(answer.id);
-    expect(state.parkedForm.value?.id).toBe(draft.id);
+    const state = setup();
+    await state.load(conversationA, nextRunId);
     await state.retryForm();
     expect(requests).toEqual([{ requestId: expect.any(String), expectedSequence: 7 }]);
-    expect(state.run.value?.id).toBe(followUp.id);
-    expect(state.parkedForm.value).toBeUndefined();
+    expect(state.run.value?.id).toBe(runId);
     state.reset();
   });
-  it('ignores a late result from a previously selected conversation', async () => {
-    let release!: (value: Response) => void;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) =>
-        url.includes(conversationA)
-          ? new Promise<Response>((resolve) => {
-              release = resolve;
-            })
-          : Promise.resolve(json([run(conversationB, 'completed')])),
-      ),
-    );
-    const onTerminal = vi.fn(async () => {});
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal });
-    const pending = state.load(conversationA);
-    await state.load(conversationB);
-    release(json([run(conversationA, 'failed')]));
-    await pending;
-    expect(state.run.value?.conversationId).toBe(conversationB);
-    expect(onTerminal).toHaveBeenCalledTimes(1);
-    state.reset();
-  });
-  it('does not invalidate the new page identity for a stale stream 401', async () => {
-    let release!: (value: Response) => void;
-    const started = vi.fn();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.includes('/events')) {
-          started();
-          return new Promise<Response>((resolve) => {
-            release = resolve;
-          });
-        }
-        return Promise.resolve(
-          json(
-            url.includes('/conversations/')
-              ? [run(conversationA, 'running')]
-              : run(conversationA, 'running'),
-          ),
-        );
-      }),
-    );
-    const onUnauthorized = vi.fn();
-    const state = useWorkflow({ onUnauthorized, onTerminal: vi.fn(async () => {}) });
-    await state.load(conversationA);
-    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
-    state.reset();
-    release(new Response(null, { status: 401 }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(onUnauthorized).not.toHaveBeenCalled();
-    expect(state.run.value).toBeNull();
-  });
-  it('finishes a streamed answer by refreshing persisted history once', async () => {
-    let statusRequests = 0;
-    const events = [
-      { seq: 1, type: 'answer.delta', message: '演示回答' },
-      { seq: 2, type: 'run.completed', message: null },
-    ]
-      .map(
-        (event) =>
-          `id: ${event.seq}\nevent: run-event\ndata: ${JSON.stringify({ id: 'a62c81ad-09fb-4df3-aae1-87bbfa399068', runId, taskId: null, createdAt: '2026-11-27T00:00:00Z', ...event })}\n\n`,
-      )
-      .join('');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.includes('/events'))
-          return Promise.resolve(
-            new Response(events, { headers: { 'Content-Type': 'text/event-stream' } }),
-          );
-        if (url.includes('/conversations/'))
-          return Promise.resolve(json([run(conversationA, 'running')]));
-        statusRequests += 1;
-        return Promise.resolve(
-          json(run(conversationA, statusRequests === 1 ? 'running' : 'completed')),
-        );
-      }),
-    );
-    const onTerminal = vi.fn(async () => {});
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal });
-    await state.load(conversationA);
-    await vi.waitFor(() => expect(onTerminal).toHaveBeenCalledOnce());
-    expect(state.busy.value).toBe(false);
-    expect(state.events.value.map((event) => event.seq)).toEqual([1, 2]);
-    expect(state.partialAnswer.value).toBe('');
-    expect(state.connection.value).toBe('idle');
-    state.reset();
-  });
-  it('replays only the current attempt and replaces snapshots with the authoritative final answer', async () => {
-    const stream = eventStream();
-    const running = { ...run(conversationA, 'running'), lastEventSequence: 3 };
-    const fetch = vi.fn(async (url: string) =>
-      url.includes('/events') ? stream.response : json(running),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
-    state.trackAccepted(conversationA, runId, running.userMessageId, Date.now());
-    try {
-      await vi.waitFor(() => expect(state.connection.value).toBe('connected'));
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-        `/api/runs/${runId}`,
-        `/api/runs/${runId}/events?after=0`,
-      ]);
-      stream.send('answer.preview', 1, '上次回答');
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(state.partialAnswer.value).toBe('');
-      stream.send('run.failed', 2);
-      stream.send('run.started', 3);
-      stream.send('answer.preview', 4, '本次回答一');
-      await vi.waitFor(() => expect(state.partialAnswer.value).toBe('本次回答一'));
-      stream.send('answer.preview', 5, '本次回答二');
-      await vi.waitFor(() => expect(state.partialAnswer.value).toBe('本次回答二'));
-      stream.send('answer.delta', 6, '最终回答');
-      stream.send('answer.preview', 7, '迟到的预览');
-      await vi.waitFor(() => expect(state.events.value.at(-1)?.seq).toBe(7));
-      expect(state.partialAnswer.value).toBe('最终回答');
-    } finally {
-      state.reset();
-      stream.close();
-    }
-  });
-  it('stops waiting 15 seconds from the original submit and can show a late result', async () => {
+  it('applies the submit-time deadline and preserves late validated answers', async () => {
     vi.useFakeTimers();
     const stream = eventStream();
-    const running = {
-      ...run(conversationA, 'running'),
-      responseDeadlineAt: '2026-11-27T00:00:00Z',
-    };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => (url.includes('/events') ? stream.response : json(running))),
-    );
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
-    state.trackAccepted(conversationA, runId, running.userMessageId, Date.now() - 10_000);
-    try {
-      await vi.advanceTimersByTimeAsync(4_999);
-      expect(state.busy.value).toBe(true);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(state.responseWaitExpired.value).toBe(true);
-      expect(state.busy.value).toBe(false);
-      expect(state.run.value?.status).toBe('running');
-      stream.send('answer.preview', 1, '已核验的迟到片段');
-      await vi.advanceTimersByTimeAsync(0);
-      expect(state.partialAnswer.value).toBe('已核验的迟到片段');
-    } finally {
-      state.reset();
-      stream.close();
-      vi.useRealTimers();
-    }
-  });
-  it('ends the accepted mixed-turn wait even if discovering its run list stalls', async () => {
-    vi.useFakeTimers();
-    let release!: (response: Response) => void;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => new Promise<Response>((resolve) => (release = resolve))),
-    );
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
-    const pending = state.load(conversationA, runId, mixedMessageId, 0, Date.now() - 5_000);
-    try {
-      await vi.advanceTimersByTimeAsync(9_999);
-      expect(state.run.value).toBeNull();
-      expect(state.busy.value).toBe(true);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(state.responseWaitExpired.value).toBe(true);
-      expect(state.busy.value).toBe(false);
-      expect(state.busyForChanges.value).toBe(true);
-    } finally {
-      state.reset();
-      release(json([]));
-      await pending;
-      vi.useRealTimers();
-    }
-  });
-  it('reads the disposition of a live answer when status completes before SSE opens', async () => {
-    const completed = { ...run(conversationA, 'completed'), lastEventSequence: 2 };
-    const replay =
-      frame(runId, 'answer.feedback', 1, '请补充拍卖会名称') + frame(runId, 'run.completed', 2);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        url.includes('/events')
-          ? new Response(replay, { headers: { 'Content-Type': 'text/event-stream' } })
-          : json(completed),
+        url.endsWith('/runs') ? json({ data: [], eventCursor: 0, previews: [] }) : stream.response,
       ),
     );
-    const onTerminal = vi.fn(async () => {});
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal });
-    state.trackAccepted(conversationA, runId, completed.userMessageId, Date.now());
-    await vi.waitFor(() => expect(onTerminal).toHaveBeenCalledOnce());
-    expect(state.answerKind.value).toBe('feedback');
-    expect(state.events.value.map((event) => event.type)).toEqual([
-      'answer.feedback',
-      'run.completed',
-    ]);
-    state.reset();
-  });
-  it('recovers only the timed-out attempt’s approved preview on page refresh', async () => {
-    const timedOut = {
-      ...run(conversationA, 'failed'),
-      errorCode: 'RUN_TIMEOUT',
-      lastEventSequence: 5,
-    };
-    const replay = [
-      frame(runId, 'answer.preview', 1, '已结束的旧尝试'),
-      frame(runId, 'run.failed', 2),
-      frame(runId, 'run.started', 3),
-      frame(runId, 'answer.preview', 4, '本次可信内容'),
-      frame(runId, 'run.failed', 5),
-    ].join('');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) =>
-        url.includes('/events')
-          ? new Response(replay, { headers: { 'Content-Type': 'text/event-stream' } })
-          : json([timedOut]),
-      ),
-    );
-    const state = useWorkflow({ onUnauthorized: vi.fn(), onTerminal: vi.fn(async () => {}) });
+    const state = setup();
     await state.load(conversationA);
-    expect(state.partialAnswer.value).toBe('本次可信内容');
-    expect(state.events.value.map((event) => event.seq)).toEqual([3, 4, 5]);
+    state.beginAction();
+    state.trackAccepted(conversationA, runId, messageId, Date.now() - 10000);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(state.busy.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.responseWaitExpired.value).toBe(true);
     expect(state.busy.value).toBe(false);
+    stream.send(
+      frame(runId, 'answer.delta', 1, 1, '已核验的完整回答') +
+        frame(runId, 'answer.preview', 2, 2, '迟到的预览'),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.partialAnswer.value).toBe('已核验的完整回答');
     state.reset();
   });
-  it('surfaces a current 401 for explicit identity recovery', async () => {
+  it('handles authorization failure while opening the selected conversation', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(null, { status: 401 })),
