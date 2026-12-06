@@ -12,7 +12,7 @@ flowchart LR
   A -->|wake| W["Worker 轮询"]
   W -->|claim / lease / complete| P
   W -->|graph.invoke| G["LangGraph 图"]
-  G -->|规划 / 作答 / 重排| O["OpenAI API"]
+  G -->|规划 / 作答 / 重排| O["DeepSeek Responses API"]
   G -->|检索| R["RAGFlow :8080"]
   G -->|checkpoint| C[("PostgreSQL workflow")]
   G -->|工具读写| P

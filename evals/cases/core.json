@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "嘉德客服 Agent 回归评估集。fixtures 提供确定性检索/拍场数据；expect 为确定性断言。需要 OPENAI_API_KEY 运行。",
+  "description": "嘉德客服 Agent 回归评估集。检索和拍场使用固定测试数据，断言可重复。运行真实模型评测需要 DEEPSEEK_API_KEY。",
   "cases": [
     {
       "id": "knowledge-deposit",

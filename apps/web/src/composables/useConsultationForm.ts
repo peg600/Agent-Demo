@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue';
+import { formErrorMessages } from './form-error-messages.js';
 import {
   formDraftResponseSchema,
   resumeFormSchema,
@@ -11,7 +12,10 @@ import {
 } from '@gard/contracts';
 
 class FormRequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super(`Form request failed: ${status}`);
   }
 }
@@ -73,13 +77,22 @@ export function useConsultationForm(options: {
             body: JSON.stringify(body),
           }),
     });
-    if (!response.ok) throw new FormRequestError(response.status);
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new FormRequestError(response.status, error?.error?.code);
+    }
     return schema.parse(await response.json());
   }
   function report(cause: unknown, version: number) {
     if (!current(version)) return;
     if (cause instanceof FormRequestError && cause.status === 401) {
       options.onUnauthorized();
+      return;
+    }
+    const fieldMessage =
+      cause instanceof FormRequestError && formErrorMessages.get(cause.code ?? '');
+    if (fieldMessage) {
+      error.value = fieldMessage;
       return;
     }
     error.value =

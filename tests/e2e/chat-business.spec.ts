@@ -1,0 +1,442 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  formDraftResponseSchema,
+  knowledgeUnavailableAnswer,
+  messageListResponseSchema,
+  readyHealthSchema,
+  resumeFormSchema,
+  resumeRunResponseSchema,
+  runEventSchema,
+  sendMessageResponseSchema,
+  sendMessageSchema,
+  workflowRunResponseSchema,
+  workflowRunsResponseSchema,
+} from '../../packages/contracts/dist/index.js';
+
+const initialMessage = '我想预约参拍咨询';
+const mixedMessage = '我叫演示访客。保证金什么时候退？';
+const answer = '演示保证金将在拍卖会结束后七个工作日内退还。';
+const provider = 'http://127.0.0.1:3102';
+const sessionId = 'demo-session-autumn-ink';
+const contactMessage = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
+const rejectedMixedMessage = '我的电话是12345。请推荐北京的书画拍场';
+
+async function listRuns(page: Page, conversationId: string) {
+  const response = await page.request.get(`/api/conversations/${conversationId}/runs`);
+  expect(response.status()).toBe(200);
+  return workflowRunsResponseSchema.parse(await response.json()).data;
+}
+
+async function readRun(page: Page, runId: string) {
+  const response = await page.request.get(`/api/runs/${runId}`);
+  expect(response.status()).toBe(200);
+  return workflowRunResponseSchema.parse(await response.json()).data;
+}
+
+async function readDraft(page: Page, runId: string) {
+  const response = await page.request.get(`/api/runs/${runId}/form`);
+  expect(response.status()).toBe(200);
+  return formDraftResponseSchema.parse(await response.json()).data;
+}
+
+test('publishes the reviewed FAQ preview and renders a single final message with its source', async ({
+  page,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  await page.getByRole('textbox', { name: '聊天消息' }).fill('本地演示怎么查看拍卖图录？');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+
+  const preview = '可以从演示拍场详情打开该场的图录。';
+  const details = '在图录列表中选择拍品即可查看演示详情。';
+  const history = page.getByRole('list', { name: '消息历史' });
+  await expect(history.getByText(details, { exact: false })).toHaveCount(1, { timeout: 10_000 });
+  const timing = () =>
+    page.evaluate(() =>
+      performance.getEntriesByName('gard.chat.first_useful_answer').map(({ duration }) => duration),
+    );
+  await expect.poll(timing).toHaveLength(1);
+  expect((await timing())[0]).toBeLessThan(10_000);
+
+  const [run] = await listRuns(page, conversationId);
+  expect(run).toMatchObject({ status: 'completed' });
+  const response = await page.request.get(`/api/runs/${run!.id}/events`);
+  expect(response.ok()).toBe(true);
+  const events = (await response.text())
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => runEventSchema.parse(JSON.parse(line.slice(6))));
+  expect(events.filter(({ type }) => type.startsWith('answer.'))).toMatchObject([
+    { type: 'answer.preview', message: preview },
+    { type: 'answer.delta', message: `${preview}\n\n${details}` },
+  ]);
+  const stored = await page.request.get(`/api/conversations/${conversationId}/messages`);
+  expect(messageListResponseSchema.parse(await stored.json()).data).toContainEqual(
+    expect.objectContaining({
+      role: 'assistant',
+      content: `${preview}\n\n${details}`,
+      sources: [expect.objectContaining({ title: '演示图录使用说明', version: 'e2e-1' })],
+    }),
+  );
+});
+
+test('ends the visible wait when the real worker reaches the read-only response deadline', async ({
+  page,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  await page
+    .getByRole('textbox', { name: '聊天消息' })
+    .fill('请对比线上线下参拍手续，并解释异地买家的提货安排');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  const timeoutTiming = () =>
+    page.evaluate(() =>
+      performance
+        .getEntriesByName('gard.chat.response_wait_timeout')
+        .map(({ duration }) => duration),
+    );
+  await expect.poll(timeoutTiming, { timeout: 17_000 }).toHaveLength(1);
+  expect((await timeoutTiming())[0]).toBeLessThan(16_000);
+  expect(
+    await page.evaluate(() => performance.getEntriesByName('gard.chat.first_useful_answer')),
+  ).toHaveLength(0);
+  await expect
+    .poll(async () => (await listRuns(page, conversationId)).at(0))
+    .toMatchObject({ status: 'failed', errorCode: 'RUN_TIMEOUT' });
+});
+
+test('records an empty knowledge result separately from a substantive answer', async ({ page }) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('textbox', { name: '聊天消息' }).fill('拍卖图录是什么？');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  const history = page.getByRole('list', { name: '消息历史' });
+  await expect(history.getByText(knowledgeUnavailableAnswer, { exact: true })).toHaveCount(1);
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByName('gard.chat.no_evidence').length))
+    .toBe(1);
+  expect(
+    await page.evaluate(() => performance.getEntriesByName('gard.chat.first_useful_answer').length),
+  ).toBe(0);
+});
+
+test('uses the low-confidence model rerank on the fast path and cites the selected source', async ({
+  page,
+}) => {
+  test.skip(!process.env.GARD_E2E_DATABASE_URL, 'Requires isolated PostgreSQL');
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await page.getByRole('textbox', { name: '聊天消息' }).fill('拍卖预展是什么？');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  const history = page.getByRole('list', { name: '消息历史' });
+  await expect(
+    history
+      .locator('.message-assistant > p')
+      .and(page.getByText('演示预展是正式开拍前供访客现场查看拍品的活动。', { exact: true })),
+  ).toHaveCount(1);
+  await history.getByText('回答来源（1）', { exact: true }).click();
+  await expect(history.getByText('演示预展须知', { exact: false })).toBeVisible();
+  await expect(history.getByText('演示保证金须知', { exact: false })).toHaveCount(0);
+});
+
+test('saves one mixed message, resumes its form and retries only the failed answer', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !process.env.GARD_E2E_DATABASE_URL,
+    'Requires the isolated PostgreSQL test environment',
+  );
+  test.setTimeout(60_000);
+
+  const ready = await request.get('/health/ready');
+  expect(ready.status()).toBe(200);
+  expect(readyHealthSchema.parse(await ready.json())).toMatchObject({
+    status: 'ready',
+    checks: {
+      database: 'ok',
+      databaseSchema: 'ok',
+      checkpointDatabase: 'ok',
+      checkpointSchema: 'ok',
+      sessionConfig: 'ok',
+      modelConfig: 'ok',
+    },
+  });
+  const block = await request.post(`${provider}/_e2e/block-retrieval`);
+  expect(block.ok()).toBe(true);
+
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  const messagesPath = `/api/conversations/${conversationId}/messages`;
+
+  const composer = page.getByRole('textbox', { name: '聊天消息' });
+  const draftCard = page.getByRole('region', { name: '参拍咨询预约' });
+  await composer.fill(initialMessage);
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  await expect(draftCard).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(1);
+  await expect(draftCard.getByText(/待补充.*称呼/)).toBeVisible();
+  await expect(draftCard.getByLabel('感兴趣的拍场')).toBeVisible();
+  const initialRuns = await listRuns(page, conversationId);
+  expect(initialRuns).toHaveLength(1);
+  const formRun = initialRuns[0]!;
+  expect(formRun).toMatchObject({ status: 'waiting_input', formDraftId: expect.any(String) });
+  const before = await readDraft(page, formRun.id);
+  expect(before.fields.name).toBeNull();
+
+  // Forward the POST to the real app, but simulate losing its acceptance response in transit.
+  let acceptMixed = false;
+  let originalRequest: ReturnType<typeof sendMessageSchema.parse> | undefined;
+  let originalResponse: ReturnType<typeof sendMessageResponseSchema.parse> | undefined;
+  await page.route(`**${messagesPath}`, async (route) => {
+    if (route.request().method() !== 'POST' || acceptMixed) {
+      await route.continue();
+      return;
+    }
+    acceptMixed = true;
+    originalRequest = sendMessageSchema.parse(route.request().postDataJSON());
+    const committed = await route.fetch();
+    expect(committed.status()).toBe(202);
+    originalResponse = sendMessageResponseSchema.parse(await committed.json());
+    await route.abort('connectionreset');
+  });
+
+  await composer.fill(mixedMessage);
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  const resend = page.getByRole('button', { name: '重试发送', exact: true });
+  await expect(resend).toBeEnabled();
+  expect(originalRequest?.content).toBe(mixedMessage);
+  expect(originalResponse).toMatchObject({ duplicate: false, runId: formRun.id });
+
+  const retriedPost = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === messagesPath,
+  );
+  await resend.click();
+  const duplicate = await retriedPost;
+  expect(duplicate.status()).toBe(200);
+  expect(sendMessageSchema.parse(duplicate.request().postDataJSON())).toEqual(originalRequest);
+  expect(sendMessageResponseSchema.parse(await duplicate.json())).toMatchObject({
+    duplicate: true,
+    runId: formRun.id,
+    data: { id: originalResponse?.data.id },
+  });
+  await page.unroute(`**${messagesPath}`);
+
+  const retryAnswer = page.getByRole('button', { name: '只重试回答', exact: true });
+  await expect(retryAnswer).toBeEnabled({ timeout: 15_000 });
+  await expect(draftCard.getByText('演示访客', { exact: true })).toBeVisible();
+  const runs = await listRuns(page, conversationId);
+  expect(runs).toHaveLength(2);
+  expect(runs.find((run) => run.id === formRun.id)).toMatchObject({
+    status: 'waiting_input',
+    formDraftId: before.id,
+  });
+  const followUp = runs.find((run) => run.userMessageId === originalResponse?.data.id)!;
+  expect(followUp.id).not.toBe(formRun.id);
+  expect(followUp).toMatchObject({
+    status: 'failed',
+    formDraftId: null,
+    errorCode: 'CHAT_QUESTION_FAILED',
+    retryableQuestion: true,
+  });
+  expect(Date.parse(followUp.responseDeadlineAt!)).toBe(
+    Date.parse(originalResponse!.data.createdAt) + 15_000,
+  );
+  const updated = await readDraft(page, formRun.id);
+  expect(updated).toMatchObject({
+    id: before.id,
+    version: before.version + 1,
+    fields: { ...before.fields, name: '演示访客' },
+    receipt: null,
+  });
+
+  const allow = await request.post(`${provider}/_e2e/allow-retrieval`);
+  expect(allow.ok()).toBe(true);
+  const answerRetry = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === `/api/runs/${followUp.id}/retry-question`,
+  );
+  await retryAnswer.click();
+  expect((await answerRetry).status()).toBe(202);
+  const history = page.getByRole('list', { name: '消息历史' });
+  await expect(
+    history.locator('.message-assistant > p').and(page.getByText(answer, { exact: true })),
+  ).toHaveCount(1, { timeout: 15_000 });
+  await expect(history.getByText(mixedMessage, { exact: true })).toHaveCount(1);
+  await expect(retryAnswer).toHaveCount(0);
+
+  const completed = await readRun(page, followUp.id);
+  expect(completed).toMatchObject({ id: followUp.id, status: 'completed' });
+  expect(Date.parse(completed.responseDeadlineAt!)).toBeGreaterThan(
+    Date.parse(followUp.responseDeadlineAt!),
+  );
+  expect(completed.lastEventSequence).toBeGreaterThan(followUp.lastEventSequence);
+  expect(await readDraft(page, formRun.id)).toEqual(updated);
+  expect(await listRuns(page, conversationId)).toHaveLength(2);
+  const storedHistory = await page.request.get(messagesPath);
+  expect(storedHistory.status()).toBe(200);
+  const { data: messages } = messageListResponseSchema.parse(await storedHistory.json());
+  expect(
+    messages.filter((message) => message.clientMessageId === originalRequest?.clientMessageId),
+  ).toHaveLength(1);
+  expect(
+    messages.filter(
+      (message) =>
+        message.role === 'assistant' && message.runId === followUp.id && message.content === answer,
+    ),
+  ).toHaveLength(1);
+  expect(
+    messages.filter((message) => message.runId === followUp.id && message.role === 'assistant'),
+  ).toHaveLength(1);
+
+  await composer.fill('请推荐北京的书画拍场');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  await expect(history.getByText(new RegExp(`目录：/sessions/${sessionId}`))).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(await readDraft(page, formRun.id)).toEqual(updated);
+
+  const auctionSummary = draftCard.getByText('从目录选择拍场', { exact: true });
+  const auctionSelect = draftCard.getByLabel('感兴趣的拍场');
+  await expect(auctionSelect).toBeVisible();
+  await auctionSummary.click();
+  await expect(auctionSelect).toBeHidden();
+  await auctionSummary.click();
+  await auctionSelect.selectOption(sessionId);
+  await expect
+    .poll(async () => (await readDraft(page, formRun.id)).fields.auctionSessionId)
+    .toBe(sessionId);
+  await composer.fill(contactMessage);
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  await expect
+    .poll(async () => (await readDraft(page, formRun.id)).fields.contact)
+    .toBe('visitor@example.test');
+  const confirm = draftCard.getByRole('button', { name: '确认提交当前草稿' });
+  await expect(confirm).toBeDisabled();
+  await draftCard.getByRole('button', { name: '同意使用此联系方式联系我' }).click();
+  await expect(confirm).toBeEnabled();
+
+  const resumePath = `/api/runs/${formRun.id}/resume`;
+  const confirmRequest = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === resumePath,
+  );
+  await confirm.click();
+  const confirmation = await confirmRequest;
+  expect(confirmation.status()).toBe(202);
+  const submittedRequest = resumeFormSchema.parse(confirmation.request().postDataJSON());
+  expect(submittedRequest.action).toBe('confirm');
+  await expect(draftCard.getByText('演示预约已保存', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  const submitted = await readDraft(page, formRun.id);
+  expect(submitted).toMatchObject({
+    status: 'submitted',
+    confirmedVersion: submittedRequest.expectedVersion,
+    fields: {
+      name: '演示访客',
+      contact: 'visitor@example.test',
+      auctionSessionId: sessionId,
+      consent: true,
+    },
+    receipt: { reference: expect.stringMatching(/^DEMO-/) },
+  });
+
+  const confirmAgain = await page.request.post(resumePath, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: submittedRequest,
+  });
+  expect(confirmAgain.status()).toBe(200);
+  expect(resumeRunResponseSchema.parse(await confirmAgain.json()).duplicate).toBe(true);
+  expect((await readDraft(page, formRun.id)).receipt).toEqual(submitted.receipt);
+});
+
+test('explains rejected contact while processing the independent question', async ({ page }) => {
+  test.skip(
+    !process.env.GARD_E2E_DATABASE_URL,
+    'Requires the isolated PostgreSQL test environment',
+  );
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  const composer = page.getByRole('textbox', { name: '聊天消息' });
+  const send = page.getByRole('button', { name: '发送消息', exact: true });
+  await composer.fill(initialMessage);
+  await send.click();
+  await expect(page.getByRole('region', { name: '参拍咨询预约' })).toBeVisible();
+  const [formRun] = await listRuns(page, conversationId);
+  const before = await readDraft(page, formRun!.id);
+
+  await composer.fill(rejectedMixedMessage);
+  await send.click();
+  const history = page.getByRole('list', { name: '消息历史' });
+  await expect(history.getByText(/本次预约补充未保存。请输入有效的手机号或邮箱/)).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const runs = await listRuns(page, conversationId);
+      return runs.find((run) => run.id !== formRun!.id)?.status;
+    })
+    .toBe('completed');
+  expect(await listRuns(page, conversationId)).toHaveLength(2);
+  expect(await readDraft(page, formRun!.id)).toEqual(before);
+});
+
+test('requires an explicit second action to cancel an open consultation draft', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.GARD_E2E_DATABASE_URL,
+    'Requires the isolated PostgreSQL test environment',
+  );
+
+  await page.goto('/chat');
+  await page.getByRole('button', { name: '建立 / 重新建立匿名身份' }).click();
+  await page.getByRole('button', { name: '＋ 新建会话' }).click();
+  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/i);
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1)!;
+  await page.getByRole('textbox', { name: '聊天消息' }).fill(initialMessage);
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+
+  const draftCard = page.getByRole('region', { name: '参拍咨询预约' });
+  const cancel = draftCard.getByRole('button', { name: '取消这份草稿', exact: true });
+  const keep = draftCard.getByRole('button', { name: '保留草稿', exact: true });
+  const confirmCancellation = draftCard.getByRole('button', { name: '确认取消草稿', exact: true });
+  await expect(cancel).toBeEnabled();
+  const [formRun] = await listRuns(page, conversationId);
+  const before = await readDraft(page, formRun!.id);
+
+  await cancel.click();
+  await expect(keep).toBeFocused();
+  expect(await readDraft(page, formRun!.id)).toEqual(before);
+  await keep.press('Escape');
+  await expect(cancel).toBeFocused();
+  await expect(confirmCancellation).toHaveCount(0);
+
+  await cancel.click();
+  await keep.click();
+  await expect(cancel).toBeFocused();
+  expect(await readDraft(page, formRun!.id)).toEqual(before);
+
+  await cancel.click();
+  await confirmCancellation.click();
+  await expect(draftCard.getByText('这份草稿已取消。', { exact: true })).toBeVisible();
+  expect((await readDraft(page, formRun!.id)).status).toBe('cancelled');
+});

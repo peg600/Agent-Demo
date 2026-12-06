@@ -1,6 +1,11 @@
 import Fastify from 'fastify';
 import { z } from 'zod';
-import { liveHealthSchema, type LiveHealth } from '@gard/contracts';
+import {
+  liveHealthSchema,
+  readyHealthSchema,
+  type LiveHealth,
+  type ReadyHealth,
+} from '@gard/contracts';
 import {
   createAuctionRepository,
   type AuctionRepository,
@@ -17,6 +22,8 @@ import { createWorkflowWorker } from './agent/worker.js';
 import type { AgentEngine, FormRepository, WorkflowRepository } from './agent/ports.js';
 import { createFormRepository } from './repositories/form-repository.js';
 import { shutdownTracing } from './adapters/tracing.js';
+import type { createChatMessageRouter } from './agent/chat-message-router.js';
+import { createReadiness } from './readiness.js';
 
 export function buildApp(
   logLevel = 'info',
@@ -28,6 +35,8 @@ export function buildApp(
     formRepository?: FormRepository;
     agentEngine?: AgentEngine;
     workflowWorkerEnabled?: boolean;
+    routeChatMessage?: ReturnType<typeof createChatMessageRouter>;
+    readiness?: ReturnType<typeof createReadiness>;
     clock?: () => Date;
   } = {},
 ) {
@@ -43,6 +52,21 @@ export function buildApp(
     { schema: { response: { 200: z.toJSONSchema(liveHealthSchema, { target: 'draft-7' }) } } },
     async () => ({ status: 'ok', service: 'gard-api' }),
   );
+
+  const readiness = options.readiness ?? createReadiness();
+  const readinessResponse = z.toJSONSchema(readyHealthSchema, { target: 'draft-7' });
+  app.get<{ Reply: ReadyHealth }>(
+    '/health/ready',
+    { schema: { response: { 200: readinessResponse, 503: readinessResponse } } },
+    async (_request, reply) => {
+      const health = await readiness.check();
+      return reply
+        .header('cache-control', 'no-store')
+        .code(health.status === 'ready' ? 200 : 503)
+        .send(health);
+    },
+  );
+  app.addHook('onClose', () => readiness.close());
 
   const repository = options.auctionRepository ?? createAuctionRepository();
   registerAuctionRoutes(app, repository, options.clock ?? (() => new Date()));
@@ -69,7 +93,12 @@ export function buildApp(
       conversationRepository,
       options.clock ?? (() => new Date()),
       options.conversationConfig,
-      { repository: workflowRepository, wake: worker.wake, forms },
+      {
+        repository: workflowRepository,
+        wake: worker.wake,
+        forms,
+        ...(options.routeChatMessage && { routeChatMessage: options.routeChatMessage }),
+      },
     );
   });
   app.addHook('onClose', () => conversationRepository.close());

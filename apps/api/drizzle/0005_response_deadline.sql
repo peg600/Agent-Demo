@@ -1,0 +1,2 @@
+ALTER TABLE "app"."workflow_runs" ADD COLUMN "response_deadline_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "workflow_runs_response_deadline_idx" ON "app"."workflow_runs" USING btree ("response_deadline_at") WHERE "app"."workflow_runs"."status" in ('queued', 'running') AND "app"."workflow_runs"."pending_resume" IS NULL AND "app"."workflow_runs"."response_deadline_at" IS NOT NULL;

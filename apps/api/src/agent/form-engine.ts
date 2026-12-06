@@ -8,9 +8,16 @@ import {
   type ResumeFormInput,
 } from '@gard/contracts';
 import type { EngineDependencies } from './engine.js';
-import type { AgentAnswer, AgentEngine, AgentWaiting, RunInput } from './ports.js';
+import {
+  combinedFeedback,
+  type AgentAnswer,
+  type AgentEngine,
+  type AgentWaiting,
+  type RunInput,
+} from './ports.js';
 import { AgentError, checkAbort } from './errors.js';
 import { recordOperation } from '../adapters/tracing.js';
+import { formValidationMessages } from '../repositories/form-validation.js';
 import { formTaskSchema, planFormTasks, type FormTask } from './form-planner.js';
 import { answerKnowledge } from '../tools/knowledge.js';
 import { answerAuctions } from '../tools/auctions.js';
@@ -48,17 +55,16 @@ const labels: Record<string, string> = {
 };
 function prompt(draft: FormDraft, hint: string) {
   const ask = draft.missing.length
-    ? `请补充：${draft.missing.map((key) => labels[key]).join('、')}。联系同意需在表单勾选。`
+    ? `请补充：${draft.missing.map((key) => labels[key]).join('、')}。联系同意请通过预约卡确认。`
     : '信息已收集完整。请核对表单摘要，只有点击“确认提交”才会保存本地演示预约。';
   return `${hint ? `${hint}\n` : ''}${ask}`;
 }
-function validationError(error: unknown) {
-  return (
-    !!error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    (error.code === 'FORM_VALIDATION' || error.code === 'FORM_VERSION_CONFLICT')
-  );
+function validationHint(error: unknown) {
+  if (!error || typeof error !== 'object' || !('code' in error) || typeof error.code !== 'string')
+    return undefined;
+  return Object.hasOwn(formValidationMessages, error.code)
+    ? formValidationMessages[error.code as keyof typeof formValidationMessages]
+    : undefined;
 }
 type Snapshot = { tasks: readonly { interrupts?: readonly { id?: string; value?: unknown }[] }[] };
 function waitingFrom(snapshot: Snapshot): AgentWaiting | null {
@@ -133,7 +139,7 @@ export async function executeFormGraph(
             deps.model,
             deps.retriever,
             signal,
-            deps.rerank ?? true,
+            { reranker: deps.reranker, deadlineAt: options.responseDeadlineAt },
           );
         else if (task.type === 'auction') {
           if (dependencies.length)
@@ -158,12 +164,17 @@ export async function executeFormGraph(
             answer:
               '请说明须知、拍场查询或参拍咨询预约需求。本地演示不办理正式竞买登记、竞价或支付。',
             sources: [],
+            feedback: 'feedback',
           };
       } catch (error) {
         checkAbort(signal);
         if (error instanceof AgentError && error.retryable && state.retries < 1)
           return { retry: true, retries: state.retries + 1 };
-        result = { answer: '本项查询暂不可用，当前无法确认结果，请稍后重试。', sources: [] };
+        result = {
+          answer: '本项查询暂不可用，当前无法确认结果，请稍后重试。',
+          sources: [],
+          feedback: 'feedback',
+        };
       }
       await emit({ type: 'task.completed', message: '本项查询处理结束。', taskId: task.taskId });
       return {
@@ -286,16 +297,19 @@ export async function executeFormGraph(
           hint:
             state.hint ||
             (Object.keys(state.patch).length
-              ? ''
+              ? `已记录：${Object.keys(state.patch)
+                  .map((key) => labels[key])
+                  .join('、')}。`
               : '没有识别到有效字段，请填写表单或补充更明确的信息。'),
         };
       } catch (error) {
         checkAbort(signal);
-        if (!validationError(error)) throw error;
+        const hint = validationHint(error);
+        if (!hint) throw error;
         return {
           draft: await runtime().read(),
           activeResume: null,
-          hint: '部分字段无效或草稿已更新，请检查联系方式、拍场和当前表单后重新补充。',
+          hint,
         };
       }
     })
@@ -329,11 +343,12 @@ export async function executeFormGraph(
         };
       } catch (error) {
         checkAbort(signal);
-        if (!validationError(error)) throw error;
+        const hint = validationHint(error);
+        if (!hint) throw error;
         return {
           draft: await runtime().read(),
           activeResume: null,
-          hint: '当前信息无法提交，请检查联系方式、联系同意及拍场是否仍有效，修改后再次确认。',
+          hint,
         };
       }
     })
@@ -350,6 +365,7 @@ export async function executeFormGraph(
           sources: [
             ...new Map(state.results.flatMap((r) => r.sources).map((s) => [s.id, s])).values(),
           ],
+          ...combinedFeedback(state.results),
         },
       };
     })

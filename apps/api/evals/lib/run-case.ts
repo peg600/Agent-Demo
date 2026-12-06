@@ -4,8 +4,9 @@ import type { ResumeFormInput } from '@gard/contracts';
 import { createCheckpointedEngine } from '../../src/agent/engine.js';
 import { AgentError } from '../../src/agent/errors.js';
 import type { AgentAnswer, AgentEvent, AgentWaiting, RunInput } from '../../src/agent/ports.js';
-import type { StructuredModel } from '../../src/adapters/openai.js';
+import type { StructuredModel } from '../../src/adapters/deepseek.js';
 import type { KnowledgeRetriever } from '../../src/adapters/ragflow.js';
+import type { KnowledgeReranker } from '../../src/adapters/tei-reranker.js';
 import { createMemoryForms, fixtureAuctions } from './fixtures.js';
 import { score, type Actual } from './score.js';
 import type { EvalCase, Expectation } from './types.js';
@@ -14,6 +15,7 @@ export async function runCase(
   testCase: EvalCase,
   model: StructuredModel,
   retriever: KnowledgeRetriever,
+  reranker?: KnowledgeReranker,
 ) {
   const startedAt = Date.now();
   const input: RunInput = {
@@ -28,7 +30,7 @@ export async function runCase(
     retriever,
     auctions: fixtureAuctions(testCase.fixtures?.sessions ?? []),
     checkpointer: new MemorySaver(),
-    rerank: true,
+    reranker,
   });
   const forms = createMemoryForms(input.runId, input.conversationId);
   const controller = new AbortController();

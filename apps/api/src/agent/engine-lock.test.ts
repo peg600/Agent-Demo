@@ -34,8 +34,8 @@ function fixture() {
   state.end.mockReset();
   state.executeFormGraph.mockReset();
   vi.stubEnv('CHECKPOINT_DATABASE_URL', 'postgres://test-only.invalid/test');
-  vi.stubEnv('OPENAI_API_KEY', 'test-key-never-sent');
-  vi.stubEnv('OPENAI_CHAT_MODEL', 'test-model');
+  vi.stubEnv('DEEPSEEK_API_KEY', 'test-key-never-sent');
+  vi.stubEnv('DEEPSEEK_CHAT_MODEL', 'test-model');
   vi.stubEnv('MAX_TASKS_PER_MESSAGE', '5');
   vi.stubEnv('MAX_TOOL_CALLS_PER_RUN', '8');
   vi.stubEnv('TOOL_TIMEOUT_MS', '15000');

@@ -3,13 +3,26 @@ import type { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import { Pool, type PoolClient } from 'pg';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
-import { createStructuredModel, type StructuredModel } from '../adapters/openai.js';
+import { createStructuredModel, type StructuredModel } from '../adapters/deepseek.js';
 import { createKnowledgeRetriever, type KnowledgeRetriever } from '../adapters/ragflow.js';
-import { answerKnowledge } from '../tools/knowledge.js';
+import { createKnowledgeReranker, type KnowledgeReranker } from '../adapters/tei-reranker.js';
+import { answerFastKnowledge, answerKnowledge } from '../tools/knowledge.js';
+import {
+  createReviewedFaqLookup,
+  isSimpleKnowledgeQuestion,
+  type ReviewedFaqLookup,
+} from '../tools/reviewed-faq.js';
 import { answerAuctions } from '../tools/auctions.js';
+import { simpleAuctionTask } from '../tools/simple-auction-question.js';
 import { planTasks, taskSchema, type AgentTask } from './planner.js';
 import { AgentError, bounded, checkAbort, integerSetting } from './errors.js';
-import type { AgentAnswer, AgentEngine, AgentEvent, RunInput } from './ports.js';
+import {
+  combinedFeedback,
+  type AgentAnswer,
+  type AgentEngine,
+  type AgentEvent,
+  type RunInput,
+} from './ports.js';
 import { executeFormGraph } from './form-engine.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
 
@@ -32,16 +45,71 @@ export type EngineDependencies = {
   maxTasks?: number;
   maxTools?: number;
   toolTimeout?: number;
-  rerank?: boolean;
+  reranker?: KnowledgeReranker | undefined;
+  findReviewedFaq?: ReviewedFaqLookup;
+  validateModel?: () => void;
 };
 
 // Dependency injection is for deterministic unit tests; the default factory below always uses PostgreSQL.
 export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine {
   return {
     async execute(input, options) {
-      if (input.graphVersion === 'agent-v2') return executeFormGraph(deps, input, options);
       const { signal, emit } = options;
       checkAbort(signal);
+      const config = {
+        configurable: { thread_id: input.checkpointId ?? input.runId },
+        signal,
+        recursionLimit: 40,
+      };
+      if (!input.resume && !input.chatFollowUp && !input.checkpointId) {
+        const faq = await deps.findReviewedFaq?.(input.input, signal);
+        const simpleKnowledge = isSimpleKnowledgeQuestion(input.input);
+        const auction = simpleAuctionTask(input.input);
+        if ((faq || simpleKnowledge || auction) && !(await deps.checkpointer.getTuple(config))) {
+          checkAbort(signal);
+          const taskType = !faq && auction ? 'auction' : 'knowledge';
+          const taskId = taskType;
+          await emit({
+            type: 'task.started',
+            message: taskType === 'auction' ? '正在查询本地拍场。' : '正在查找资料。',
+            taskId,
+            taskType,
+          });
+          checkAbort(signal);
+          let result: AgentAnswer;
+          if (faq) {
+            const { answer, details, source } = faq;
+            if (details) await emit({ type: 'answer.preview', message: answer, taskId: null });
+            result = { answer: details ? `${answer}\n\n${details}` : answer, sources: [source] };
+          } else if (auction) {
+            try {
+              result = await answerAuctions(
+                auction,
+                deps.auctions,
+                signal,
+                Math.min(deps.toolTimeout ?? 3000, 3000),
+              );
+            } catch {
+              checkAbort(signal);
+              result = {
+                answer: '暂时无法查询拍场，请稍后重试。',
+                sources: [],
+                feedback: 'feedback',
+              };
+            }
+          } else
+            result = await answerFastKnowledge(input.input, deps.model, deps.retriever, signal, {
+              reranker: deps.reranker,
+              deadlineAt: options.responseDeadlineAt,
+            });
+          checkAbort(signal);
+          await emit({ type: 'task.completed', message: '本项查询处理结束。', taskId });
+          checkAbort(signal);
+          return result;
+        }
+      }
+      deps.validateModel?.();
+      if (input.graphVersion === 'agent-v2') return executeFormGraph(deps, input, options);
       const event = async (
         type: AgentEvent['type'],
         message: string,
@@ -102,7 +170,7 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
                 deps.model,
                 deps.retriever,
                 signal,
-                deps.rerank ?? true,
+                { reranker: deps.reranker, deadlineAt: options.responseDeadlineAt },
               );
             else if (task.type === 'auction') {
               if (dependencyResults.length) {
@@ -121,17 +189,21 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
                 answer:
                   '请说明需要查询的参拍须知、拍场类别、城市和日期。当前支持知识问答和本地演示拍场查询，表单、竞买登记与支付暂未接入。',
                 sources: [],
+                feedback: 'feedback',
               };
           } catch (error) {
             checkAbort(signal);
             if (error instanceof AgentError && error.retryable && state.retries < 1)
               return { retry: true, retries: state.retries + 1 };
+            if (input.chatFollowUp)
+              throw new AgentError('CHAT_QUESTION_FAILED', '这次没有查到结果，可以重试回答。');
             result = {
               answer:
                 task.type === 'knowledge'
                   ? '本次知识检索或回答暂不可用，请检查知识库、来源清单和模型配置后重试；当前无法确认答案。'
                   : '本次拍场查询暂不可用，请检查业务数据库后重试。',
               sources: [],
+              feedback: 'feedback',
             };
           }
           await event('task.completed', '本项任务处理结束。', task.taskId);
@@ -157,7 +229,7 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
             ...new Map(state.results.flatMap((r) => r.sources).map((s) => [s.id, s])).values(),
           ];
           // The worker publishes answer/source events atomically with the final message.
-          return { final: { answer, sources } };
+          return { final: { answer, sources, ...combinedFeedback(state.results) } };
         })
         .addEdge(START, 'plan')
         .addEdge('plan', 'reserve')
@@ -167,7 +239,6 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
         )
         .addEdge('finish', END)
         .compile({ checkpointer: deps.checkpointer });
-      const config = { configurable: { thread_id: input.runId }, signal, recursionLimit: 40 };
       const snapshot = await graph.getState(config);
       checkAbort(signal);
       const saved = snapshot.values as Partial<typeof State.State>;
@@ -201,13 +272,12 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
     async execute(input, options) {
       if (!engine) {
         const env = process.env;
-        if (!env.CHECKPOINT_DATABASE_URL || !env.OPENAI_API_KEY || !env.OPENAI_CHAT_MODEL)
+        if (!env.CHECKPOINT_DATABASE_URL)
           throw new AgentError('AGENT_NOT_CONFIGURED', '智能服务配置不完整。');
         const maxTasks = integerSetting(env, 'MAX_TASKS_PER_MESSAGE', 5, 5);
         const maxTools = integerSetting(env, 'MAX_TOOL_CALLS_PER_RUN', 8, 8);
         const toolTimeout = integerSetting(env, 'TOOL_TIMEOUT_MS', 15000, 60000);
-        if (env.RERANK_MODE && !['openai', 'none'].includes(env.RERANK_MODE))
-          throw new AgentError('AGENT_CONFIG', '重排配置无效。');
+        const reranker = createKnowledgeReranker(env);
         pool = new Pool({
           connectionString: env.CHECKPOINT_DATABASE_URL,
           max: 3,
@@ -224,7 +294,12 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
           maxTasks,
           maxTools,
           toolTimeout,
-          rerank: env.RERANK_MODE !== 'none',
+          reranker,
+          findReviewedFaq: createReviewedFaqLookup(env),
+          validateModel: () => {
+            if (!env.DEEPSEEK_API_KEY?.trim())
+              throw new AgentError('AGENT_NOT_CONFIGURED', '智能服务配置不完整。');
+          },
         });
       }
       // Keep the legacy lock namespace constant for every graph version of a run.

@@ -4,11 +4,12 @@ import { Pool } from 'pg';
 import { auctionEventRecordSchema, auctionSessionRecordSchema } from '@gard/contracts';
 import { loadRootEnv } from '../config.js';
 import { auctionEvents, auctions } from './schema.js';
-import { demoEvents, demoSessions } from './seeds/catalog.js';
+import { createDemoCatalogue } from './seeds/catalog.js';
 
-function validateCatalogue() {
-  const events = demoEvents.map((row) => auctionEventRecordSchema.parse(row));
-  const sessions = demoSessions.map((row) => auctionSessionRecordSchema.parse(row));
+function validateCatalogue(now: Date) {
+  const catalogue = createDemoCatalogue(now);
+  const events = catalogue.events.map((row) => auctionEventRecordSchema.parse(row));
+  const sessions = catalogue.sessions.map((row) => auctionSessionRecordSchema.parse(row));
   if (
     new Set(events.map((row) => row.id)).size !== events.length ||
     new Set(sessions.map((row) => row.id)).size !== sessions.length
@@ -38,7 +39,7 @@ function validateCatalogue() {
 }
 
 loadRootEnv();
-const { events, sessions } = validateCatalogue();
+const { events, sessions } = validateCatalogue(new Date());
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('Set DATABASE_URL before seeding the catalogue.');
 const pool = new Pool({

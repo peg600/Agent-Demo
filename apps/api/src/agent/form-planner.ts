@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { StructuredModel } from '../adapters/openai.js';
+import type { StructuredModel } from '../adapters/deepseek.js';
 import { taskSchema } from './planner.js';
 import { AgentError, checkAbort } from './errors.js';
 import type { RunInput } from './ports.js';

@@ -13,30 +13,56 @@ class WorkflowRequestError extends Error {
   }
 }
 const terminal = (run: WorkflowRun) => !['queued', 'running'].includes(run.status);
+const terminalEventTypes = ['run.completed', 'run.failed', 'run.cancelled', 'run.waiting_input'];
+const responseWaitMs = 15_000;
 
 export function useWorkflow(options: {
   onUnauthorized(): void;
-  onTerminal(): Promise<void>;
+  onTerminal(): Promise<void | boolean>;
   onRuns?(runs: WorkflowRun[]): Promise<void>;
 }) {
   const run = shallowRef<WorkflowRun | null>(null);
   const runs = shallowRef<WorkflowRun[]>([]);
   const events = shallowRef<RunEvent[]>([]);
   const partialAnswer = ref('');
+  const answerKind = ref<'substantive' | 'no_evidence' | 'feedback'>();
+  const responseWaitExpired = ref(false);
   const loading = ref(false);
+  const checkingFollowUp = ref(false);
   const cancelling = ref(false);
+  const retryingQuestion = ref(false);
   const error = ref('');
   const connection = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected'>(
     'idle',
   );
-  const busy = computed(() => loading.value || !!(run.value && !terminal(run.value)));
+  const active = computed(() => !!(run.value && !terminal(run.value)));
+  const busyForChanges = computed(
+    () => loading.value || checkingFollowUp.value || retryingQuestion.value || active.value,
+  );
+  const busy = computed(
+    () => retryingQuestion.value || (busyForChanges.value && !responseWaitExpired.value),
+  );
+  const canRetryQuestion = computed(
+    () => run.value?.status === 'failed' && run.value.retryableQuestion === true,
+  );
   let generation = 0;
   let lifecycle = new AbortController();
   let conversationId = '';
+  let sourceMessageId: string | undefined;
+  let pendingQuestionRetry: { runId: string; requestId: string; submittedAt: number } | undefined;
   let cursor = 0;
+  let finalAnswerReceived = false;
+  let liveRunId: string | undefined;
+  let localDeadline: number | undefined;
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
 
   function valid(version: number) {
     return version === generation && !lifecycle.signal.aborted;
+  }
+  function clearAnswer() {
+    partialAnswer.value = '';
+    answerKind.value = undefined;
+    finalAnswerReceived = false;
   }
   function reset() {
     generation += 1;
@@ -45,13 +71,39 @@ export function useWorkflow(options: {
     run.value = null;
     runs.value = [];
     events.value = [];
-    partialAnswer.value = '';
+    clearAnswer();
+    responseWaitExpired.value = false;
+    clearTimeout(waitTimer);
+    localDeadline = undefined;
+    liveRunId = undefined;
     loading.value = false;
+    checkingFollowUp.value = false;
     cancelling.value = false;
+    retryingQuestion.value = false;
     error.value = '';
     connection.value = 'idle';
     conversationId = '';
+    sourceMessageId = undefined;
     cursor = 0;
+  }
+  function armResponseWait(current: WorkflowRun | null, waiting: boolean) {
+    clearTimeout(waitTimer);
+    const deadline =
+      localDeadline ??
+      (current?.responseDeadlineAt ? Date.parse(current.responseDeadlineAt) : Infinity);
+    const remaining = waiting ? deadline - Date.now() : Infinity;
+    responseWaitExpired.value = remaining <= 0;
+    if (Number.isFinite(remaining) && remaining > 0)
+      waitTimer = setTimeout(() => (responseWaitExpired.value = true), remaining);
+  }
+  function setRun(current: WorkflowRun) {
+    run.value = current;
+    armResponseWait(
+      current,
+      !terminal(current) ||
+        (!!sourceMessageId && current.userMessageId !== sourceMessageId) ||
+        (current.id === liveRunId && current.status === 'completed' && !partialAnswer.value.trim()),
+    );
   }
   function report(cause: unknown, version: number) {
     if (!valid(version)) return;
@@ -86,13 +138,52 @@ export function useWorkflow(options: {
   }
   async function refreshTerminal(version: number) {
     if (!valid(version)) return;
-    connection.value = 'idle';
-    partialAnswer.value = '';
-    if (run.value)
-      runs.value = [run.value, ...runs.value.filter((item) => item.id !== run.value?.id)];
-    await options.onRuns?.(runs.value);
+    const previous = run.value;
+    let followUp: WorkflowRun | undefined;
+    let refetched = false;
+    if (previous && sourceMessageId && previous.userMessageId !== sourceMessageId) {
+      checkingFollowUp.value = true;
+      try {
+        const result = await json(
+          `/api/conversations/${conversationId}/runs`,
+          workflowRunsResponseSchema,
+          lifecycle.signal,
+        );
+        if (!valid(version)) return;
+        runs.value = result.data;
+        refetched = true;
+        followUp = result.data.find((item) => item.userMessageId === sourceMessageId);
+      } catch (cause) {
+        report(cause, version);
+      }
+    }
     if (!valid(version)) return;
-    await options.onTerminal();
+    connection.value = 'idle';
+    if (
+      previous?.status === 'cancelled' ||
+      (previous?.status === 'failed' && previous.errorCode !== 'RUN_TIMEOUT')
+    )
+      clearAnswer();
+    if (previous && !refetched)
+      runs.value = [previous, ...runs.value.filter((item) => item.id !== previous.id)];
+    if (followUp) {
+      cursor = 0;
+      events.value = [];
+      clearAnswer();
+      setRun(followUp);
+    }
+    try {
+      const persisted = await options.onTerminal();
+      if (!valid(version)) return;
+      if (!followUp) {
+        armResponseWait(previous, false);
+        if (persisted !== false && previous?.errorCode !== 'RUN_TIMEOUT') partialAnswer.value = '';
+      }
+      await options.onRuns?.(runs.value);
+      if (valid(version) && followUp && !terminal(followUp)) void follow(version);
+    } finally {
+      if (valid(version)) checkingFollowUp.value = false;
+    }
   }
   async function delay(ms: number, signal: AbortSignal) {
     if (signal.aborted) return;
@@ -106,7 +197,38 @@ export function useWorkflow(options: {
       signal.addEventListener('abort', done, { once: true });
     });
   }
-  async function consume(id: string, version: number, signal: AbortSignal) {
+  function showEvent(event: RunEvent) {
+    if (event.type === 'run.started') {
+      events.value = [];
+      clearAnswer();
+    }
+    events.value = [...events.value, event].slice(-80);
+    if (event.type === 'answer.preview') {
+      if (finalAnswerReceived) return;
+      partialAnswer.value = event.message ?? '';
+      answerKind.value = 'substantive';
+    } else if (
+      event.type === 'answer.delta' ||
+      event.type === 'answer.no_evidence' ||
+      event.type === 'answer.feedback'
+    ) {
+      finalAnswerReceived = true;
+      partialAnswer.value = event.message ?? '';
+      answerKind.value =
+        event.type === 'answer.no_evidence'
+          ? 'no_evidence'
+          : event.type === 'answer.feedback'
+            ? 'feedback'
+            : 'substantive';
+    }
+  }
+  async function consume(
+    id: string,
+    version: number,
+    signal: AbortSignal,
+    replayThroughSeq: number,
+    includeTerminal = false,
+  ) {
     const connectionController = new AbortController();
     const streamSignal = AbortSignal.any([signal, connectionController.signal]);
     let idleTimer: ReturnType<typeof setTimeout>;
@@ -131,6 +253,7 @@ export function useWorkflow(options: {
       reader = response.body.getReader();
       const decoder = new TextDecoder();
       const parser = createRunEventParser(id, cursor);
+      const replay: RunEvent[] = [];
       while (valid(version)) {
         const result = await reader.read();
         if (result.done) break;
@@ -138,16 +261,28 @@ export function useWorkflow(options: {
         const incoming = parser.push(decoder.decode(result.value, { stream: true }));
         if (!valid(version)) return;
         for (const event of incoming) {
+          const endsAttempt = terminalEventTypes.includes(event.type);
+          // Buffer through the active status snapshot so an older attempt never flashes
+          // on screen while its terminal event is still coming over a separate chunk.
+          if (event.seq <= replayThroughSeq) {
+            const isOldTerminal =
+              endsAttempt && !(includeTerminal && event.seq === replayThroughSeq);
+            if (isOldTerminal || event.type === 'run.started') replay.length = 0;
+            if (!isOldTerminal) replay.push(event);
+            if (isOldTerminal) {
+              events.value = [];
+              clearAnswer();
+            }
+            if (event.seq === replayThroughSeq) {
+              replay.forEach(showEvent);
+              cursor = event.seq;
+              if (includeTerminal) return;
+            }
+            continue;
+          }
           cursor = event.seq;
-          events.value = [...events.value, event].slice(-80);
-          if (event.type === 'answer.delta')
-            partialAnswer.value = (partialAnswer.value + (event.message ?? '')).slice(0, 20000);
-          if (
-            ['run.completed', 'run.failed', 'run.cancelled', 'run.waiting_input'].includes(
-              event.type,
-            )
-          )
-            return;
+          showEvent(event);
+          if (endsAttempt) return;
         }
       }
     } finally {
@@ -155,6 +290,21 @@ export function useWorkflow(options: {
       connectionController.abort();
       await reader?.cancel().catch(() => undefined);
     }
+  }
+  async function finishRun(current: WorkflowRun, version: number, signal: AbortSignal) {
+    if (
+      cursor < current.lastEventSequence &&
+      (current.errorCode === 'RUN_TIMEOUT' ||
+        (current.id === liveRunId && current.status === 'completed'))
+    ) {
+      try {
+        const replaySignal = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+        await consume(current.id, version, replaySignal, current.lastEventSequence, true);
+      } catch (cause) {
+        if (cause instanceof WorkflowRequestError && cause.status === 401) report(cause, version);
+      }
+    }
+    await refreshTerminal(version);
   }
   async function follow(version: number) {
     const id = run.value?.id;
@@ -169,19 +319,19 @@ export function useWorkflow(options: {
       try {
         const status = await json(`/api/runs/${id}`, workflowRunResponseSchema, signal);
         if (!valid(version)) return;
-        run.value = status.data;
+        setRun(status.data);
         if (terminal(status.data)) {
-          await refreshTerminal(version);
+          await finishRun(status.data, version, signal);
           return;
         }
         connection.value = attempt ? 'reconnecting' : 'connecting';
-        await consume(id, version, signal);
+        await consume(id, version, signal, status.data.lastEventSequence);
         if (!valid(version)) return;
         const latest = await json(`/api/runs/${id}`, workflowRunResponseSchema, signal);
         if (!valid(version)) return;
-        run.value = latest.data;
+        setRun(latest.data);
         if (terminal(latest.data)) {
-          await refreshTerminal(version);
+          await finishRun(latest.data, version, signal);
           return;
         }
       } catch (cause) {
@@ -195,12 +345,21 @@ export function useWorkflow(options: {
       error.value ||= '事件连接已断开，请点击重新连接查看最新状态。';
     }
   }
-  async function load(id: string, preferredRunId?: string) {
+  async function load(
+    id: string,
+    preferredRunId?: string,
+    messageId?: string,
+    afterSequence = 0,
+    submittedAt?: number,
+  ) {
     reset();
     conversationId = id;
+    sourceMessageId = messageId;
+    localDeadline = submittedAt === undefined ? undefined : submittedAt + responseWaitMs;
     const version = generation;
     const signal = lifecycle.signal;
     loading.value = true;
+    armResponseWait(null, true);
     try {
       const result = await json(
         `/api/conversations/${id}/runs`,
@@ -209,16 +368,23 @@ export function useWorkflow(options: {
       );
       if (!valid(version)) return;
       runs.value = result.data;
-      run.value =
+      const latestAnswer = result.data.find((item) => item.status !== 'waiting_input');
+      const selected =
         result.data.find((item) => !terminal(item)) ??
+        result.data.find((item) => item.userMessageId === sourceMessageId) ??
         result.data.find((item) => item.id === preferredRunId) ??
+        (latestAnswer?.retryableQuestion ? latestAnswer : undefined) ??
         result.data[0] ??
         null;
-      if (run.value) {
-        if (terminal(run.value)) await refreshTerminal(version);
-        else {
+      if (selected) {
+        setRun(selected);
+        if (selected.id === preferredRunId) cursor = afterSequence;
+        if (terminal(selected)) {
+          loading.value = false;
+          await finishRun(selected, version, signal);
+        } else {
+          void follow(version);
           await options.onRuns?.(runs.value);
-          if (valid(version)) void follow(version);
         }
       }
     } catch (cause) {
@@ -227,9 +393,70 @@ export function useWorkflow(options: {
       if (valid(version)) loading.value = false;
     }
   }
+  function trackAccepted(
+    id: string,
+    runId: string,
+    messageId: string,
+    submittedAt: number,
+    live = true,
+  ) {
+    const knownRuns = runs.value;
+    reset();
+    conversationId = id;
+    sourceMessageId = messageId;
+    localDeadline = submittedAt + responseWaitMs;
+    liveRunId = live ? runId : undefined;
+    runs.value = knownRuns;
+    const submitted = new Date(submittedAt).toISOString();
+    setRun({
+      id: runId,
+      conversationId: id,
+      userMessageId: messageId,
+      status: 'queued',
+      createdAt: submitted,
+      updatedAt: submitted,
+      lastEventSequence: 0,
+      errorCode: null,
+      errorMessage: null,
+      interruptId: null,
+    });
+    void follow(generation);
+  }
   async function reconnect() {
     if (!conversationId) return;
-    await load(conversationId, run.value?.id);
+    if (run.value && !terminal(run.value)) {
+      lifecycle.abort();
+      lifecycle = new AbortController();
+      error.value = '';
+      void follow(++generation);
+      return;
+    }
+    await load(conversationId, run.value?.id, sourceMessageId);
+  }
+  async function retryQuestion() {
+    if (!run.value || !canRetryQuestion.value || busy.value) return;
+    const version = generation;
+    const id = run.value.id;
+    const afterSequence = run.value.lastEventSequence;
+    if (pendingQuestionRetry?.runId !== id)
+      pendingQuestionRetry = { runId: id, requestId: crypto.randomUUID(), submittedAt: Date.now() };
+    const pending = pendingQuestionRetry;
+    retryingQuestion.value = true;
+    error.value = '';
+    try {
+      await json(`/api/runs/${id}/retry-question`, workflowRunResponseSchema, lifecycle.signal, {
+        requestId: pending.requestId,
+      });
+      if (pendingQuestionRetry === pending) pendingQuestionRetry = undefined;
+      if (valid(version))
+        await load(conversationId, id, sourceMessageId, afterSequence, pending.submittedAt);
+    } catch (cause) {
+      if (!valid(version)) return;
+      if (cause instanceof WorkflowRequestError && cause.status === 401) report(cause, version);
+      else error.value = '问答重试请求未完成，可以再次重试或重新连接。';
+    } finally {
+      if (valid(version)) retryingQuestion.value = false;
+    }
   }
   async function cancelRun() {
     if (
@@ -249,7 +476,7 @@ export function useWorkflow(options: {
         {},
       );
       if (!valid(version)) return;
-      run.value = result.data;
+      setRun(result.data);
       error.value = '';
       if (terminal(result.data)) {
         cancelling.value = false;
@@ -269,14 +496,22 @@ export function useWorkflow(options: {
     runs,
     events,
     partialAnswer,
+    answerKind,
+    responseWaitExpired,
     loading,
     cancelling,
+    retryingQuestion,
+    canRetryQuestion,
     error,
     connection,
+    active,
     busy,
+    busyForChanges,
     load,
+    trackAccepted,
     reset,
     reconnect,
     cancelRun,
+    retryQuestion,
   };
 }

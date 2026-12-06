@@ -1,6 +1,6 @@
 import { type AuctionEventRecord, type AuctionSessionRecord } from '@gard/contracts';
 
-// Hand-authored fixtures. None of these dates, counts or venues is a live auction promise.
+// Hand-authored fixtures use fixed dates to describe the offsets within each event.
 // See knowledge/auction-sources.md for the separately recorded public references.
 const provenance = {
   isDemo: true as const,
@@ -9,9 +9,10 @@ const provenance = {
     '演示数据：参考中国嘉德公开拍卖分类；本记录的名称、日期、地点、拍品数均为本地虚构，不代表官网安排。',
 };
 
-export const demoEvents: AuctionEventRecord[] = [
+const eventTemplates: (AuctionEventRecord & { startDayOffset: number })[] = [
   {
     id: 'demo-event-autumn-2026',
+    startDayOffset: -1,
     title: '嘉德秋季雅集 · 演示拍卖会',
     city: '北京',
     venue: '演示艺术中心',
@@ -26,6 +27,7 @@ export const demoEvents: AuctionEventRecord[] = [
   },
   {
     id: 'demo-event-winter-2026',
+    startDayOffset: 7,
     title: '嘉德冬日艺选 · 演示拍卖会',
     city: '上海',
     venue: '演示收藏空间',
@@ -40,6 +42,7 @@ export const demoEvents: AuctionEventRecord[] = [
   },
   {
     id: 'demo-event-summer-2026',
+    startDayOffset: -90,
     title: '嘉德夏日藏趣 · 演示历史拍卖会',
     city: '北京',
     venue: '演示艺术中心',
@@ -53,17 +56,17 @@ export const demoEvents: AuctionEventRecord[] = [
   },
 ];
 
-export const demoSessions: AuctionSessionRecord[] = [
+const sessionTemplates: AuctionSessionRecord[] = [
   {
     id: 'demo-session-autumn-ink',
     eventId: 'demo-event-autumn-2026',
     title: '墨韵清赏——中国书画演示专场',
     category: 'painting',
-    startsAt: '2026-11-26T10:00:00+08:00',
-    endsAt: '2026-11-26T13:00:00+08:00',
+    startsAt: '2026-11-28T10:00:00+08:00',
+    endsAt: '2026-11-28T13:00:00+08:00',
     hall: '演示 A 厅',
     lotCount: 86,
-    description: '模拟书画专场，适合演示已结束拍场的查询；不提供真实拍品与成交价。',
+    description: '模拟书画专场，供演示拍场推荐和咨询预约。不提供真实拍品与成交价。',
     ...provenance,
   },
   {
@@ -199,3 +202,41 @@ export const demoSessions: AuctionSessionRecord[] = [
     ...provenance,
   },
 ];
+
+const millisecondsPerDay = 24 * 60 * 60 * 1000;
+const shanghaiDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function createDemoCatalogue(now: Date) {
+  const today = Date.parse(`${shanghaiDate.format(now)}T00:00:00+08:00`);
+  const eventShifts = new Map<string, number>();
+  const shift = (time: string, milliseconds: number) =>
+    new Date(Date.parse(time) + milliseconds).toISOString();
+
+  const events = eventTemplates.map(({ startDayOffset, ...event }) => {
+    const templateDay = Date.parse(`${event.startsAt.slice(0, 10)}T00:00:00+08:00`);
+    const milliseconds = today + startDayOffset * millisecondsPerDay - templateDay;
+    eventShifts.set(event.id, milliseconds);
+    return {
+      ...event,
+      startsAt: shift(event.startsAt, milliseconds),
+      endsAt: shift(event.endsAt, milliseconds),
+      previewStartsAt: shift(event.previewStartsAt, milliseconds),
+      previewEndsAt: shift(event.previewEndsAt, milliseconds),
+    };
+  });
+  const sessions = sessionTemplates.map((session) => {
+    const milliseconds = eventShifts.get(session.eventId);
+    if (milliseconds === undefined) throw new Error(`Unknown demo event: ${session.eventId}`);
+    return {
+      ...session,
+      startsAt: shift(session.startsAt, milliseconds),
+      endsAt: shift(session.endsAt, milliseconds),
+    };
+  });
+  return { events, sessions };
+}

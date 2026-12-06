@@ -11,7 +11,7 @@ pnpm eval -- --case=knowledge-commission
 pnpm test
 ```
 
-`--validate` 校验数据结构与用例 ID。常规评测需要在根环境配置 `OPENAI_API_KEY`、`OPENAI_CHAT_MODEL` 和对应的模型地址。它运行真实 LangGraph，检索、拍场、表单和检查点使用本地测试数据与内存替身。常规评测产生控制台结果及 `evals/reports/latest.md`、`latest.json` 和带时间戳的 JSON。
+`--validate` 校验数据结构与用例 ID。常规评测需要在根环境配置 `DEEPSEEK_API_KEY`，默认模型为 `deepseek-flash`，可通过 `DEEPSEEK_CHAT_MODEL` 指定。它运行真实 LangGraph，检索、拍场、表单和检查点使用本地测试数据与内存替身。常规评测产生控制台结果及 `evals/reports/latest.md`、`latest.json` 和带时间戳的 JSON。
 
 报告包含每条用例的实际任务、每轮状态、引用文档 ID、内存提交次数和耗时。总体通过率须达到 `EVAL_MIN_PASS_RATE`（默认 0.8），且标记 `critical` 的每条用例都须通过。首次运行真实模型后保存报告作为回归基线。
 

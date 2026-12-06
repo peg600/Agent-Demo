@@ -10,3 +10,19 @@ export const liveHealthSchema = z.object({
 });
 
 export type LiveHealth = z.infer<typeof liveHealthSchema>;
+
+const readinessCheckSchema = z.enum(['ok', 'missing', 'invalid', 'unavailable', 'not_checked']);
+export const readyHealthSchema = z.object({
+  status: z.enum(['ready', 'not_ready']),
+  service: z.literal('gard-api'),
+  checks: z.object({
+    database: readinessCheckSchema,
+    databaseSchema: readinessCheckSchema,
+    checkpointDatabase: readinessCheckSchema,
+    checkpointSchema: readinessCheckSchema,
+    sessionConfig: readinessCheckSchema,
+    modelConfig: readinessCheckSchema,
+  }),
+});
+
+export type ReadyHealth = z.infer<typeof readyHealthSchema>;

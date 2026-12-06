@@ -23,12 +23,8 @@ if (validateOnly) {
 }
 
 loadRootEnv();
-const apiKey = process.env.OPENAI_API_KEY;
-const modelName = process.env.OPENAI_CHAT_MODEL;
-if (!apiKey || !modelName) {
-  console.error(
-    'eval requires OPENAI_API_KEY and OPENAI_CHAT_MODEL; use --validate to lint the dataset only',
-  );
+if (!process.env.DEEPSEEK_API_KEY?.trim()) {
+  console.error('eval requires DEEPSEEK_API_KEY; use --validate to lint the dataset only');
   process.exit(2);
 }
 
@@ -39,10 +35,13 @@ if (!selected.length) {
 }
 
 const { runCase } = await import('./lib/run-case.js');
-const { createStructuredModel } = await import('../src/adapters/openai.js');
+const { createStructuredModel, readModelName } = await import('../src/adapters/deepseek.js');
+const { createKnowledgeReranker } = await import('../src/adapters/tei-reranker.js');
 const { fixtureRetriever } = await import('./lib/fixtures.js');
 type CaseReport = Awaited<ReturnType<typeof runCase>>;
 const model = createStructuredModel();
+const reranker = createKnowledgeReranker();
+const modelName = readModelName(process.env);
 
 const results: CaseReport[] = [];
 const threshold = Number(process.env.EVAL_MIN_PASS_RATE ?? 0.8);
@@ -52,7 +51,12 @@ if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
 }
 
 for (const testCase of selected) {
-  const result = await runCase(testCase, model, fixtureRetriever(testCase.fixtures?.chunks ?? []));
+  const result = await runCase(
+    testCase,
+    model,
+    fixtureRetriever(testCase.fixtures?.chunks ?? []),
+    reranker,
+  );
   results.push(result);
   console.log(
     `${result.ok ? 'PASS' : 'FAIL'}  ${result.id}  ${result.status}  ${result.failures.join('; ')}`,

@@ -1,0 +1,128 @@
+import type { ReadyHealth } from '@gard/contracts';
+import { readModelBaseUrl } from './adapters/deepseek.js';
+import { createLazyPool } from './db/pool.js';
+import { readConversationConfig } from './routes/conversations.js';
+
+// A zero-row read still resolves current columns, tables and read privileges.
+// Independent UNION branches avoid planning joins across unrelated tables.
+const businessSchema = `
+  SELECT m.chat_follow_up, r.checkpoint_id, r.pending_resume, r.response_deadline_at
+  FROM app.messages m
+  CROSS JOIN app.workflow_runs r
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.run_events
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.conversations
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.visitors
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.visitor_sessions
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.form_drafts
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.consultations
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.idempotency_requests
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.auction_events
+  UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.auctions
+  LIMIT 0`;
+const checkpointSchema = `
+  SELECT w.task_path
+  FROM workflow.checkpoint_writes w
+  UNION ALL SELECT NULL FROM workflow.checkpoint_blobs
+  UNION ALL SELECT NULL FROM workflow.checkpoint_migrations
+  UNION ALL SELECT NULL FROM workflow.checkpoints
+  LIMIT 0`;
+
+const probeLimits = {
+  max: 1,
+  connectionTimeoutMillis: 1000,
+  statement_timeout: 800,
+  query_timeout: 1000,
+  idleTimeoutMillis: 5000,
+};
+
+type ProbePool = ReturnType<typeof createLazyPool>;
+type Check = ReadyHealth['checks']['database'];
+
+function schemaMissing(error: unknown) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    ['3F000', '42P01', '42703'].some((code) => code === error.code)
+  );
+}
+
+async function inspectDatabase(
+  configured: string | undefined,
+  pool: ProbePool,
+  sql: string,
+): Promise<{ connection: Check; schema: Check }> {
+  if (!configured?.trim()) return { connection: 'missing', schema: 'not_checked' };
+  let client;
+  try {
+    client = await pool.get().connect();
+  } catch {
+    return { connection: 'unavailable', schema: 'not_checked' };
+  }
+  let discard = false;
+  try {
+    await client.query(sql);
+    return { connection: 'ok', schema: 'ok' };
+  } catch (error) {
+    discard = true;
+    return { connection: 'ok', schema: schemaMissing(error) ? 'missing' : 'unavailable' };
+  } finally {
+    client.release(discard);
+  }
+}
+
+function sessionConfig(env: NodeJS.ProcessEnv): Check {
+  if (!env.SESSION_SECRET?.trim()) return 'missing';
+  try {
+    readConversationConfig(env);
+    return 'ok';
+  } catch {
+    return 'invalid';
+  }
+}
+
+function modelConfig(env: NodeJS.ProcessEnv): Check {
+  if (!env.DEEPSEEK_API_KEY?.trim()) return 'missing';
+  try {
+    readModelBaseUrl(env);
+    return 'ok';
+  } catch {
+    return 'invalid';
+  }
+}
+
+export function createReadiness(
+  env: NodeJS.ProcessEnv = process.env,
+  pools?: {
+    business: ProbePool;
+    checkpoints: ProbePool;
+  },
+) {
+  const business = pools?.business ?? createLazyPool(() => env.DATABASE_URL, probeLimits);
+  const checkpoints =
+    pools?.checkpoints ?? createLazyPool(() => env.CHECKPOINT_DATABASE_URL, probeLimits);
+  return {
+    async check(): Promise<ReadyHealth> {
+      const [db, checkpoint] = await Promise.all([
+        inspectDatabase(env.DATABASE_URL, business, businessSchema),
+        inspectDatabase(env.CHECKPOINT_DATABASE_URL, checkpoints, checkpointSchema),
+      ]);
+      const checks = {
+        database: db.connection,
+        databaseSchema: db.schema,
+        checkpointDatabase: checkpoint.connection,
+        checkpointSchema: checkpoint.schema,
+        sessionConfig: sessionConfig(env),
+        modelConfig: modelConfig(env),
+      };
+      return {
+        status: Object.values(checks).every((check) => check === 'ok') ? 'ready' : 'not_ready',
+        service: 'gard-api',
+        checks,
+      };
+    },
+    async close() {
+      await Promise.all([business.close(), checkpoints.close()]);
+    },
+  };
+}

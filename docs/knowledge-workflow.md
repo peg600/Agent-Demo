@@ -1,41 +1,47 @@
 # 知识库问答与 Agent 工作流
 
-TASK-008 r1 / DEC-009实现M2/M3，TASK-009 r1 / DEC-010扩展M4表单工作流。外部模型、RAGFlow、PostgreSQL和浏览器尚未联调；测试替身不作为真实服务可用证明。
+TASK-008 r1 起实现知识与工具工作流，TASK-009 r1 起支持表单，TASK-015 r1 增加首答优化。真实服务和本地隔离验收分别记录在 [实施结果](result.md)。
 
 ## 已实现的链路
 
-浏览器发送问题 → 同事务保存用户消息及queued运行 → 单进程执行器领取数据库租约 → LangGraph规划 → 校验依赖并按拓扑执行 → RAGFlow检索或本地拍场查询 → 汇总回答 → 同事务保存助手消息、来源及完成事件 → SSE通知前端读取历史。
+浏览器发消息 → 持久化用户消息和运行 → worker 领取租约 → 审核 FAQ、只读短路径或 LangGraph 规划 → 运行工具并保存答案 → SSE 通知前端。知识短路径使用混合检索与 cross-encoder 取证，通过一次有长度和时间上限的 DeepSeek 调用回答。低置信、有预算时最多增加一次 DeepSeek 重排。
 
 qa-v1开放知识问答、拍场查询/推荐和澄清三种任务；新agent-v2增加本地咨询预约，只有用户明确同意和确认后才提交，见 [表单与恢复](conversation-forms.md)。正式竞买登记、支付及未知意图返回能力范围说明。当前按子任务顺序拼接经过校验的回答，不额外让模型改写引用。拍场信息由业务PostgreSQL查询，始终标记虚构演示，不能当成官网实时档期。
 
 前端仍使用 `/chat` 和 `/chat/:id`。页面显示当前运行、任务进度、取消、断线重连、错误及引用。回答正文只做文本展示，来源链接仅允许HTTP(S)。历史消息含持久化sources，刷新后仍可展示；旧存档消息保留原行为。
 
-## 环境准备（本轮未执行）
+## 环境准备
 
 除已有 `DATABASE_URL`、`SESSION_SECRET`、`WEB_ORIGIN` 外，需要：
 
 | 变量 | 用途 |
 | --- | --- |
 | `CHECKPOINT_DATABASE_URL` | LangGraph检查点库连接，可指向同一业务库，使用独立workflow schema |
-| `OPENAI_API_KEY`、`OPENAI_CHAT_MODEL` | 服务端模型调用，要求模型支持JSON Schema结构化输出 |
-| `OPENAI_BASE_URL` | 默认OpenAI API地址，配置项只来自服务端环境 |
+| `DEEPSEEK_API_KEY`、`DEEPSEEK_CHAT_MODEL` | 服务端通过 DeepSeek Responses API 生成结构化输出，默认模型 `deepseek-flash` |
+| `DEEPSEEK_BASE_URL` | 默认 `https://api.deepseek.com`，测试使用本机协议替身 |
 | `RAGFLOW_BASE_URL`、`RAGFLOW_API_KEY` | RAGFlow检索地址与凭据 |
 | `RAGFLOW_DATASET_IDS` | 逗号分隔的知识库ID，最多20个 |
 | `KNOWLEDGE_SOURCES_PATH` | 默认knowledge/sources.local.json，相对仓库根解析 |
-| `RERANK_MODE` | openai（默认）或none；不是RAGFlow原生重排 |
+| `KNOWLEDGE_FAQ_PATH` | 可选。审核 FAQ 的绝对路径或仓库相对路径。留空时关闭直接答复 |
+| `RERANK_MODE` | `cross_encoder`（默认）使用 TEI，且低置信时可用 DeepSeek 重排。`none` 使用原检索顺序。旧值 `model` 和 `openai` 同样选择现有默认策略 |
+| `RERANK_BASE_URL` | TEI 地址，默认 `http://127.0.0.1:8082`。本地服务无模型 API Key |
 | `MAX_TASKS_PER_MESSAGE` | 默认5，上限5 |
 | `MAX_TOOL_CALLS_PER_RUN` | 默认8，上限8，含工具重试及崩溃恢复的保守计费 |
 | `TOOL_TIMEOUT_MS`、`MODEL_TIMEOUT_MS` | 默认15000/60000；上限60000/120000 |
 
-数据库准备后执行 `pnpm db:migrate`；第一次使用检查点时执行 `pnpm db:checkpoints`。前者应用Drizzle业务迁移0000–0003，后者由PostgresSaver初始化workflow schema，二者均写数据库，本轮未运行。正常启动不会自动应用迁移或setup。
+数据库准备后执行 `pnpm db:migrate`。第一次使用检查点时执行 `pnpm db:checkpoints`。前者应用 Drizzle 迁移 0000–0005，后者初始化 `workflow` schema。正常启动时需要已完成迁移和初始化。
 
 将 [演示须知](../knowledge/demo-consultation.md) 上传到RAGFlow并完成解析和Embedding。复制 [来源样例](../knowledge/sources.example.json) 为knowledge/sources.local.json，填实际文档/知识库ID，核对版本及有效期后设approved=true。样例不是官方资料，默认未审核；本地映射文件已被Git忽略。细节见 [知识库接入](../knowledge/README.md)。
 
 完成配置后用 `pnpm dev` 启动。后台调度器由API入口启用；测试构造buildApp默认不启动调度，不会因健康检查偷偷连接服务。配置缺失会产生明确的运行失败或无法确认答案，不自动切换到假回答。
 
+## 审核 FAQ
+
+FAQ 文件的顶层是 `entries` 数组。每项提供 `questions`（独立且精确的问法）、`answer`（直接答复）、可选的 `details`（补充段）、`approved`、`effectiveAt`、`expiresAt` 和 `source`。`source` 包含 `id`、`documentId`、`title`、`version`、`excerpt` 和 `url`（HTTP(S) 或 `null`）。时间使用带时区的 ISO 8601。仅一条已批准且在有效期内的精确匹配时采用。业务审核后配置此文件。 [虚构测试示例](../tests/e2e/support/reviewed-faq.json)
+
 ## 接口与事件
 
-新消息 `POST /api/conversations/:id/messages` 返回202、processing=queued和runId；同clientMessageId/同内容重试返回200及同一runId。旧存档消息重试仍返回not_configured，不自动花费模型调用。当前会话已有queued/running任务时，新消息返回409，用户可以等待或取消。
+普通消息通过 `POST /api/conversations/:id/messages` 排队。已有待填表单时，入口也可恢复该 run，或将含糊输入记录为 `clarified` 并在聊天中追问。同一 `clientMessageId` 与同正文重发时复用首次接受的动作。混合消息先续填，再创建后续只读问答。当前会话有活动 run 时，新消息返回 409。
 
 | 接口 | 行为 |
 | --- | --- |
@@ -44,15 +50,13 @@ qa-v1开放知识问答、拍场查询/推荐和澄清三种任务；新agent-v2
 | `GET /api/runs/:id/events?after=N` | SSE，支持Last-Event-ID（优先于query），按序号补发 |
 | `POST /api/runs/:id/cancel` | JSON空对象，要求同源Origin，取消幂等 |
 
-SSE统一 `event: run-event`，`id`为事件序号，data为共享RunEvent结构。包含run.started、plan.ready、task.started/completed、answer.delta、source及终态事件。每次批量读取重新检查身份；约15秒发送心跳。连接断开不取消后台运行。前端按序号去重、45秒空闲超时、最多5次退避重连，之后提供手动重连。
-
-answer.delta是完整答案验证后保存的交付事件，**不是模型逐token流**。助手消息、答案事件、来源事件和run.completed在同一业务事务提交，避免崩溃后重复展示半份答案。执行进度会先于最终答案出现。
+SSE 统一使用 `event: run-event` 和持久化事件序号。审核 FAQ 含补充段时，`answer.preview` 携带直接答复。最终文本事件包括 `answer.delta`（实质答复）、`answer.no_evidence`（证据不足）和 `answer.feedback`（澄清或服务反馈），与助手消息、来源及 `run.completed` 同事务提交。前端按序号重放和去重，以最终全文替换首段。每次批量读取重新检查身份，连接断开后可重连。`responseDeadlineAt` 是本轮答复截止时间，混合消息的独立问答继承该时限。
 
 ## 一致性和恢复
 
 app.workflow_runs与app.run_events由Drizzle管理；messages增加run_id和sources。用户消息和运行同事务创建；每会话最多一个活动运行；最终助手消息按run唯一。访客归属在所有公开运行、事件和取消接口核验，不接受客户端owner字段。
 
-执行器每秒扫描，以120秒租约领取任务，每20秒续租，总处理时限270秒；每次领取有新的租约令牌，最多3次崩溃接管。所有事件与终态写入核对令牌、状态、租约有效期。取消先持久化终态，后台最迟在续租或下一次事件写入时发现失效并中止；取消不能撤回已发出的模型请求或费用。
+执行器每秒检查队列和已到期工作，以 20 秒租约领取，每 4 秒续期，最多领取 3 次。答复预算从 API 进入时起算，包含排队，15 秒内没有结果时结束页面等待。过期只读运行进入 `RUN_TIMEOUT`，晚到结果受状态和令牌隔离。已接受的表单恢复有独立的写入核对与恢复时限，页面按实际保存状态展示。旧行缺少答复截止时间时保持兼容。
 
 LangGraph以runId作为thread_id，通过PostgresSaver保存规划、工具预算和结果。新任务使用agent-v2，旧qa-v1使用原图恢复。执行器接管过期任务后读取检查点；已完成的图直接复用最终结果，未完成节点继续执行。恢复pending工具节点先增加预算，再允许重放。读操作可能重复，但不会重复保存助手消息。恢复次数、图版本不匹配或预算耗尽会安全失败，不无限重试。表单暂停和版本绑定续填详见表单文档。
 
@@ -60,7 +64,7 @@ LangGraph以runId作为thread_id，通过PostgresSaver保存规划、工具预�
 
 ## 检索与模型边界
 
-RAGFlow检索校验HTTP状态、业务code及返回结构；最多10个片段，只接受来源清单内已审核、生效且未过期、dataset/document匹配的内容，低相似度和空内容排除。模型重排只允许候选ID并去重取最多5个，重排失效回退原候选顺序；无相关证据返回无法确认。
+RAGFlow 的混合检索先验证审核清单和有效期，最多 10 个候选。TEI 对候选统一评分，预算 600 毫秒。首名分数低于 `0.50`，或首名低于 `0.75` 且与另一文档的最高分相差不到 `0.08`，视为低置信。分数只是模型归一化值，阈值需要按客服问答集校准。DeepSeek 仅在低置信且余量足够时重排一次，预算 1.5 秒，保留 4 秒给最终回答。TEI 超时、协议异常或预算不足采用原召回顺序。DeepSeek 超时或给出未知 ID 时保留 cross-encoder 排序，有效空列表返回证据不足。最多 5 个片段可用于生成和引用。 [TEI 重排协议](https://huggingface.co/docs/text-embeddings-inference/quick_tour#re-rankers)
 
 回答采用结构化answer和citationIds。未知或缺失引用不作为有效知识答案发布；来源字段由清单与实际检索片段生成，模型不能生成任意来源。系统提示将用户历史、检索内容和依赖结果标为不可信数据；工具参数经过程序校验，不执行任意SQL、URL或脚本。引用存在不等于语义完全正确，后续仍须人工评估证据是否支持每项回答。
 
@@ -68,8 +72,6 @@ RAGFlow检索校验HTTP状态、业务code及返回结构；最多10个片段，
 
 ## 待联调与后续阶段
 
-需要真实验证迁移、检查点setup、RAGFlow返回兼容性、OpenAI结构化输出、召回/重排质量、租约并发、进程重启、SSE断线、两访客隔离和浏览器展示。当前测试覆盖真实LangGraph配内存检查点及模拟服务/数据库协议，不等同于真实PostgreSQL事务验收。
+上线前以真实 DeepSeek、RAGFlow、审核知识及目标并发测量首答 P95、答复覆盖率和每条引用的证据支持度。隔离验收与尚未验证的项目见 [实施结果](result.md)。
 
-表单interrupt/resume与咨询提交已在TASK-009实现代码；Langfuse追踪、正式账号登录或生产部署仍待后续实施。
-
-实现参考：[Fastify Reply](https://fastify.dev/docs/latest/Reference/Reply/)、[Fastify关闭生命周期](https://fastify.dev/docs/latest/Reference/Lifecycle/)、[LangGraph持久化](https://docs.langchain.com/oss/javascript/langgraph/persistence)、[RAGFlow检索接口](https://ragflow.io/docs/http_api_reference)。OpenAI调用按已安装SDK声明实现。
+实现参考 [Fastify Reply](https://fastify.dev/docs/latest/Reference/Reply/)、[Fastify 关闭生命周期](https://fastify.dev/docs/latest/Reference/Lifecycle/)、[LangGraph 持久化](https://docs.langchain.com/oss/javascript/langgraph/persistence)、[RAGFlow 检索接口](https://ragflow.io/docs/v1.0.0/http_api_reference) 和 [DeepSeek Responses API](https://api-docs.deepseek.com/api/create-response/)。

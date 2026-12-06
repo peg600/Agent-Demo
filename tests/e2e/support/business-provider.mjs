@@ -1,0 +1,207 @@
+import { createServer } from 'node:http';
+
+export const fixtureDeepSeekKey = 'e2e-deepseek-fixture-key';
+export const fixtureRagflowKey = 'e2e-ragflow-fixture-key';
+export const fixtureModel = 'deepseek-flash';
+const slowQuestion = '请对比线上线下参拍手续，并解释异地买家的提货安排';
+
+const emptyFields = { name: null, contact: null, auctionSessionId: null, question: null };
+const depositQuestion = '保证金什么时候退？';
+const depositAnswer = '演示保证金将在拍卖会结束后七个工作日内退还。';
+const depositChunk = 'e2e-deposit-chunk';
+const previewQuestion = '拍卖预展是什么？';
+const previewAnswer = '演示预展是正式开拍前供访客现场查看拍品的活动。';
+const previewChunk = 'e2e-preview-chunk';
+const catalogueQuestion = '请推荐北京的书画拍场';
+const contactUpdate = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
+
+function plan(type, question, argumentsPatch = {}) {
+  return {
+    tasks: [
+      {
+        taskId: 'fixture',
+        type,
+        question,
+        dependsOn: [],
+        arguments: {
+          q: null,
+          city: null,
+          category: null,
+          status: null,
+          dateFrom: null,
+          dateTo: null,
+          recommend: false,
+          ...argumentsPatch,
+        },
+      },
+    ],
+  };
+}
+
+function structuredOutput(name, input) {
+  switch (name) {
+    case 'customer_plan_v2':
+      if (input.question === '我想预约参拍咨询') return plan('consultation', input.question);
+      return undefined;
+    case 'consultation_fields':
+      return emptyFields;
+    case 'consultation_message_route':
+      if (input.text === `我的电话是12345。${catalogueQuestion}`)
+        return { intent: 'mixed', fields: { contact: '12345' }, question: catalogueQuestion };
+      if (input.text === `我叫演示访客。${depositQuestion}`)
+        return {
+          intent: 'mixed',
+          fields: { ...emptyFields, name: '演示访客' },
+          question: depositQuestion,
+        };
+      if (input.text === contactUpdate)
+        return {
+          intent: 'update',
+          fields: {
+            ...emptyFields,
+            contact: 'visitor@example.test',
+            question: '如何参加本地演示拍卖？',
+          },
+          question: null,
+        };
+      if (input.text === catalogueQuestion)
+        return { intent: 'ask', fields: emptyFields, question: catalogueQuestion };
+      return undefined;
+    case 'customer_plan':
+      if (input.question === depositQuestion) return plan('knowledge', input.question);
+      if (input.question === catalogueQuestion)
+        return plan('auction', input.question, {
+          city: '北京',
+          category: 'painting',
+          recommend: true,
+        });
+      return undefined;
+    case 'grounded_answer':
+      if (input.question === depositQuestion && input.evidence?.[0]?.id === depositChunk)
+        return { answer: depositAnswer, citationIds: [depositChunk] };
+      return undefined;
+    case 'knowledge_ranking':
+      if (input.question === previewQuestion && input.candidates?.[0]?.id === depositChunk)
+        return { ids: [previewChunk] };
+      return undefined;
+    case 'grounded_answer_fast':
+      if (
+        input.question === previewQuestion &&
+        input.evidence?.length === 1 &&
+        input.evidence[0].id === previewChunk
+      )
+        return { answer: previewAnswer, citationIds: [previewChunk] };
+      return undefined;
+    default:
+      return undefined;
+  }
+}
+
+export function createBusinessProvider() {
+  let retrievalAvailable = false;
+  return createServer(async (request, response) => {
+    const json = (status, payload) => {
+      response.writeHead(status, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(payload));
+    };
+    try {
+      if (request.method !== 'POST') return json(404, {});
+      if (request.url === '/_e2e/allow-retrieval' || request.url === '/_e2e/block-retrieval') {
+        retrievalAvailable = request.url === '/_e2e/allow-retrieval';
+        return json(200, { retrievalAvailable });
+      }
+      const key = {
+        '/responses': fixtureDeepSeekKey,
+        '/api/v1/retrieval': fixtureRagflowKey,
+      }[request.url];
+      const rerank = request.url === '/rerank';
+      if (!key && !rerank) return json(404, {});
+      if (key && request.headers.authorization !== `Bearer ${key}`) return json(401, {});
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (rerank) {
+        if (body.raw_scores !== false || body.texts?.length !== 2) return json(400, {});
+        if (body.query === previewQuestion && body.texts[0] === depositAnswer)
+          return json(200, [
+            { index: 0, score: 0.6 },
+            { index: 1, score: 0.55 },
+          ]);
+        if (body.query === depositQuestion && body.texts[0] === previewAnswer)
+          return json(200, [
+            { index: 1, score: 0.93 },
+            { index: 0, score: 0.12 },
+          ]);
+        return json(400, {});
+      }
+      if (request.url === '/api/v1/retrieval') {
+        if (body.dataset_ids?.[0] !== 'e2e-deposit-dataset') return json(400, {});
+        if (body.question === '拍卖图录是什么？')
+          return json(200, { code: 0, data: { chunks: [] } });
+        if (![depositQuestion, previewQuestion].includes(body.question)) return json(400, {});
+        if (body.question === depositQuestion && !retrievalAvailable) return json(503, {});
+        const deposit = {
+          id: depositChunk,
+          document_id: 'e2e-deposit-document',
+          content: depositAnswer,
+        };
+        const preview = {
+          id: previewChunk,
+          document_id: 'e2e-preview-document',
+          content: previewAnswer,
+        };
+        const candidates =
+          body.question === depositQuestion ? [preview, deposit] : [deposit, preview];
+        return json(200, {
+          code: 0,
+          data: {
+            chunks: candidates.map((candidate) => ({
+              ...candidate,
+              dataset_id: 'e2e-deposit-dataset',
+              similarity: 0.8,
+            })),
+          },
+        });
+      }
+      const format = body.text?.format;
+      if (
+        body.model !== fixtureModel ||
+        typeof body.instructions !== 'string' ||
+        !body.instructions.trim() ||
+        typeof body.input !== 'string' ||
+        format?.type !== 'json_schema' ||
+        typeof format.schema !== 'object' ||
+        format.schema === null ||
+        body.reasoning?.effort !== 'none' ||
+        !Number.isInteger(body.max_output_tokens) ||
+        body.max_output_tokens < 1
+      )
+        return json(400, {});
+      const input = JSON.parse(body.input);
+      if (format.name === 'customer_plan_v2' && input.question === slowQuestion) return;
+      const output = structuredOutput(format.name, input);
+      if (output === undefined) {
+        console.error('Unexpected structured model request in business test fixture.');
+        return json(400, {});
+      }
+      return json(200, {
+        id: 'resp_e2e_fixture',
+        object: 'response',
+        status: 'completed',
+        model: fixtureModel,
+        output: [
+          {
+            id: 'msg_e2e_fixture',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: JSON.stringify(output), annotations: [] }],
+          },
+        ],
+        usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+      });
+    } catch {
+      return json(400, {});
+    }
+  });
+}

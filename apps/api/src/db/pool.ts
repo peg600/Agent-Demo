@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 
 export class CatalogueUnavailableError extends Error {
   constructor() {
@@ -7,7 +7,13 @@ export class CatalogueUnavailableError extends Error {
 }
 
 // Construction is lazy: /health/live remains usable before database setup.
-export function createLazyPool(getUrl: () => string | undefined = () => process.env.DATABASE_URL) {
+export function createLazyPool(
+  getUrl: () => string | undefined = () => process.env.DATABASE_URL,
+  limits?: Pick<
+    PoolConfig,
+    'max' | 'connectionTimeoutMillis' | 'idleTimeoutMillis' | 'statement_timeout' | 'query_timeout'
+  >,
+) {
   let pool: Pool | undefined;
   return {
     get() {
@@ -21,6 +27,7 @@ export function createLazyPool(getUrl: () => string | undefined = () => process.
           idleTimeoutMillis: 30000,
           statement_timeout: 5000,
           query_timeout: 6000,
+          ...limits,
         });
         // Handle errors from idle clients; failed requests are reported by the route.
         pool.on('error', () => {});

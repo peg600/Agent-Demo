@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const knowledgeUnavailableAnswer =
+  '当前知识库中没有找到足够且有效的资料，暂时无法确认。请补充具体问题，或以官方最新说明为准。';
+
 export const answerSourceSchema = z.object({
   id: z.string().min(1).max(200),
   documentId: z.string().min(1).max(200),
@@ -23,18 +26,23 @@ export const workflowRunSchema = z.object({
   status: runStatusSchema,
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
+  responseDeadlineAt: z.iso.datetime({ offset: true }).nullable().optional(),
   errorCode: z.string().nullable(),
   errorMessage: z.string().nullable(),
   lastEventSequence: z.number().int().nonnegative(),
   interruptId: z.string().nullable().default(null),
   formDraftId: z.uuid().nullable().optional(),
+  retryableQuestion: z.boolean().optional(),
 });
 export const runEventTypeSchema = z.enum([
   'run.started',
   'plan.ready',
   'task.started',
   'task.completed',
+  'answer.preview',
   'answer.delta',
+  'answer.no_evidence',
+  'answer.feedback',
   'source',
   'run.completed',
   'run.failed',

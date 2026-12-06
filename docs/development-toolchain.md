@@ -37,19 +37,45 @@ pnpm format:check
 pnpm test:e2e
 ```
 
-`pnpm check` 顺序运行依赖导入、lint、类型检查、单元测试和生产构建。`deps:check` 仅加载 SDK，不连接数据库、RAGFlow、Langfuse 或 OpenAI。
+`pnpm check` 顺序运行依赖导入、lint、类型检查、单元测试和生产构建。`deps:check` 仅加载 SDK，无需数据库、RAGFlow、Langfuse 或 DeepSeek 服务。
 
-Playwright 使用 Chromium，在独立的 3101/5174 端口启动测试服务，不复用平时的开发服务。新机器首次运行浏览器测试前执行 `pnpm exec playwright install chromium`。这些测试只验证基础环境和断线重试，不代表客服业务已经验收。
+Playwright 使用 Chromium，在独立的 3101/5174 端口启动测试服务。新机器首次运行浏览器测试前执行 `pnpm exec playwright install chromium`。默认运行启动与代理冒烟检查。配置下述隔离数据库后，同一命令会再运行完整的单聊天框业务用例。
+
+### 业务端到端验收
+
+从仓库根目录在 PowerShell 执行。验收工具接受本机空的 `gard_e2e_` 数据库。它应用迁移、初始化真实 PostgreSQL 检查点、播种并启动 API。模型和检索通过 3102 上的可控测试服务响应。用例覆盖表单续填、发送丢失后重发、后续问答失败与恢复、真实拍场推荐和重复确认回执。
+
+```powershell
+$testName = 'gard-e2e-' + (Get-Random)
+$pgImage = (Get-Content -Raw infra/upstream-versions.json | ConvertFrom-Json).businessPostgres
+docker run --rm --detach --name $testName --publish 127.0.0.1:55433:5432 --env POSTGRES_USER=gard_e2e --env POSTGRES_PASSWORD=fixture-only --env POSTGRES_DB=gard_e2e_chat $pgImage
+if ($LASTEXITCODE -ne 0) { throw '无法启动验收数据库容器' }
+try {
+  $dbReady = $false
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    docker exec $testName pg_isready --quiet --host 127.0.0.1 --username gard_e2e --dbname gard_e2e_chat
+    if ($LASTEXITCODE -eq 0) { $dbReady = $true; break }
+    Start-Sleep -Seconds 1
+  }
+  if (!$dbReady) { throw '验收数据库未能就绪' }
+  $env:GARD_E2E_DATABASE_URL = 'postgresql://gard_e2e:fixture-only@127.0.0.1:55433/gard_e2e_chat'
+  pnpm test:e2e
+  if ($LASTEXITCODE -ne 0) { throw '业务验收失败' }
+} finally {
+  Remove-Item Env:GARD_E2E_DATABASE_URL -ErrorAction SilentlyContinue
+  docker stop $testName
+}
+```
 
 生产构建输出在各包的 dist 下；API 可以用 `pnpm --filter @gard/api start` 启动。Web 的 `preview` 仅用于检查静态构建，不提供开发代理；完整生产前后端代理将在容器部署阶段配置。
 
 ## 环境变量和数据
 
-API 从仓库根 `.env` 读取配置，与执行命令时的工作目录无关。现有进程环境优先，测试端口不会被 `.env` 覆盖。基础 API 即使没有 OpenAI Key 或数据库连接也可启动，只代表进程存活，不代表下游依赖就绪；尚未实现 `/health/ready`。
+API 从仓库根 `.env` 读取配置，与执行命令时的工作目录无关。现有进程环境优先。`/health/live` 检查进程。`/health/ready` 检查业务数据库和关键字段、检查点数据库和表、会话设置以及模型配置。全部就绪返回 200，任一检查失败返回 503 并给出对应状态。模型检查仅校验配置，真实模型配额、RAGFlow 和 Langfuse 的连通性另行验证。
 
 API 监听限制为loopback；当前只有本地匿名cookie归属校验，没有正式账号认证。Vite仅读取API_HOST/API_PORT/WEB_PORT配置代理，不向浏览器注入服务端API Key。写入要求WEB_ORIGIN与浏览器源一致，SESSION_SECRET至少32字符。API正常启动会启用后台运行扫描；仅领取到任务才执行模型和知识检索，buildApp测试默认禁用执行器。
 
-Drizzle已定义目录、访客/会话/消息、工作流运行/事件表并生成迁移。`pnpm db:generate`生成后续迁移，`pnpm db:migrate`应用业务迁移，`pnpm db:seed`导入演示目录，`pnpm db:checkpoints`初始化PostgresSaver的workflow schema；后三条会写数据库，均尚未执行。健康页为 `/setup`，目录与 `/chat` 需要数据库，智能回复另需模型/知识库配置。
+Drizzle 管理目录、访客、会话、消息和工作流数据。`pnpm db:generate` 生成迁移，`pnpm db:migrate` 应用业务迁移，`pnpm db:seed` 按播种当天的北京时间导入演示目录，`pnpm db:checkpoints` 初始化 PostgresSaver 的 workflow schema。后面三条命令会写入指定的数据库。
 
 ## 安装行为
 

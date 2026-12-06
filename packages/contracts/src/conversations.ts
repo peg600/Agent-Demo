@@ -68,7 +68,7 @@ export const messageListResponseSchema = z.object({
 export const sendMessageResponseSchema = z.object({
   data: conversationMessageSchema,
   duplicate: z.boolean(),
-  processing: z.enum(['not_configured', 'queued']),
+  processing: z.enum(['not_configured', 'queued', 'clarified']),
   runId: z.uuid().nullable().default(null),
 });
 export type Conversation = z.infer<typeof conversationSchema>;

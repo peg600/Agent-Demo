@@ -19,16 +19,37 @@ export type RunInput = {
   input: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   graphVersion?: 'qa-v1' | 'agent-v2';
+  checkpointId?: string;
+  chatFollowUp?: boolean;
   resume?: ResumeFormInput | null;
 };
-export type ClaimedRun = RunInput & { leaseToken: string; attempt: number };
+export const responseBudgetMs = 15_000;
+export const responseDeadline = (now: Date) => new Date(now.getTime() + responseBudgetMs);
+
+export type ClaimedRun = RunInput & {
+  leaseToken: string;
+  attempt: number;
+  responseDeadlineAt?: Date;
+};
 export type AgentEvent = {
   type: RunEventType;
   message: string | null;
   taskId: string | null;
   taskType?: FormTask['type'];
 };
-export type AgentAnswer = { answer: string; sources: AnswerSource[] };
+export type AgentAnswer = {
+  answer: string;
+  sources: AnswerSource[];
+  feedback?: 'no_evidence' | 'feedback';
+};
+export function combinedFeedback(results: AgentAnswer[]): Pick<AgentAnswer, 'feedback'> {
+  if (!results.length || results.some((result) => !result.feedback)) return {};
+  return {
+    feedback: results.every((result) => result.feedback === 'no_evidence')
+      ? 'no_evidence'
+      : 'feedback',
+  };
+}
 export type AgentWaiting = {
   waiting: {
     interruptId: string;
@@ -64,7 +85,12 @@ export interface FormRepository {
 export interface AgentEngine {
   execute(
     input: RunInput,
-    options: { signal: AbortSignal; emit(event: AgentEvent): Promise<void>; forms?: FormRuntime },
+    options: {
+      signal: AbortSignal;
+      emit(event: AgentEvent): Promise<void>;
+      forms?: FormRuntime;
+      responseDeadlineAt?: number;
+    },
   ): Promise<AgentAnswer | AgentWaiting>;
   close(): Promise<void>;
 }
@@ -78,7 +104,9 @@ export interface WorkflowRepository {
     now: Date,
   ): Promise<{ data: RunEvent[]; run: WorkflowRun }>;
   cancel(digest: string, id: string, now: Date): Promise<WorkflowRun>;
+  retryQuestion?(digest: string, id: string, requestId: string, now: Date): Promise<WorkflowRun>;
   claim(now: Date, leaseSeconds: number): Promise<ClaimedRun | null>;
+  expireResponses?(now: Date): Promise<void>;
   heartbeat(id: string, token: string, now: Date, leaseSeconds: number): Promise<boolean>;
   append(id: string, token: string, event: AgentEvent, now: Date): Promise<boolean>;
   complete(id: string, token: string, answer: AgentAnswer, now: Date): Promise<boolean>;

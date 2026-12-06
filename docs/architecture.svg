@@ -59,7 +59,7 @@
 
   <!-- openai -->
   <rect x="820" y="250" width="230" height="58" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>
-  <text x="935" y="275" font-size="13" font-weight="600" text-anchor="middle" fill="#2f2a26">OpenAI API</text>
+  <text x="935" y="275" font-size="13" font-weight="600" text-anchor="middle" fill="#2f2a26">DeepSeek API</text>
   <text x="935" y="295" font-size="11" text-anchor="middle" fill="#7a6f66">结构化输出 / 应用层重排</text>
 
   <!-- ragflow -->

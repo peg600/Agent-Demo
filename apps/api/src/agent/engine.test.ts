@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { createCheckpointedEngine } from './engine.js';
 import { orderedTasks, planTasks, type AgentTask } from './planner.js';
 import { AgentError, bounded } from './errors.js';
-import type { StructuredModel } from '../adapters/openai.js';
+import type { StructuredModel } from '../adapters/deepseek.js';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
 import type { KnowledgeRetriever, KnowledgeChunk } from '../adapters/ragflow.js';
+import type { KnowledgeReranker } from '../adapters/tei-reranker.js';
 import type { AgentEvent, RunInput } from './ports.js';
 
 const input: RunInput = {
@@ -72,6 +73,159 @@ function fixture(
 }
 
 describe('LangGraph plan and checkpointed execution (no services)', () => {
+  it('publishes only the reviewed direct FAQ answer before its reviewed details and citations', async () => {
+    const { id, documentId, title, url, version, excerpt } = chunk;
+    const source = { id, documentId, title, url, version, excerpt };
+    const answer = '打开本地目录可浏览图录。';
+    const details = '可以按类别筛选。';
+    const generate = vi.fn(async () => {
+      throw new Error('FAQ should bypass the model');
+    });
+    const retrieve = vi.fn(async () => {
+      throw new Error('FAQ should bypass retrieval');
+    });
+    const engine = createCheckpointedEngine({
+      model: { generate },
+      retriever: { retrieve },
+      auctions: {} as AuctionRepository,
+      checkpointer: new MemorySaver(),
+      findReviewedFaq: async () => ({ answer, details, source }),
+    });
+    const emit = vi.fn(async () => {});
+    const result = await engine.execute(
+      { ...input, graphVersion: 'agent-v2', input: '哪里可以查看图录？' },
+      { signal: signal(), emit },
+    );
+    expect(emit.mock.calls).toEqual([
+      [expect.objectContaining({ type: 'task.started', taskType: 'knowledge' })],
+      [{ type: 'answer.preview', message: answer, taskId: null }],
+      [expect.objectContaining({ type: 'task.completed' })],
+    ]);
+    expect(result).toEqual({ answer: `${answer}\n\n${details}`, sources: [source] });
+    expect(generate).not.toHaveBeenCalled();
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('uses cross-encoder reranking but bypasses the planner and LLM rerank for a confident fast answer', async () => {
+    const structured = model([]);
+    const generate = vi.spyOn(structured, 'generate');
+    const retrieve = vi.fn(async () => [chunk]);
+    const rank = vi.fn<KnowledgeReranker['rank']>(async () => [{ index: 0, score: 0.95 }]);
+    const emit = vi.fn(async () => {});
+    const engine = createCheckpointedEngine({
+      model: structured,
+      retriever: { retrieve },
+      auctions: {} as AuctionRepository,
+      checkpointer: new MemorySaver(),
+      reranker: { rank },
+    });
+    const result = await engine.execute(
+      { ...input, graphVersion: 'agent-v2', input: '哪里可以查看图录？' },
+      { signal: signal(), emit },
+    );
+    expect(result).toMatchObject({ answer: '演示回答', sources: [{ id: 'chunk' }] });
+    expect(retrieve).toHaveBeenCalledOnce();
+    expect(rank).toHaveBeenCalledOnce();
+    expect(generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer_fast']);
+    expect(emit.mock.calls).toEqual([
+      [expect.objectContaining({ type: 'task.started', taskType: 'knowledge' })],
+      [expect.objectContaining({ type: 'task.completed' })],
+    ]);
+  });
+
+  it('does not publish uncited or raw retrieval text when the fast generator fails', async () => {
+    const generate = vi.fn(async () => {
+      throw new AgentError('MODEL_UNAVAILABLE', 'offline');
+    });
+    const emit = vi.fn<(event: AgentEvent) => Promise<void>>(async () => {});
+    const engine = createCheckpointedEngine({
+      model: { generate },
+      retriever: { retrieve: async () => [chunk] },
+      auctions: {} as AuctionRepository,
+      checkpointer: new MemorySaver(),
+    });
+    const result = await engine.execute(
+      { ...input, input: '什么是拍卖预展' },
+      { signal: signal(), emit },
+    );
+    expect(result).toEqual({
+      answer: '本次知识查询暂不可用，请稍后重试。',
+      sources: [],
+      feedback: 'feedback',
+    });
+    expect(generate).toHaveBeenCalledOnce();
+    expect(emit.mock.calls.map(([event]) => event)).not.toContainEqual(
+      expect.objectContaining({ type: 'answer.preview' }),
+    );
+  });
+
+  it('keeps a completed graph checkpoint when a question now has a reviewed answer', async () => {
+    const emit = async () => {};
+    const structured = model([task('one')]);
+    const generate = vi.spyOn(structured, 'generate');
+    const rank = vi.fn<KnowledgeReranker['rank']>(async () => [{ index: 0, score: 0.95 }]);
+    const deps = {
+      model: structured,
+      retriever: { retrieve: async () => [chunk] },
+      auctions: {} as AuctionRepository,
+      checkpointer: new MemorySaver(),
+      reranker: { rank },
+    };
+    const completed = await createCheckpointedEngine(deps).execute(input, {
+      signal: signal(),
+      emit,
+    });
+    const engine = createCheckpointedEngine({
+      ...deps,
+      findReviewedFaq: async () => ({ answer: 'new answer', source: chunk }),
+    });
+    await expect(engine.execute(input, { signal: signal(), emit })).resolves.toEqual(completed);
+    expect(rank).toHaveBeenCalledOnce();
+    expect(generate.mock.calls.map(([name]) => name)).toEqual(['customer_plan', 'grounded_answer']);
+  });
+
+  it('directly queries the nearest catalogue sessions with all explicit filters preserved', async () => {
+    const generate = vi.fn(async () => {
+      throw new Error('catalogue should bypass the model');
+    });
+    const retrieve = vi.fn(async () => []);
+    const recommendations = vi.fn<AuctionRepository['recommendations']>(async () => []);
+    const emit = vi.fn(async () => {});
+    const engine = createCheckpointedEngine({
+      model: { generate },
+      retriever: { retrieve },
+      auctions: {
+        recommendations,
+        listEvents: vi.fn(),
+        eventDetail: vi.fn(),
+        listSessions: vi.fn(),
+        sessionDetail: vi.fn(),
+        close: vi.fn(),
+      },
+      checkpointer: new MemorySaver(),
+    });
+    for (const question of ['最近有什么拍场？', '请推荐北京的书画拍场']) {
+      await expect(
+        engine.execute(
+          { ...input, runId: question, graphVersion: 'agent-v2', input: question },
+          { signal: signal(), emit },
+        ),
+      ).resolves.toMatchObject({
+        answer: expect.stringContaining('没有符合条件的拍场'),
+        sources: [],
+      });
+    }
+    expect(recommendations.mock.calls.map(([query]) => query)).toEqual([
+      { limit: 5 },
+      { city: '北京', category: 'painting', limit: 5 },
+    ]);
+    expect(emit.mock.calls).toContainEqual([
+      expect.objectContaining({ type: 'task.started', taskType: 'auction' }),
+    ]);
+    expect(generate).not.toHaveBeenCalled();
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
   it('orders dependencies and rejects duplicate, missing, cyclic, oversize and invalid dates', () => {
     expect(
       orderedTasks({ tasks: [task('two', ['one']), task('one')] }).map((t) => t.taskId),
@@ -122,6 +276,29 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
     if ('waiting' in answer) throw new Error('qa-v1 must not pause for forms');
     expect(answer.answer).toContain('second');
     expect(retriever.retrieve.mock.calls.map((call) => call[0])).toEqual(['first', 'second']);
+  });
+  it('starts a retried chat question at a fresh checkpoint under the same public run', async () => {
+    let available = false;
+    const { engine, retriever } = fixture([task('one'), task('two', ['one'])], async (question) => {
+      if (question === 'two' && !available)
+        throw new AgentError('RETRIEVAL_UNAVAILABLE', 'offline');
+      return [chunk];
+    });
+    const followUp = { ...input, chatFollowUp: true };
+    const emit = vi.fn(async () => {});
+    await expect(engine.execute(followUp, { signal: signal(), emit })).rejects.toMatchObject({
+      code: 'CHAT_QUESTION_FAILED',
+    });
+    available = true;
+    await expect(
+      engine.execute({ ...followUp, checkpointId: 'retry-thread' }, { signal: signal(), emit }),
+    ).resolves.toMatchObject({ answer: expect.stringContaining('演示回答') });
+    expect(retriever.retrieve.mock.calls.map(([question]) => question)).toEqual([
+      'one',
+      'two',
+      'one',
+      'two',
+    ]);
   });
   it('reserves each retry against the durable tool budget', async () => {
     const { engine, retriever } = fixture(

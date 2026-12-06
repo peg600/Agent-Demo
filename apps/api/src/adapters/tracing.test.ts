@@ -5,7 +5,7 @@ import { InMemorySpanExporter } from '@opentelemetry/sdk-trace-node';
 import { z } from 'zod';
 import type { AgentEngine, WorkflowRepository } from '../agent/ports.js';
 import { createWorkflowWorker } from '../agent/worker.js';
-import { createStructuredModel } from './openai.js';
+import { createStructuredModel } from './deepseek.js';
 import { flushTracing, shutdownTracing, traceRun } from './tracing.js';
 
 const exporter = new InMemorySpanExporter();
@@ -34,16 +34,24 @@ const root = {
 
 function response(content: string) {
   return Response.json({
-    choices: [{ finish_reason: 'stop', message: { content } }],
-    usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    status: 'completed',
+    output: [
+      {
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: content }],
+      },
+    ],
+    usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
   });
 }
 
 function generate() {
   const model = createStructuredModel({
-    OPENAI_API_KEY: 'test-model-key-only',
-    OPENAI_CHAT_MODEL: 'fixture-model',
-    OPENAI_BASE_URL: 'http://localhost.invalid/v1',
+    DEEPSEEK_API_KEY: 'test-model-key-only',
+    DEEPSEEK_CHAT_MODEL: 'fixture-model',
+    DEEPSEEK_BASE_URL: 'http://127.0.0.1:3102',
   });
   return traceRun('agent.run', root, () =>
     model.generate(

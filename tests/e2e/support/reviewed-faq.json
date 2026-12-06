@@ -1,0 +1,20 @@
+{
+  "entries": [
+    {
+      "questions": ["本地演示怎么查看拍卖图录？"],
+      "answer": "可以从演示拍场详情打开该场的图录。",
+      "details": "在图录列表中选择拍品即可查看演示详情。",
+      "approved": true,
+      "effectiveAt": "2020-01-01T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "source": {
+        "id": "demo-e2e-reviewed-faq",
+        "documentId": "demo-e2e-reviewed-catalogue-guide",
+        "title": "演示图录使用说明",
+        "url": null,
+        "version": "e2e-1",
+        "excerpt": "演示拍场详情包含该场的图录入口及拍品详情。"
+      }
+    }
+  ]
+}

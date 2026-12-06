@@ -56,6 +56,12 @@ function setup() {
     if (auth !== digest) throw unauthenticated();
     if (id !== run.id && id !== run.conversationId) throw notFound();
   }
+  const retryQuestion = vi.fn<NonNullable<WorkflowRepository['retryQuestion']>>(
+    async (auth, id) => {
+      owned(auth, id);
+      return { ...run, status: 'queued' };
+    },
+  );
   const repository: WorkflowRepository = {
     detail: vi.fn(async (auth, id) => {
       owned(auth, id);
@@ -73,6 +79,7 @@ function setup() {
       owned(auth, id);
       return run;
     }),
+    retryQuestion,
     claim: vi.fn(),
     heartbeat: vi.fn(),
     append: vi.fn(),
@@ -85,9 +92,44 @@ function setup() {
     conversationConfig: () => ({ sessionSecret: secret, webOrigin: origin }),
   });
   apps.push(app);
-  return { app, repository, run };
+  return { app, repository, retryQuestion, run };
 }
 describe('workflow HTTP and SSE boundaries', () => {
+  it('accepts question retries and passes the same request ID through on replay', async () => {
+    const { app, retryQuestion, run } = setup();
+    const requestId = randomUUID();
+    const url = `/api/runs/${run.id}/retry-question`;
+    const first = await app.inject({ method: 'POST', url, headers, payload: { requestId } });
+    expect(first.statusCode).toBe(202);
+    expect(first.json()).toMatchObject({ data: { id: run.id, status: 'queued' } });
+    retryQuestion.mockResolvedValueOnce(run);
+    const replay = await app.inject({ method: 'POST', url, headers, payload: { requestId } });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({ data: { id: run.id, status: 'completed' } });
+    expect(retryQuestion.mock.calls).toEqual([
+      [digest, run.id, requestId, expect.any(Date)],
+      [digest, run.id, requestId, expect.any(Date)],
+    ]);
+  });
+
+  it('requires trusted Origin, a visitor session and a strict retry body', async () => {
+    const { app, retryQuestion, run } = setup();
+    const requestId = randomUUID();
+    const url = `/api/runs/${run.id}/retry-question`;
+    const invalid = [
+      { headers: { cookie: headers.cookie }, payload: { requestId }, statusCode: 403 },
+      { headers: { origin }, payload: { requestId }, statusCode: 401 },
+      { headers, payload: { requestId: 'invalid' }, statusCode: 400 },
+      { headers, payload: { requestId, question: '其他问题' }, statusCode: 400 },
+    ];
+    for (const { headers, payload, statusCode } of invalid) {
+      expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(
+        statusCode,
+      );
+    }
+    expect(retryQuestion).not.toHaveBeenCalled();
+  });
+
   it('returns 202 with the durable run ID and 200 for a duplicate send', async () => {
     const runId = randomUUID();
     const conversationId = randomUUID();

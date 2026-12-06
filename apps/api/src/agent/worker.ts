@@ -11,8 +11,9 @@ const failureMessages: Record<string, string> = {
   RETRIEVAL_UNAVAILABLE: '知识检索暂不可用，请稍后重新提问。',
   MODEL_UNAVAILABLE: '模型服务暂不可用，请检查模型配置后重新提问。',
   INVALID_PLAN: '暂时无法可靠拆解问题，请将问题分开或补充说明。',
-  RUN_TIMEOUT: '本次处理已超时，请缩短问题后重新提问。',
+  RUN_TIMEOUT: '这次未能及时回答，请重试。',
   RUN_FAILED: '本次处理未完成，请稍后重新提问。',
+  CHAT_QUESTION_FAILED: '预约草稿已保留，这次没有查到结果，可以重试回答。',
   AGENT_CONFIG: '工作流配置无效，请检查服务端配置。',
   MODEL_NOT_CONFIGURED: '模型尚未配置，请填写模型名与API密钥。',
   MODEL_OUTPUT: '模型未返回可靠的结构化结果，请换一种方式提问。',
@@ -39,6 +40,7 @@ export function createWorkflowWorker(
   options: {
     clock?: () => Date;
     pollMs?: number;
+    leaseSeconds?: number;
     heartbeatMs?: number;
     timeoutMs?: number;
     report?: () => void;
@@ -46,10 +48,20 @@ export function createWorkflowWorker(
   } = {},
 ) {
   const now = options.clock ?? (() => new Date());
-  const leaseSeconds = 120;
+  const leaseSeconds = options.leaseSeconds ?? 20;
+  const heartbeatMs = options.heartbeatMs ?? Math.min(4_000, (leaseSeconds * 1000) / 4);
+  if (
+    !Number.isFinite(leaseSeconds) ||
+    leaseSeconds <= 0 ||
+    !Number.isFinite(heartbeatMs) ||
+    heartbeatMs <= 0 ||
+    heartbeatMs >= leaseSeconds * 1_000
+  )
+    throw new RangeError('Workflow heartbeat must be positive and shorter than the lease');
   let stopped = true;
   let timer: ReturnType<typeof setInterval> | undefined;
   let current: Promise<void> | undefined;
+  let expiryScan: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let lastReport = -Infinity;
 
@@ -65,6 +77,18 @@ export function createWorkflowWorker(
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
+      // A dispatched form write may need to finish/replay against its existing native
+      // checkpoint. Its response deadline still limits an independent follow-up run.
+      const interactiveDeadline = run.resume ? undefined : run.responseDeadlineAt?.getTime();
+      const timeoutMs = options.timeoutMs ?? (run.responseDeadlineAt ? 30_000 : 270_000);
+      const signalTimeout = () => {
+        timeout = true;
+        void traceEvent('run.timeout', {
+          level: 'WARNING',
+          metadata: { runId: run.runId, attempt: run.attempt },
+        });
+        abort.abort();
+      };
       const emit = async (event: Parameters<WorkflowRepository['append']>[2]) => {
         abort.signal.throwIfAborted();
         if (!(await repository.append(run.runId, run.leaseToken, event, now()))) {
@@ -84,14 +108,13 @@ export function createWorkflowWorker(
           resumed: Boolean(run.resume),
         },
         async () => {
-          deadline = setTimeout(() => {
-            timeout = true;
-            void traceEvent('run.timeout', {
-              level: 'WARNING',
-              metadata: { runId: run.runId, attempt: run.attempt },
-            });
-            abort.abort();
-          }, options.timeoutMs ?? 270_000);
+          const remaining =
+            interactiveDeadline === undefined
+              ? timeoutMs
+              : Math.min(timeoutMs, interactiveDeadline - now().getTime());
+          if (remaining <= 0) signalTimeout();
+          abort.signal.throwIfAborted();
+          deadline = setTimeout(signalTimeout, remaining);
           heartbeat = setInterval(() => {
             if (renewing || abort.signal.aborted) return;
             renewing = true;
@@ -118,7 +141,7 @@ export function createWorkflowWorker(
               .finally(() => {
                 renewing = false;
               });
-          }, options.heartbeatMs ?? 20_000);
+          }, heartbeatMs);
           const answer = await engine.execute(
             {
               runId: run.runId,
@@ -126,16 +149,21 @@ export function createWorkflowWorker(
               input: run.input,
               history: run.history,
               ...(run.graphVersion ? { graphVersion: run.graphVersion } : {}),
+              ...(run.checkpointId ? { checkpointId: run.checkpointId } : {}),
+              ...(run.chatFollowUp ? { chatFollowUp: true } : {}),
               ...(run.resume ? { resume: run.resume } : {}),
             },
             {
               signal: abort.signal,
               emit,
+              ...(interactiveDeadline !== undefined && { responseDeadlineAt: interactiveDeadline }),
               ...(options.forms
                 ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
                 : {}),
             },
           );
+          if (interactiveDeadline !== undefined && now().getTime() >= interactiveDeadline)
+            signalTimeout();
           abort.signal.throwIfAborted();
           // The final message, delivery chunks and terminal event commit atomically.
           publishing = true;
@@ -152,6 +180,7 @@ export function createWorkflowWorker(
       // Leave the lease recoverable if publishing/checkpoint storage fails.
       if (
         publishing ||
+        (timeout && run.resume) ||
         (error instanceof AgentExecutionError && error.code === 'CHECKPOINT_UNAVAILABLE')
       )
         throw error;
@@ -170,33 +199,46 @@ export function createWorkflowWorker(
       if (controller === abort) controller = undefined;
     }
   }
+  function report() {
+    if (now().getTime() - lastReport >= 30_000) {
+      lastReport = now().getTime();
+      options.report?.();
+    }
+  }
   function wake() {
     if (stopped || current) return;
     current = executeOne()
-      .catch(() => {
-        if (now().getTime() - lastReport >= 30_000) {
-          lastReport = now().getTime();
-          options.report?.();
-        }
-      })
+      .catch(report)
       .finally(() => {
         current = undefined;
       });
+  }
+  function poll() {
+    // Expiry must advance even when the only worker is occupied by another run.
+    if (!expiryScan && repository.expireResponses) {
+      expiryScan = repository
+        .expireResponses(now())
+        .catch(report)
+        .finally(() => {
+          expiryScan = undefined;
+        });
+    }
+    wake();
   }
   return {
     start() {
       if (!stopped) return;
       stopped = false;
-      timer = setInterval(wake, options.pollMs ?? 1000);
+      timer = setInterval(poll, options.pollMs ?? 1000);
       timer.unref();
-      wake();
+      poll();
     },
     wake,
     async stop() {
       stopped = true;
       clearInterval(timer);
       controller?.abort();
-      await current;
+      await Promise.all([current, expiryScan]);
       await flushTracing();
     },
   };

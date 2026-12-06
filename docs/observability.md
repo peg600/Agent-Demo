@@ -16,13 +16,20 @@ LANGFUSE_ENVIRONMENT=local
 | --- | --- |
 | `agent.run` | 每次工作流领取及执行建立一条 trace。会话 ID 用于在 Langfuse 找到多轮记录，运行 ID、图版本、尝试次数和是否恢复用于关联同一次运行。 |
 | `model.<schema>` | 每次调用尝试记录一个 generation，包含模型名、尝试次数、耗时、可用的 token 用量和固定失败状态。模型输出通过 JSON 和结构校验后才标为成功。 |
-| `ragflow.retrieval`、`tool.knowledge`、`tool.auction` | 数据集、候选片段、引用或命中拍场数量，以及是否重排。 |
+| `ragflow.retrieval`、`tool.knowledge`、`tool.auction` | 数据集、候选片段、引用或命中拍场数量。 |
+| `knowledge.rerank` | 候选数、cross-encoder 是否成功、是否低置信、是否因预算跳过，以及是否调用和采用 DeepSeek 兜底。 |
 | `form.apply`、`form.submit` | 字段数量、草稿版本、缺项数量和预计版本。 |
 | `run.timeout`、`lease.lost` | 工作流下的警告事件。 |
 
 问题、提示词、历史、检索原文、模型回复、表单值、回执编号和异常原文均排除在业务采集字段之外。处理器只导出 Langfuse 埋点。媒体上传已关闭。省略 `LANGFUSE_BASE_URL` 时使用本机 `127.0.0.1:3000`。
 
 SDK 在首次有凭据的运行中加载，按批导出。Worker 停止时刷新队列，API 关闭时关闭 provider。追踪初始化或记录出错时仍继续执行业务，工作流已执行时保留其原始结果或异常。当前工具观测记录已完成操作，模型失败与运行超时有独立状态。进程异常退出可能丢失尚未导出的批次。
+
+## 浏览器首答
+
+浏览器 User Timing 记录普通新发送到首个可见结果的时间。`gard.chat.first_useful_answer` 是实质答复，`gard.chat.no_evidence` 是证据不足，`gard.chat.feedback` 是澄清或服务反馈，`gard.chat.response_wait_timeout` 是等候到期。进度事件不计入首答。指标名称使用固定值。浏览器条目仅本地可见，也可以由 Chromium 验收读取。
+
+以实际用户读答为样本测首答 P95，并同时查看有效答复覆盖、未获证据率和超时率。混合消息使用相同的页面截止时间，需要分别采样。
 
 ## 验证
 

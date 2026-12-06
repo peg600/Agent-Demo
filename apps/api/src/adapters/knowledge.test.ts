@@ -6,7 +6,8 @@ import {
   sourceManifestSchema,
   type KnowledgeChunk,
 } from './ragflow.js';
-import { createStructuredModel, type StructuredModel } from './openai.js';
+import { createStructuredModel, type StructuredModel } from './deepseek.js';
+import type { KnowledgeReranker } from './tei-reranker.js';
 import { answerKnowledge, validateGroundedAnswer } from '../tools/knowledge.js';
 
 const now = new Date('2026-11-27T12:00:00Z');
@@ -39,6 +40,34 @@ const chunk: KnowledgeChunk = {
   score: 0.8,
 };
 const signal = () => new AbortController().signal;
+
+function rankingFixture(ranking = ['chunk'], alternateDocument = 'alternate-doc') {
+  const alternate = { ...chunk, id: 'alternate', documentId: alternateDocument, text: 'alternate' };
+  const model: StructuredModel = {
+    async generate<T>(name: string, schema: z.ZodType<T>, _system: string, input: unknown) {
+      if (name === 'knowledge_ranking') return schema.parse({ ids: ranking });
+      const { evidence } = z
+        .object({ evidence: z.array(z.object({ id: z.string() })).min(1) })
+        .parse(input);
+      return schema.parse({ answer: 'grounded', citationIds: [evidence[0]!.id] });
+    },
+  };
+  const generate = vi.spyOn(model, 'generate');
+  const rank = vi.fn<KnowledgeReranker['rank']>();
+  return {
+    generate,
+    rank,
+    answer: (deadlineAt?: number, requestSignal = signal()) =>
+      answerKnowledge(
+        'question',
+        [],
+        model,
+        { retrieve: async () => [chunk, alternate] },
+        requestSignal,
+        { reranker: { rank }, deadlineAt },
+      ),
+  };
+}
 
 describe('knowledge evidence and adapter boundaries', () => {
   it('accepts only approved, current mapped sources and relevant chunks from the configured dataset', () => {
@@ -102,20 +131,129 @@ describe('knowledge evidence and adapter boundaries', () => {
       validateGroundedAnswer({ answer: 'test', citationIds: ['chunk', 'chunk'] }, [chunk]).sources,
     ).toHaveLength(1);
   });
-  it('falls back to retrieval ordering for invalid rerank IDs but validates the final answer', async () => {
-    const model: StructuredModel = {
-      async generate<T>(name: string, schema: z.ZodType<T>) {
-        return schema.parse(
-          name === 'knowledge_ranking'
-            ? { ids: ['not-a-candidate'] }
-            : { answer: 'grounded', citationIds: ['chunk'] },
-        );
-      },
-    };
-    expect(
-      (await answerKnowledge('question', [], model, { retrieve: async () => [chunk] }, signal()))
-        .answer,
-    ).toBe('grounded');
+  it('uses the cross-encoder ordering for a confident result without invoking DeepSeek reranking', async () => {
+    const fixture = rankingFixture();
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: 0.94 },
+      { index: 0, score: 0.92 },
+    ]);
+    await expect(fixture.answer()).resolves.toMatchObject({ sources: [{ id: 'alternate' }] });
+    expect(fixture.rank).toHaveBeenCalledExactlyOnceWith(
+      'question',
+      ['test', 'alternate'],
+      expect.any(AbortSignal),
+    );
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer']);
+  });
+
+  it.each([
+    [0.42, 0.12],
+    [0.71, 0.69],
+  ])('uses one no-retry DeepSeek tiebreaker for scores %s and %s', async (best, next) => {
+    const fixture = rankingFixture();
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: best },
+      { index: 0, score: next },
+    ]);
+    await expect(fixture.answer()).resolves.toMatchObject({ sources: [{ id: 'chunk' }] });
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual([
+      'knowledge_ranking',
+      'grounded_answer',
+    ]);
+    expect(fixture.generate.mock.calls[0]?.[5]).toMatchObject({ retryTransient: false });
+  });
+
+  it('does not resolve a close score within the same document through DeepSeek', async () => {
+    const fixture = rankingFixture(undefined, chunk.documentId);
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: 0.71 },
+      { index: 0, score: 0.69 },
+    ]);
+    await expect(fixture.answer()).resolves.toMatchObject({ sources: [{ id: 'alternate' }] });
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer']);
+  });
+
+  it('skips either reranking stage when it would consume the final answer reserve', async () => {
+    const fixture = rankingFixture();
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: 0.42 },
+      { index: 0, score: 0.12 },
+    ]);
+    await expect(fixture.answer(Date.now() + 4_200)).resolves.toMatchObject({
+      sources: [{ id: 'chunk' }],
+    });
+    expect(fixture.rank).not.toHaveBeenCalled();
+    await expect(fixture.answer(Date.now() + 5_000)).resolves.toMatchObject({
+      sources: [{ id: 'alternate' }],
+    });
+    expect(fixture.rank).toHaveBeenCalledOnce();
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual([
+      'grounded_answer',
+      'grounded_answer',
+    ]);
+  });
+
+  it('uses the original retrieval ranking on cross-encoder failure without invoking DeepSeek reranking', async () => {
+    const fixture = rankingFixture();
+    fixture.rank.mockRejectedValue(new Error('unavailable'));
+    await expect(fixture.answer()).resolves.toMatchObject({ sources: [{ id: 'chunk' }] });
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer']);
+  });
+
+  it('retains the cross-encoder ranking if DeepSeek invents any candidate ID', async () => {
+    const fixture = rankingFixture(['chunk', 'not-a-candidate']);
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: 0.42 },
+      { index: 0, score: 0.12 },
+    ]);
+    await expect(fixture.answer()).resolves.toMatchObject({ sources: [{ id: 'alternate' }] });
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual([
+      'knowledge_ranking',
+      'grounded_answer',
+    ]);
+  });
+
+  it('times out slow DeepSeek reranking and still generates an answer from the cross-encoder ranking', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = rankingFixture();
+      fixture.rank.mockResolvedValue([
+        { index: 1, score: 0.42 },
+        { index: 0, score: 0.12 },
+      ]);
+      fixture.generate.mockImplementationOnce(async () => new Promise(() => {}));
+      const result = expect(fixture.answer()).resolves.toMatchObject({
+        sources: [{ id: 'alternate' }],
+      });
+      await vi.advanceTimersByTimeAsync(1_500);
+      await result;
+      expect(fixture.generate.mock.calls[0]?.[4].aborted).toBe(true);
+      expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual([
+        'knowledge_ranking',
+        'grounded_answer',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('halts answer generation on explicit cancellation or an empty DeepSeek rerank', async () => {
+    const fixture = rankingFixture([]);
+    const controller = new AbortController();
+    fixture.rank.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error('cancelled');
+    });
+    await expect(fixture.answer(undefined, controller.signal)).rejects.toMatchObject({
+      code: 'RUN_CANCELLED',
+    });
+    expect(fixture.generate).not.toHaveBeenCalled();
+    fixture.rank.mockResolvedValue([
+      { index: 1, score: 0.42 },
+      { index: 0, score: 0.12 },
+    ]);
+    await expect(fixture.answer()).resolves.toMatchObject({ feedback: 'no_evidence', sources: [] });
+    expect(fixture.generate.mock.calls.map(([name]) => name)).toEqual(['knowledge_ranking']);
   });
   it('fails closed before any network call when model or knowledge configuration is absent', async () => {
     const fetcher = vi.fn<typeof fetch>();

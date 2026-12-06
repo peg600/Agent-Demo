@@ -11,8 +11,6 @@ const workspaces = [
       'zod',
       'pg',
       'drizzle-orm/node-postgres',
-      'openai',
-      '@langchain/openai',
       '@langchain/langgraph',
       '@langchain/langgraph-checkpoint-postgres',
       '@langfuse/langchain',

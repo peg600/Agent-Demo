@@ -1,6 +1,6 @@
 # 嘉德客服本地开发与启动手册
 
-本手册从项目根目录 `G:\Agent-Demo` 使用PowerShell 7。当前已有Docker配置、拍卖目录、会话历史及知识问答/只读工作流前后端，真实数据库、模型、RAGFlow与浏览器联调待执行。前后端依赖见 [开发环境](development-toolchain.md)，新工作流配置及初始化见 [知识问答模块](knowledge-workflow.md)。
+本手册从项目根目录 `G:\Agent-Demo` 使用 PowerShell 7。隔离 PostgreSQL 与 Chromium 的预约流程已验证，RAGFlow 的本地向量与中文检索已在临时数据集通过。正式演示数据集与 Agent 真实 DeepSeek 调用仍待联调。前后端依赖见 [开发环境](development-toolchain.md)，工作流配置及初始化见 [知识问答模块](knowledge-workflow.md)。
 
 ## 机器与资源安排
 
@@ -12,8 +12,8 @@
 | --- | --- | --- |
 | 开发工具 | Node 24.18.0、项目依赖目录和主机上的 pnpm 10.34.9 已就位。首次在隔离环境启动 Corepack 曾因无法访问 npm registry 失败。 | 新工作区使用项目固定版本，运行 `pnpm install --frozen-lockfile` 安装依赖。前后端入口是 `pnpm dev`。 |
 | 本地数据库 | 根 `.env` 已填 `DATABASE_URL`、`CHECKPOINT_DATABASE_URL`、`SESSION_SECRET`。PostgreSQL 保存会话、拍场、预约及恢复检查点。检查时 Docker Desktop Linux 引擎连接失败，无法判断容器和库内初始化状态。 | 启动 Docker Desktop 的 Linux 引擎，用 `docker info` 确认服务端可达。运行 `docker compose up -d --wait postgres`，确认连接指向本地演示库后执行 `pnpm db:migrate`、`pnpm db:checkpoints`、`pnpm db:seed`。已有本地环境文件可继续使用。 |
-| 对话模型 | 根 `.env` 的 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 已填，`OPENAI_CHAT_MODEL` 为空。任务拆解、字段提取、知识回答和真实模型评测需要它。 | 从该凭据所属项目选择可通过 Chat Completions 使用、支持严格 JSON Schema 的聊天模型，把实际模型 ID 写入 `OPENAI_CHAT_MODEL`。重启 API。首次联调以一条虚构用例验证凭据与模型权限。 |
-| 知识检索 | 已有 RAGFlow 的上游 Compose 文件及本地环境文件。根 `.env` 的 `RAGFLOW_API_KEY`、`RAGFLOW_DATASET_IDS` 为空。Embedding 模型尚待在 RAGFlow 确认。 | 按本手册启动根 Compose，在 RAGFlow 界面配置可用的 Embedding 模型及其凭据，创建知识库并解析 `knowledge/demo-consultation.md`。在 RAGFlow 获取 API token、知识库 ID，再填回上述变量。仅填写根 `.env` 的 `OPENAI_EMBEDDING_MODEL` 无法替代 RAGFlow 的模型配置。 |
+| 对话模型 | Agent 需要根 `.env` 中的 `DEEPSEEK_API_KEY`。默认模型为 `deepseek-flash`。 | 在 DeepSeek 平台生成 Key，填入服务端环境并重启 API。用虚构用例验证响应能按 Schema 输出。 |
+| 知识检索 | Compose 内置 NVIDIA GPU 向量服务，首次启动自动下载 `Qwen/Qwen3-Embedding-0.6B`。Agent 仍需根 `.env` 中的 `RAGFLOW_API_KEY`、`RAGFLOW_DATASET_IDS`。 | 在 RAGFlow 选择内置向量模型，创建数据集并解析 `knowledge/demo-consultation.md`，把 API token 和数据集 ID 填回根 `.env`。需要用 RAGFlow 自己聊天时，在其 Model providers 配置 DeepSeek Chat。 |
 | 引用来源 | 默认的 `knowledge/sources.local.json` 尚不存在。API 使用它核验检索片段的知识库、文档、版本和有效期。 | 从 `knowledge/sources.example.json` 复制本地文件，用 RAGFlow 实际返回的 dataset ID 和 document ID 建立映射，核对版本、有效期后设 `approved: true`。若使用其他路径，设置 `KNOWLEDGE_SOURCES_PATH`。 |
 | Langfuse（验证追踪时需要） | 已有 `infra/langfuse/.env`，缺少 `infra/langfuse/vendor`，应用端追踪关闭，两项项目密钥为空。 | 运行 `pwsh -File scripts/prepare-upstream.ps1 -Service langfuse` 获取固定版本，按下文“后期开启 Langfuse”启动独立栈。进入本地 Langfuse 创建项目及 API keys，将 public/secret key 分别填入根 `.env` 的 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`，核对 `LANGFUSE_BASE_URL`，设 `LANGFUSE_ENABLED=true` 并重启 API。 |
 
@@ -64,24 +64,25 @@ wsl -d docker-desktop -u root sysctl -w vm.max_map_count=262144
 
 ## 初始化与启动 PostgreSQL / RAGFlow
 
-当前工作区已完成目录、根 .env、infra/ragflow/.env 和固定上游文件准备。新的统一入口是项目根 compose.yaml，不再使用旧 RAGFlow override；完整目录表、初始化和管理命令见 [Docker 配置与 G 盘数据](docker-local.md)。
+项目根 `compose.yaml` 是统一入口。完整目录表、初始化和管理命令见 [Docker 配置与 G 盘数据](docker-local.md)。
 
 ```powershell
 Set-Location -LiteralPath 'G:\Agent-Demo'
+pwsh -File scripts/prepare-data.ps1
 docker compose config --quiet
 # 只启动业务数据库：
 docker compose up -d --wait postgres
-# 或启动全部七个服务；缺失的五个依赖镜像会自动下载：
-docker compose up -d --wait --wait-timeout 600
+# 或启动全部服务。缺失的镜像和向量模型会自动下载。
+docker compose up -d --wait --wait-timeout 2400
 docker compose ps
 Invoke-RestMethod http://127.0.0.1:8080/api/v1/system/healthz
 ```
 
-以上为后续启动命令，本轮尚未执行。Compose 配置通过不能替代服务就绪验收。全新克隆先按 Docker 配置文档运行 prepare-data、prepare-upstream 和 init-local-env；已有文件不要重复初始化。
+全新克隆先按 Docker 配置文档运行 `prepare-data`、`prepare-upstream` 和 `init-local-env`。已有环境文件和上游文件可继续使用。
 
 拍卖目录的两张表及迁移已生成，但尚未执行入库；后续初始化参见 [拍卖目录模块](auction-catalog.md)。gard_dev 仅供本地开发，生产应分离迁移与运行账号。RAGFlow 的业务元数据仍由其 MySQL 管理，当前MySQL配置不能直接删除它；改用PostgreSQL需另行验证对应后端及迁移兼容性。
 
-打开 RAGFlow，创建演示知识库及 API token；管理员初始密码由脚本写在本地 infra/ragflow/.env 的 ADMIN_DEFAULT_PASSWORD 中，勿将其贴入聊天或提交 Git。先在模型设置中配置 OpenAI Embedding 模型和 API Key，再创建及解析数据集。根 `.env` 不会自动同步到 RAGFlow 管理界面。
+打开 [本地 RAGFlow](http://127.0.0.1:8080)，使用普通账号配置数据集并创建 API token。`infra/ragflow/.env` 的 `ADMIN_DEFAULT_PASSWORD` 对应 `/admin` 的初始管理员账号。根 `.env` 与 RAGFlow 模型供应商设置需要分别填写。[RAGFlow 管理员界面说明](https://ragflow.io/docs/v1.0.0/administrator/management/admin_ui/before_you_begin)
 
 导入 5–10 份虚构 Markdown/TXT，例如参拍流程、预展、保证金说明、取件流程和咨询说明；为文档维护来源 ID、版本、生效日期和主题。导入完成后必须核对切片内容与检索结果，不能以“上传成功”替代“索引完成”。将 API token、dataset ID 写回根 `.env`。
 
@@ -99,15 +100,41 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v1/system/healthz
 
 后续适配器必须处理 HTTP 成功但 JSON code 非 0、无 chunks、资料过期等情况。实时档期通过业务 API，不放到固定知识文档作为事实来源。
 
-## OpenAI 模型配置
+## DeepSeek 模型配置
 
-用户计划使用 Pro 订阅的 API 福利。符合条件的 Pro 订阅目前可领取 API credits，需要在 ChatGPT Settings → Billing 或 API Platform Billing 中关联并激活到自己拥有的 API 组织，再检查到账情况。资格、额度和有效期以账号界面为准，本项目不假定已领取。[官方福利说明](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
+从 [DeepSeek 平台 API Keys](https://platform.deepseek.com/api_keys) 创建 Key，填入根 `.env` 的 `DEEPSEEK_API_KEY`。模型默认为 `deepseek-flash`，可在 `DEEPSEEK_CHAT_MODEL` 指定。服务端通过 `https://api.deepseek.com/responses` 请求 JSON Schema 输出。模型地址只在本地协议测试时需要改动。填写后先运行 `pnpm eval -- --case=knowledge-commission` 验证真实模型路径。 [DeepSeek Responses API](https://api-docs.deepseek.com/api/create-response/)
 
-本应用调用 OpenAI 模型 API，不调用 Codex CLI，也不复用 Codex 登录 token。福利不覆盖通过 API Key 使用 Codex 的用量；本客服使用的普通模型 API 与之区分。[开发者说明](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)
+在 RAGFlow 的 **Model providers** 添加 **DeepSeek** 并填写 DeepSeek Key。固定的 RAGFlow v1.0.0 原生列表使用 `deepseek-v4-flash`，DeepSeek 会将这个别名路由到当前 Flash 模型。验证通过后，在 **Set default models** 选为 Chat 模型。数据集使用下节的本地 Embedding。 [RAGFlow 模型供应商](https://ragflow.io/docs/v1.0.0/llm_api_key_setup) · [DeepSeek 模型与别名](https://api-docs.deepseek.com/quick_start/pricing/)
 
-稍后在根 `.env` 填写 `OPENAI_API_KEY`、`OPENAI_CHAT_MODEL` 和 `OPENAI_EMBEDDING_MODEL`。模型名以实际 API 组织可访问列表及 structured outputs 支持情况为准。Chat 与 embedding 使用不同类型的模型；RAGFlow 数据集生成向量后不能直接换 embedding 模型而不重建索引。
+## RAGFlow 本地向量模型
 
-API Key 仅在后端及 RAGFlow 服务配置中使用，前端不包含任何 `VITE_OPENAI_*` 密钥。首次模型验收用一条虚构消息验证结构化输出，再验证一次 embedding；没有 Key 时可测试契约与 mock，但不能验收真实模型链路。不自动充值、不自动修改账单设置。
+```powershell
+pwsh -File scripts/prepare-data.ps1
+docker compose up -d --wait --wait-timeout 2400 ragflow-cpu
+docker compose logs --tail 40 tei
+```
+
+启动 RAGFlow 会拉起 RTX 50 系列 GPU 版 TEI。首次启动自动从 Hugging Face 下载模型到 `data/ragflow/tei`。已有模型会从同一个缓存加载。`docker compose ps tei` 显示 `healthy` 后即可开始解析和检索。公开模型无需 API Key。GPU 适配和日志检查见 [Docker 配置](docker-local.md)。[RAGFlow 本地 Embedding 配置](https://ragflow.io/docs/v1.0.0/configurations#embedding-service) · [模型说明](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+
+1. 在 RAGFlow 新建数据集时选择 **Builtin → Qwen/Qwen3-Embedding-0.6B**。使用 API 时将 `embedding_model` 设为 `Qwen/Qwen3-Embedding-0.6B@Builtin`。如需将其作为账号默认值，可在 **Set default models** 的 Embedding 项下选择该模型。
+2. 上传 `knowledge/demo-consultation.md` 并解析。在 RAGFlow 的检索测试中用中文提问，核对命中片段。
+3. 把数据集 ID、API token 以及经审核的来源映射配置给 Agent。 [RAGFlow 数据集配置](https://ragflow.io/docs/v1.0.0/dataset_configuration) · [数据集 API](https://ragflow.io/docs/v1.0.0/http_api_reference#create-dataset)
+
+已有向量的知识库迁移时，先用新模型创建独立数据集，重新解析并验证检索。确认后更新 `RAGFLOW_DATASET_IDS` 和来源映射，再按需关闭旧供应商。 [RAGFlow 数据集配置](https://ragflow.io/docs/v1.0.0/dataset_configuration)
+
+## Agent 本地 cross-encoder 重排
+
+```powershell
+pwsh -File scripts/prepare-data.ps1
+docker compose up -d --no-deps --wait --wait-timeout 2400 tei-rerank
+Invoke-RestMethod http://127.0.0.1:8082/rerank -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{
+  query = '参拍需要提前登记吗？'
+  texts = @('拍品目录包含作品图片。', '参拍人请在拍卖开始前办理竞买登记。')
+  raw_scores = $false
+} | ConvertTo-Json -Compress)
+```
+
+`index` 是请求中候选片段的零基索引。上面的测试中，相关片段的索引为 `1`。默认模型 `BAAI/bge-reranker-base` 首次启动下载到 `data/ragflow/tei-rerank`。重排在 Agent 拿到 RAGFlow 候选后执行，无需在 RAGFlow 数据集重复绑定重排模型或重新索引。通过 `infra/ragflow/.env` 的 `TEI_RERANK_MODEL` 更换模型时，需重新校准重排阈值。 [TEI 重排 REST API](https://huggingface.co/docs/text-embeddings-inference/quick_tour#re-rankers)
 
 ## 后期开启 Langfuse
 
@@ -123,7 +150,7 @@ docker compose @lfArgs ps
 Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 ```
 
-默认不上 AI Gateway；本项目直连 OpenAI，不需要另一个代理。访问本地 Langfuse 注册管理员、创建项目，把 public/secret key 写入根 `.env`，设置 `LANGFUSE_ENABLED=true`。不要把 Langfuse 自己的数据库密码当成 SDK Key。所有内部数据库端口由 override 隐藏，两套第三方依赖不共享数据库和卷。
+本项目默认直连 DeepSeek。访问本地 Langfuse 注册管理员、创建项目，把项目 public/secret key 写入根 `.env`，设置 `LANGFUSE_ENABLED=true`。所有内部数据库端口由 override 隐藏，两套第三方依赖各有数据库和卷。
 
 ## 前后端与后续业务命令
 
@@ -131,7 +158,7 @@ Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 
 使用 frozen-lockfile 安装依赖。Vite 已代理 `/api`，对话页面通过 SSE 接收运行进度。
 
-宿主进程通过 `127.0.0.1:5433/8080/3000` 访问容器。将来 API 容器化时，业务 PG 用 Compose 服务名，其他独立栈通过明确配置的网络或 `host.docker.internal`，不能继续把容器中的 localhost 当宿主机。
+宿主进程通过 `127.0.0.1` 的 `5433`、`8080`、`8082` 和 `3000` 端口访问本机容器。将来 API 容器化时，通过 Compose 服务名或已配置的容器网络访问各服务。
 
 ## 排障与保存数据
 

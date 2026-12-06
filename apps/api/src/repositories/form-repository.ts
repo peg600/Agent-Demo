@@ -14,9 +14,17 @@ import {
   type ResumeFormInput,
   type AnswerSource,
 } from '@gard/contracts';
-import type { FormRepository } from '../agent/ports.js';
+import { responseDeadline, type FormRepository } from '../agent/ports.js';
 import { createLazyPool } from '../db/pool.js';
 import { ConversationError, unauthenticated } from './conversation-repository.js';
+import {
+  findInvalidFormField,
+  formValidationMessages,
+  validAuction,
+  validContact,
+} from './form-validation.js';
+
+export { validContact } from './form-validation.js';
 
 type Run = {
   id: string;
@@ -26,6 +34,7 @@ type Run = {
   interruptId: string | null;
   pendingResume: unknown;
   resumeCount: number;
+  responseDeadlineAt: Date | null;
 };
 type DraftRow = {
   id: string;
@@ -40,11 +49,11 @@ type DraftRow = {
 const draftColumns =
   'id, run_id AS "runId", conversation_id AS "conversationId", fields, version, confirmed_version AS "confirmedVersion", status, updated_at AS "updatedAt"';
 const runColumns =
-  'r.id, r.conversation_id AS "conversationId", c.visitor_id AS "visitorId", r.status, r.interrupt_id AS "interruptId", r.pending_resume AS "pendingResume", r.resume_count AS "resumeCount"';
+  'r.id, r.conversation_id AS "conversationId", c.visitor_id AS "visitorId", r.status, r.interrupt_id AS "interruptId", r.pending_resume AS "pendingResume", r.resume_count AS "resumeCount", r.response_deadline_at AS "responseDeadlineAt"';
 const fail = (code: string, message: string, status = 409) =>
   new ConversationError(status, code, message);
-const invalid = () =>
-  fail('FORM_VALIDATION', '请检查联系方式、拍场及必填项，更新草稿后再确认。', 422);
+const invalid = (code: keyof typeof formValidationMessages) =>
+  fail(code, formValidationMessages[code], 422);
 const emptyFields: ConsultationFields = {
   name: null,
   contact: null,
@@ -52,12 +61,6 @@ const emptyFields: ConsultationFields = {
   question: null,
   consent: null,
 };
-export function validContact(value: string) {
-  return (
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ||
-    (/^\+?[0-9][0-9 ()-]{5,25}[0-9]$/.test(value) && value.replace(/\D/g, '').length >= 7)
-  );
-}
 function missing(fields: ConsultationFields): FormDraft['missing'] {
   return (Object.keys(fields) as (keyof ConsultationFields)[]).filter((key) =>
     key === 'consent' ? fields.consent !== true : !fields[key],
@@ -113,7 +116,10 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
   }
   async function leased(client: PoolClient, id: string, token: string, now: Date): Promise<Run> {
     const found = await client.query<Run>(
-      `SELECT ${runColumns} FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id WHERE r.id = $1 AND r.lease_token = $2 AND r.status = 'running' AND r.lease_until > $3 FOR UPDATE OF r`,
+      `SELECT ${runColumns} FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id
+       WHERE r.id = $1 AND r.lease_token = $2 AND r.status = 'running' AND r.lease_until > $3
+         AND (r.response_deadline_at IS NULL OR r.response_deadline_at > $3 OR r.pending_resume IS NOT NULL)
+       FOR UPDATE OF r`,
       [id, token, now],
     );
     if (!found.rows[0]) throw fail('RUN_LEASE_LOST', '任务执行权已失效。');
@@ -168,17 +174,18 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
     if (!row) throw fail('FORM_NOT_FOUND', '该任务尚未创建表单。', 404);
     return row;
   }
-  async function validAuction(client: PoolClient, id: string, now: Date) {
-    const result = await client.query(
-      'SELECT a.id FROM app.auctions a JOIN app.auction_events e ON e.id = a.event_id WHERE a.id = $1 AND a.is_demo = true AND e.is_demo = true AND a.ends_at > $2',
-      [id, now],
-    );
-    return !!result.rows[0];
-  }
   async function validate(client: PoolClient, fields: ConsultationFields, now: Date) {
-    if (fields.contact && !validContact(fields.contact)) throw invalid();
-    if (fields.auctionSessionId && !(await validAuction(client, fields.auctionSessionId, now)))
-      throw invalid();
+    const error = await findInvalidFormField(client, fields, now);
+    if (error) throw invalid(error);
+  }
+  async function validateSubmission(client: PoolClient, row: DraftRow, now: Date) {
+    const fields = consultationFieldsSchema.parse(row.fields);
+    if (fields.consent !== true) throw invalid('FORM_CONSENT_REQUIRED');
+    if (!fields.contact) throw invalid('FORM_INVALID_CONTACT');
+    if (!fields.auctionSessionId) throw invalid('FORM_INVALID_AUCTION');
+    if (row.status !== 'ready' || missing(fields).length) throw invalid('FORM_VALIDATION');
+    await validate(client, fields, now);
+    return fields;
   }
   async function oldOperation(
     client: PoolClient,
@@ -270,7 +277,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
   }
   async function status(client: PoolClient, id: string) {
     const result = await client.query(
-      'SELECT id, conversation_id AS "conversationId", user_message_id AS "userMessageId", status, created_at AS "createdAt", updated_at AS "updatedAt", error_code AS "errorCode", error_message AS "errorMessage", next_event_sequence - 1 AS "lastEventSequence", interrupt_id AS "interruptId", (SELECT d.id FROM app.form_drafts d WHERE d.run_id = app.workflow_runs.id) AS "formDraftId" FROM app.workflow_runs WHERE id = $1',
+      'SELECT id, conversation_id AS "conversationId", user_message_id AS "userMessageId", status, created_at AS "createdAt", updated_at AS "updatedAt", response_deadline_at AS "responseDeadlineAt", error_code AS "errorCode", error_message AS "errorMessage", next_event_sequence - 1 AS "lastEventSequence", interrupt_id AS "interruptId", (SELECT d.id FROM app.form_drafts d WHERE d.run_id = app.workflow_runs.id) AS "formDraftId" FROM app.workflow_runs WHERE id = $1',
       [id],
     );
     const row = result.rows[0]!;
@@ -278,6 +285,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
       ...row,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      responseDeadlineAt: row.responseDeadlineAt?.toISOString() ?? null,
     });
   }
   function pending(
@@ -388,9 +396,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
             pending(run, requestId, 'confirm', expectedVersion);
             if (row.version !== expectedVersion)
               throw fail('FORM_VERSION_CONFLICT', '表单已更新，请重新核对最新版本。');
-            const fields = consultationFieldsSchema.parse(row.fields);
-            if (row.status !== 'ready' || missing(fields).length) throw invalid();
-            await validate(client, fields, now);
+            const fields = await validateSubmission(client, row, now);
             const id = randomUUID();
             const result = consultationReceiptSchema.parse({
               id,
@@ -449,11 +455,8 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
           [run.conversationId, run.id],
         );
         if (active.rows[0]) throw fail('RUN_ACTIVE', '当前会话还有任务正在处理，请稍后继续表单。');
-        if (input.action === 'confirm') {
-          const fields = consultationFieldsSchema.parse(row.fields);
-          if (row.status !== 'ready' || missing(fields).length) throw invalid();
-          await validate(client, fields, now);
-        } else if (input.fields)
+        if (input.action === 'confirm') await validateSubmission(client, row, now);
+        else if (input.fields)
           await validate(
             client,
             consultationFieldsSchema.parse({
@@ -463,8 +466,8 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
             now,
           );
         await client.query(
-          "UPDATE app.workflow_runs SET status = 'queued', pending_resume = $2::jsonb, attempts = 0, resume_count = resume_count + 1, error_code = NULL, error_message = NULL, updated_at = $3 WHERE id = $1",
-          [run.id, JSON.stringify(input), now],
+          "UPDATE app.workflow_runs SET status = 'queued', pending_resume = $2::jsonb, attempts = 0, resume_count = resume_count + 1, error_code = NULL, error_message = NULL, updated_at = $3, response_deadline_at = $4 WHERE id = $1",
+          [run.id, JSON.stringify(input), now, responseDeadline(now)],
         );
         const text =
           input.action === 'confirm'
@@ -503,7 +506,7 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
         )
           throw fail('FORM_VERSION_CONFLICT', '表单已变化，不能保存旧暂停状态。');
         await client.query(
-          "UPDATE app.workflow_runs SET status = 'waiting_input', interrupt_id = $2, pending_resume = NULL, lease_token = NULL, lease_until = NULL, updated_at = $3 WHERE id = $1",
+          "UPDATE app.workflow_runs SET status = 'waiting_input', interrupt_id = $2, pending_resume = NULL, lease_token = NULL, lease_until = NULL, updated_at = $3, response_deadline_at = NULL WHERE id = $1",
           [runId, payload.interruptId, now],
         );
         const outputKey = `interrupt:${payload.interruptId}`;
@@ -530,6 +533,26 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
             now,
           );
           await event(client, runId, 'run.waiting_input', payload.prompt, now);
+        }
+        const pending = resumeFormSchema.safeParse(run.pendingResume);
+        if (pending.success && pending.data.action === 'update') {
+          // Release the active slot and enqueue the follow-up in the same transaction.
+          // The original chat message supplies a unique creation key for the read-only run.
+          await client.query(
+            `INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, graph_version, created_at, updated_at, response_deadline_at)
+             SELECT $1, conversation_id, id, chat_follow_up, 'qa-v1', $2, $2, $6
+             FROM app.messages
+             WHERE conversation_id = $3 AND client_message_id = $4 AND run_id = $5 AND chat_follow_up IS NOT NULL
+             ON CONFLICT (user_message_id) DO NOTHING`,
+            [
+              randomUUID(),
+              now,
+              run.conversationId,
+              pending.data.requestId,
+              runId,
+              run.responseDeadlineAt,
+            ],
+          );
         }
         return true;
       });

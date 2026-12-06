@@ -2,11 +2,13 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWorkflow } from './useWorkflow.js';
 import { useConsultationForm } from './useConsultationForm.js';
+import { formErrorMessages } from './form-error-messages.js';
 import {
   conversationDetailResponseSchema,
   conversationIdSchema,
   conversationListResponseSchema,
   createConversationResponseSchema,
+  knowledgeUnavailableAnswer,
   messageListResponseSchema,
   sendMessageResponseSchema,
   visitorSessionResponseSchema,
@@ -14,10 +16,18 @@ import {
   type ConversationMessage,
 } from '@gard/contracts';
 
+const conflictMessages = new Map([
+  ['RUN_ACTIVE', '当前会话仍在处理上一条消息，请等待完成或取消后再发送。'],
+  ['FORM_INTERRUPT_CONFLICT', '预约状态已更新，请核对最新草稿后重试。'],
+  ...formErrorMessages,
+  ['FORM_RESUME_LIMIT', '草稿的续填次数已达上限，请取消后重新预约。'],
+  ['CONVERSATION_FULL', '该会话已达到消息数量上限，请新建会话。'],
+]);
+
 class ChatRequestError extends Error {
   constructor(
     readonly status: number,
-    code?: string,
+    readonly code?: string,
   ) {
     super(
       status === 401
@@ -25,12 +35,12 @@ class ChatRequestError extends Error {
         : status === 404
           ? '找不到此会话，或当前匿名身份无权访问。'
           : status === 409
-            ? code === 'RUN_ACTIVE'
-              ? '当前会话仍在处理上一条消息，请等待完成或取消后再发送。'
-              : '重试内容与已保存内容不一致，请刷新历史后再试。'
-            : status === 503
-              ? '会话服务暂不可用，请稍后重试。'
-              : '请求未能完成，请稍后重试。',
+            ? (conflictMessages.get(code ?? '') ?? '重试内容与已保存内容不一致，请刷新历史后再试。')
+            : status === 422
+              ? (formErrorMessages.get(code ?? '') ?? '预约补充信息未通过校验，请核对最新草稿。')
+              : status === 503
+                ? '会话服务暂不可用，请稍后重试。'
+                : '请求未能完成，请稍后重试。',
     );
   }
 }
@@ -40,7 +50,15 @@ type Job = {
   timer: ReturnType<typeof setTimeout> | undefined;
   timedOut: boolean;
 };
-type Draft = { content: string; clientMessageId: string | null };
+type Draft = { content: string; clientMessageId: string | null; submittedAt?: number };
+type AnswerMetric = 'first_useful_answer' | 'response_wait_timeout' | 'no_evidence' | 'feedback';
+type AnswerTiming = {
+  started: number;
+  runId?: string;
+  sequence?: number;
+  frame?: number;
+  metric?: AnswerMetric;
+};
 
 export function useConversations() {
   const route = useRoute();
@@ -71,6 +89,7 @@ export function useConversations() {
   const sendError = ref('');
   const savedNotice = ref('');
   const historyRefreshError = ref('');
+  const answerTiming = shallowRef<AnswerTiming>();
   const drafts = new Map<string, Draft>();
   const jobs = new Map<string, Job>();
   let pendingConversationId: string | null = null;
@@ -80,10 +99,70 @@ export function useConversations() {
     onRuns: (runs) => consultation.load(selectedId.value, runs),
   });
   const consultation = useConsultationForm({
-    isBusy: () => workflow.busy.value || sending.value,
+    isBusy: () => workflow.busyForChanges.value || sending.value,
     onUnauthorized: clearIdentity,
     onAccepted: (id, runId) => workflow.load(id, runId),
   });
+
+  function clearAnswerTiming(metric?: AnswerMetric) {
+    const timing = answerTiming.value;
+    if (!timing) return;
+    if (timing.frame !== undefined) cancelAnimationFrame(timing.frame);
+    answerTiming.value = undefined;
+    if (metric) performance.measure(`gard.chat.${metric}`, { start: timing.started });
+  }
+
+  watch(
+    [
+      answerTiming,
+      messages,
+      workflow.run,
+      workflow.partialAnswer,
+      workflow.answerKind,
+      workflow.responseWaitExpired,
+    ],
+    ([timing, history, current, answer, kind, expired]) => {
+      if (!timing?.runId || timing.runId !== current?.id) return;
+      if (current.status === 'waiting_input') {
+        clearAnswerTiming();
+        return;
+      }
+      const stored = history.find(
+        (message) =>
+          message.role === 'assistant' &&
+          message.runId === timing.runId &&
+          message.sequence > (timing.sequence ?? Infinity) &&
+          message.content.trim(),
+      );
+      const visible = answer.trim() || stored?.content.trim();
+      if (visible) {
+        if (!kind && !stored?.sources.length && visible !== knowledgeUnavailableAnswer) {
+          clearAnswerTiming();
+          return;
+        }
+        timing.metric =
+          kind === 'feedback'
+            ? 'feedback'
+            : kind === 'no_evidence' || visible === knowledgeUnavailableAnswer
+              ? 'no_evidence'
+              : 'first_useful_answer';
+        if (typeof requestAnimationFrame === 'undefined') clearAnswerTiming(timing.metric);
+        else if (timing.frame === undefined)
+          timing.frame = requestAnimationFrame(() => {
+            delete timing.frame;
+            if (answerTiming.value === timing) clearAnswerTiming(timing.metric);
+          });
+      } else if (expired || current.errorCode === 'RUN_TIMEOUT') {
+        clearAnswerTiming('response_wait_timeout');
+      } else if (current.status === 'failed' || current.status === 'cancelled') {
+        clearAnswerTiming();
+      } else if (timing.frame !== undefined) {
+        cancelAnimationFrame(timing.frame);
+        delete timing.frame;
+      }
+    },
+    { flush: 'post' },
+  );
 
   function cancel(key: string) {
     const job = jobs.get(key);
@@ -135,6 +214,7 @@ export function useConversations() {
     return schema.parse(await response.json());
   }
   function resetDetail() {
+    clearAnswerTiming();
     workflow.reset();
     consultation.reset();
     conversation.value = null;
@@ -287,7 +367,7 @@ export function useConversations() {
   }
 
   async function refreshHistory() {
-    if (!ready.value || !selectedId.value) return;
+    if (!ready.value || !selectedId.value) return false;
     const id = selectedId.value;
     const job = start('refresh');
     historyRefreshError.value = '';
@@ -296,13 +376,15 @@ export function useConversations() {
         request(`/api/conversations/${id}`, conversationDetailResponseSchema, job),
         request(`/api/conversations/${id}/messages?limit=30`, messageListResponseSchema, job),
       ]);
-      if (!current('refresh', job)) return;
+      if (!current('refresh', job)) return false;
       conversation.value = detail.data;
       mergeMessages(history.data);
       // Keep the older-page cursor so a completed answer cannot discard loaded history.
       void loadList();
+      return true;
     } catch (cause) {
       if (current('refresh', job)) historyRefreshError.value = errorMessage(cause, job);
+      return false;
     } finally {
       finish('refresh', job);
     }
@@ -332,9 +414,15 @@ export function useConversations() {
   }
 
   function updateDraft(value: string) {
-    if (sending.value) return;
+    if (sending.value || value === draft.value) return;
+    const previous = drafts.get(selectedId.value);
     draft.value = value;
-    drafts.set(selectedId.value, { content: value, clientMessageId: null });
+    drafts.set(
+      selectedId.value,
+      previous?.content.trim() === value.trim()
+        ? { ...previous, content: value }
+        : { content: value, clientMessageId: null },
+    );
     sendError.value = '';
     savedNotice.value = '';
   }
@@ -344,6 +432,7 @@ export function useConversations() {
       !ready.value ||
       !conversation.value ||
       sending.value ||
+      consultation.submitting.value ||
       detailLoading.value ||
       workflow.busy.value
     )
@@ -352,8 +441,12 @@ export function useConversations() {
     if (!content || draft.value.length > 4000) return;
     const id = selectedId.value;
     const entry = drafts.get(id) ?? { content: draft.value, clientMessageId: null };
+    const hasOpenForm = workflow.runs.value.some((run) => run.status === 'waiting_input');
+    clearAnswerTiming();
+    if (!entry.clientMessageId && !hasOpenForm) answerTiming.value = { started: performance.now() };
     entry.clientMessageId ??= crypto.randomUUID();
     drafts.set(id, entry);
+    const submittedAt = (entry.submittedAt ??= Date.now());
     const job = start('send');
     sending.value = true;
     sendError.value = '';
@@ -374,12 +467,43 @@ export function useConversations() {
       draft.value = '';
       savedNotice.value =
         result.processing === 'queued'
-          ? '消息已接收，正在准备回答。'
-          : '消息已保存，此消息未关联智能回复任务。';
-      if (result.runId) void workflow.load(id, result.runId);
-      void loadList();
+          ? '消息已接收。'
+          : result.processing === 'not_configured'
+            ? '消息已保存，此消息未关联智能回复任务。'
+            : '';
+      if (result.runId) {
+        if (!hasOpenForm) {
+          if (result.duplicate) clearAnswerTiming();
+          else if (answerTiming.value)
+            answerTiming.value = {
+              started: answerTiming.value.started,
+              runId: result.runId,
+              sequence: result.data.sequence,
+            };
+          workflow.trackAccepted(id, result.runId, result.data.id, submittedAt, !result.duplicate);
+        } else {
+          clearAnswerTiming();
+          void workflow.load(id, result.runId, result.data.id, 0, submittedAt);
+        }
+        if (consultation.editable.value) void refreshHistory();
+        else void loadList();
+      } else {
+        clearAnswerTiming();
+        void refreshHistory();
+      }
     } catch (cause) {
-      if (current('send', job)) sendError.value = errorMessage(cause, job);
+      if (current('send', job)) {
+        clearAnswerTiming(job.timedOut ? 'response_wait_timeout' : undefined);
+        sendError.value = errorMessage(cause, job);
+        if (
+          cause instanceof ChatRequestError &&
+          !(cause.code === 'RUN_ACTIVE' && workflow.busyForChanges.value) &&
+          ['RUN_ACTIVE', 'FORM_VERSION_CONFLICT', 'FORM_INTERRUPT_CONFLICT'].includes(
+            cause.code ?? '',
+          )
+        )
+          void workflow.load(id);
+      }
     } finally {
       if (current('send', job)) sending.value = false;
       finish('send', job);
@@ -395,6 +519,7 @@ export function useConversations() {
     void loadDetail();
   });
   onBeforeUnmount(() => {
+    clearAnswerTiming();
     for (const key of jobs.keys()) cancel(key);
     workflow.reset();
     consultation.reset();

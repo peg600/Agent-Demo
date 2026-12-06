@@ -6,7 +6,7 @@ TASK-003准备M1基础工程，TASK-006实现拍卖目录，TASK-007实现匿名
 
 ## M0 本地基础设施
 
-范围：Docker Desktop 可用、业务 PostgreSQL、RAGFlow CPU 栈、OpenAI 配置。先不启 Langfuse，先不导入大 PDF。
+范围：Docker Desktop 可用、业务 PostgreSQL、RAGFlow CPU 栈、DeepSeek 配置。先不启 Langfuse，先不导入大 PDF。
 
 验收：Docker Server 可达；PG select 1 成功；RAGFlow healthz 与管理页可用；5–10 份演示文档索引完成；直接检索能返回正确片段与文档 ID；一次真实模型结构化输出成功。保存服务版本和镜像 digest。不能以 compose config 通过代替这些检查。
 
@@ -18,7 +18,7 @@ TASK-003准备M1基础工程，TASK-006实现拍卖目录，TASK-007实现匿名
 
 ## M2 须知问答和拍场工具
 
-范围：OpenAI 适配器、RAGFlow 检索适配器、来源映射、虚构拍场种子、查询与规则推荐、基础 SSE。OpenAI Key 仅后端读取。
+范围：DeepSeek 适配器、RAGFlow 检索适配器、来源映射、虚构拍场种子、查询与规则推荐、基础 SSE。DeepSeek Key 仅后端读取。
 
 验收：须知回答含本次检索来源；无结果/过期资料不编造；实时拍场答案与数据库一致；模型不能任意执行 SQL；SSE 有增量和最终消息，刷新后最终答案完整。
 
@@ -36,7 +36,7 @@ TASK-003准备M1基础工程，TASK-006实现拍卖目录，TASK-007实现匿名
 
 ## M5 重排 观测和故障评估
 
-范围：先验证 Fastify 中的 OpenAI 应用层重排，比较启用前后质量；本地 Langfuse、脱敏 trace、固定评估问题集和故障注入。必须观察真实模型、检索和工具链路。原生 RAGFlow rerank provider 接入另作兼容性实验，未通过时不得把本项目写成已完成 RAGFlow 原生重排。
+范围：先验证 Fastify 中的 DeepSeek 应用层重排，比较启用前后质量；本地 Langfuse、脱敏 trace、固定评估问题集和故障注入。必须观察真实模型、检索和工具链路。原生 RAGFlow rerank provider 接入另作兼容性实验，未通过时不得把本项目写成已完成 RAGFlow 原生重排。
 
 至少准备 40 条带预期结果的问题：须知 12、拍场 8、表单 8、多问题/插问 6、无结果/过期/异常 6。另加自动化隔离、重试和崩溃测试。检索集标注预期文档 ID/版本，业务集标注工具及参数，表单集标注最终字段及提交次数。
 
@@ -53,7 +53,7 @@ TASK-003准备M1基础工程，TASK-006实现拍卖目录，TASK-007实现匿名
 | 场景 | 预期行为 |
 | --- | --- |
 | RAGFlow 停止 | 明确检索不可用，不伪造知识回答；业务查询可独立执行 |
-| OpenAI 无额度 | 标识余额/权限错误，停止自动重试，保存草稿 |
+| DeepSeek 无额度 | 标识余额/权限错误，停止自动重试，保存草稿 |
 | Langfuse 停止 | 客服继续，记录观测故障，限制缓冲量 |
 | API 在提交后崩溃 | 恢复同一回执，不再次提交 |
 | 浏览器 SSE 断线 | 用事件序号补发，最终答案不重复 |

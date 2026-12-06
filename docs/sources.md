@@ -18,7 +18,7 @@
 | Langfuse SDK | [LangChain/LangGraph](https://langfuse.com/integrations/frameworks/langchain) | JS callback 接入与依赖兼容性 |
 | Docker Windows | [WSL2](https://docs.docker.com/desktop/features/wsl/) | Linux engine 与数据磁盘 |
 | Compose 覆盖 | [merge](https://docs.docker.com/reference/compose-file/merge/)、[include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) | override/reset 和最终配置校验 |
-| OpenAI API | [Quickstart](https://developers.openai.com/api/docs/quickstart) | 后端 API Key 与首次调用 |
+| DeepSeek API | [首次调用](https://api-docs.deepseek.com/) · [Responses API](https://api-docs.deepseek.com/api/create-response/) | 服务端 API Key 和 JSON Schema 输出 |
 | Pro API 福利 | [帮助中心](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)、[开发者指南](https://developers.openai.com/api/docs/guides/chatgpt-api-credits) | 领取、组织绑定及与 Codex 用量的区别 |
 
 RAGFlow v1.0.0 的 chunks 示例字段包括 content、id、document_id、document_keyword、dataset_id、positions、similarity；不要默认使用 document_name 或假定有 URL。启用 rerank 时使用实际配置的 rerank_id，并核查候选数与分页约束。最终适配器应保存脱敏响应样例做契约测试。

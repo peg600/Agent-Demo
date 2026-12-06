@@ -5,6 +5,8 @@ import type { ConsultationFields, ResumeFormInput } from '@gard/contracts';
 
 const id = '8ce38706-96c9-4c57-8bf4-6f3b18faf1be';
 const requestId = 'e26ff7ad-011d-4daf-a272-09fca9b11148';
+const mixedMessageId = 'c39241de-943d-4596-b193-a6e425fc850c';
+const mixedQuestion = '这周末有什么拍卖会？';
 const now = new Date('2026-11-27T00:00:00Z');
 const fields: ConsultationFields = {
   name: '演示访客',
@@ -53,11 +55,26 @@ function fixture() {
   let validAuction = true;
   let active = false;
   let failReceipt = false;
+  let mixedMessage: { id: string; clientId: string; runId: string; question: string } | undefined;
+  let failFollowUp = false;
+  let waitingPersisted = false;
+  let pendingWaiting = false;
+  const followUps: { id: string; sourceMessageId: string; input: string; graphVersion: string }[] =
+    [];
+  let pendingFollowUp: (typeof followUps)[number] | undefined;
   const query = vi.fn(async (sql: string, values: unknown[] = []) => {
     let rows: unknown[] = [];
-    if (sql.startsWith('SELECT visitor_id')) rows = authenticated ? [{ id }] : [];
+    if (sql === 'BEGIN') {
+      pendingWaiting = false;
+      pendingFollowUp = undefined;
+    } else if (sql === 'COMMIT' && pendingWaiting) {
+      waitingPersisted = true;
+      run.status = 'waiting_input';
+      run.pendingResume = null;
+      if (pendingFollowUp) followUps.push(pendingFollowUp);
+    } else if (sql.startsWith('SELECT visitor_id')) rows = authenticated ? [{ id }] : [];
     else if (sql.includes('JOIN app.conversations c ON c.id = r.conversation_id'))
-      rows = lease || !sql.includes('lease_token') ? [run] : [];
+      rows = (lease && !waitingPersisted) || !sql.includes('lease_token') ? [run] : [];
     else if (sql.startsWith('SELECT next_sequence')) rows = [{ sequence: 4 }];
     else if (sql.includes('FROM app.form_drafts WHERE run_id')) rows = draft ? [draft] : [];
     else if (sql.includes('FROM app.consultations WHERE draft_id')) rows = receipt ? [receipt] : [];
@@ -97,6 +114,21 @@ function fixture() {
     } else if (sql.startsWith('INSERT INTO app.consultations')) {
       if (failReceipt) throw new Error('simulated write failure');
       receipt = { id: values[0], draftId: values[1], reference: values[2], submittedAt: now };
+    } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'waiting_input'"))
+      pendingWaiting = true;
+    else if (sql.startsWith('INSERT INTO app.workflow_runs') && mixedMessage) {
+      if (failFollowUp) throw new Error('simulated follow-up insertion failure');
+      if (
+        values[2] === id &&
+        values[3] === mixedMessage.clientId &&
+        values[4] === mixedMessage.runId
+      )
+        pendingFollowUp = {
+          id: String(values[0]),
+          sourceMessageId: mixedMessage.id,
+          input: mixedMessage.question,
+          graphVersion: /chat_follow_up, '([^']+)'/.exec(sql)?.[1] ?? '',
+        };
     } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'queued'"))
       run.status = 'queued';
     else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'cancelled'")) {
@@ -126,6 +158,7 @@ function fixture() {
   return {
     repository,
     workflows,
+    followUps,
     runtime: repository.runtime(id, requestId, () => now),
     query,
     run,
@@ -149,6 +182,24 @@ function fixture() {
     },
     failReceipt() {
       failReceipt = true;
+    },
+    mixQuestion() {
+      mixedMessage = {
+        id: mixedMessageId,
+        clientId: requestId,
+        runId: id,
+        question: mixedQuestion,
+      };
+      run.pendingResume = {
+        action: 'update',
+        requestId,
+        interruptId: 'interrupt-one',
+        expectedVersion: 1,
+        fields: { name: '演示访客' },
+      };
+    },
+    setFollowUpFailure(value: boolean) {
+      failFollowUp = value;
     },
   };
 }
@@ -213,7 +264,7 @@ describe('consultation transaction boundaries (mock driver, no database)', () =>
     });
     await expect(f.runtime.submit(requestId, 2)).rejects.toMatchObject({
       status: 422,
-      code: 'FORM_VALIDATION',
+      code: 'FORM_CONSENT_REQUIRED',
     });
   });
   it('atomically writes receipt, confirmed version and idempotency result', async () => {
@@ -276,6 +327,33 @@ describe('consultation transaction boundaries (mock driver, no database)', () =>
         sql.startsWith("UPDATE app.workflow_runs SET status = 'queued'"),
       ),
     ).toBe(false);
+  });
+  it.each([
+    [{ contact: '暂未提供' }, 'FORM_INVALID_CONTACT'],
+    [{ auctionSessionId: 'demo-expired' }, 'FORM_INVALID_AUCTION'],
+  ] as const)('rejects invalid explicit card fields before enqueue (%s)', async (patch, code) => {
+    const f = fixture();
+    f.run.status = 'waiting_input';
+    f.setAuction(false);
+    await expect(
+      f.repository.resume(
+        'digest',
+        id,
+        {
+          requestId,
+          interruptId: 'interrupt-one',
+          expectedVersion: 2,
+          action: 'update',
+          fields: patch,
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ status: 422, code });
+    expect(f.query.mock.calls.some(([sql]) => sql.includes("SET status = 'queued'"))).toBe(false);
+    expect(f.query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO app.messages'))).toBe(
+      false,
+    );
+    expect(f.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
   });
   it('refuses model-invented consent and revokes confirmation on an accepted field edit', async () => {
     const f = fixture();
@@ -367,5 +445,70 @@ describe('consultation transaction boundaries (mock driver, no database)', () =>
     expect(f.query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO app.messages'))).toBe(
       false,
     );
+  });
+});
+
+describe('mixed chat form-to-question handoff', () => {
+  const waiting = {
+    interruptId: 'interrupt-two',
+    draftId: id,
+    draftVersion: 2,
+    prompt: '已记录称呼。',
+  };
+
+  it('saves the form pause and queues one read-only question from the original message in one transaction', async () => {
+    const f = fixture();
+    f.mixQuestion();
+    await expect(f.repository.pause(id, requestId, waiting, now)).resolves.toBe(true);
+    const calls = f.query.mock.calls;
+    const pause = calls.findIndex(([sql]) =>
+      sql.startsWith("UPDATE app.workflow_runs SET status = 'waiting_input'"),
+    );
+    const followUp = calls.findIndex(([sql]) => sql.startsWith('INSERT INTO app.workflow_runs'));
+    expect(calls[0]?.[0]).toBe('BEGIN');
+    expect(pause).toBeGreaterThan(0);
+    expect(followUp).toBeGreaterThan(pause);
+    expect(calls.at(-1)?.[0]).toBe('COMMIT');
+    expect(calls[followUp]?.[0]).toContain('ON CONFLICT (user_message_id) DO NOTHING');
+    expect(f.followUps).toEqual([
+      {
+        id: expect.any(String),
+        sourceMessageId: mixedMessageId,
+        input: mixedQuestion,
+        graphVersion: 'qa-v1',
+      },
+    ]);
+    expect(
+      calls.filter(
+        ([sql, values]) => sql.startsWith('INSERT INTO app.messages') && values?.[3] === 'user',
+      ),
+    ).toHaveLength(0);
+    expect(f.run).toMatchObject({ status: 'waiting_input', pendingResume: null });
+    await expect(f.repository.pause(id, requestId, waiting, now)).resolves.toBe(false);
+    expect(calls.filter(([sql]) => sql.startsWith('INSERT INTO app.workflow_runs'))).toHaveLength(
+      1,
+    );
+  });
+
+  it('rolls back the pause on follow-up insertion failure and retries from the pending resume', async () => {
+    const f = fixture();
+    f.mixQuestion();
+    f.setFollowUpFailure(true);
+    await expect(f.repository.pause(id, requestId, waiting, now)).rejects.toThrow(
+      'simulated follow-up insertion failure',
+    );
+    expect(f.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+    expect(f.run).toMatchObject({ status: 'running', pendingResume: { requestId } });
+    expect(f.followUps).toEqual([]);
+
+    f.query.mockClear();
+    f.setFollowUpFailure(false);
+    await expect(f.repository.pause(id, requestId, waiting, now)).resolves.toBe(true);
+    expect(f.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+    expect(
+      f.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO app.workflow_runs')),
+    ).toHaveLength(1);
+    expect(f.followUps).toHaveLength(1);
+    expect(f.run).toMatchObject({ status: 'waiting_input', pendingResume: null });
   });
 });

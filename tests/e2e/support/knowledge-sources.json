@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "datasetId": "e2e-deposit-dataset",
+      "documentId": "e2e-deposit-document",
+      "title": "演示保证金须知",
+      "url": null,
+      "version": "e2e-1",
+      "approved": true,
+      "effectiveAt": "2020-01-01T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z"
+    },
+    {
+      "datasetId": "e2e-deposit-dataset",
+      "documentId": "e2e-preview-document",
+      "title": "演示预展须知",
+      "url": null,
+      "version": "e2e-1",
+      "approved": true,
+      "effectiveAt": "2020-01-01T00:00:00Z",
+      "expiresAt": "2099-01-01T00:00:00Z"
+    }
+  ]
+}

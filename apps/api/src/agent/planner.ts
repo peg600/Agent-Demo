@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { auctionCategorySchema, auctionStatusSchema } from '@gard/contracts';
-import type { StructuredModel } from '../adapters/openai.js';
+import type { StructuredModel } from '../adapters/deepseek.js';
 import type { RunInput } from './ports.js';
 import { AgentError, checkAbort } from './errors.js';
 

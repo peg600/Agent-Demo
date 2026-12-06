@@ -124,6 +124,60 @@ describe('durable workflow worker without external services', () => {
     expect(vi.mocked(repository.fail).mock.calls[0]?.[2]).toBe('RUN_TIMEOUT');
     expect(repository.complete).not.toHaveBeenCalled();
   });
+  it('uses the remaining request budget while still sweeping queued runs during execution', async () => {
+    vi.useFakeTimers();
+    const { repository, engine, claim } = fixture();
+    repository.expireResponses = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(engine.execute).mockImplementation(waitingEngine);
+    const enqueued = new Date('2026-12-05T06:00:00Z');
+    vi.setSystemTime(enqueued.getTime() + 14_800);
+    Object.assign(claim, { responseDeadlineAt: new Date(enqueued.getTime() + 15_000) });
+    const worker = createWorkflowWorker(repository, engine, { pollMs: 50 });
+    try {
+      worker.start();
+      await vi.advanceTimersByTimeAsync(199);
+      expect(engine.execute).toHaveBeenCalledOnce();
+      expect(repository.claim).toHaveBeenCalledExactlyOnceWith(
+        new Date(enqueued.getTime() + 14_800),
+        20,
+      );
+      expect(repository.expireResponses).toHaveBeenCalledTimes(4);
+      expect(repository.fail).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(repository.fail).toHaveBeenCalledExactlyOnceWith(
+        claim.runId,
+        claim.leaseToken,
+        'RUN_TIMEOUT',
+        expect.any(String),
+        new Date(enqueued.getTime() + 15_000),
+      );
+      expect(repository.complete).not.toHaveBeenCalled();
+    } finally {
+      await worker.stop();
+      vi.useRealTimers();
+    }
+  });
+  it('leaves a timed-out form resume recoverable instead of cancelling a potentially committed write', async () => {
+    const { repository, engine, claim } = fixture();
+    Object.assign(claim, {
+      responseDeadlineAt: new Date(0),
+      resume: {
+        action: 'confirm',
+        confirmed: true,
+        expectedVersion: 1,
+        interruptId: 'saved',
+        requestId: randomUUID(),
+      },
+    });
+    const report = vi.fn();
+    vi.mocked(engine.execute).mockImplementation(waitingEngine);
+    const worker = createWorkflowWorker(repository, engine, { report, timeoutMs: 5 });
+    worker.start();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledOnce());
+    await worker.stop();
+    expect(engine.execute).toHaveBeenCalledOnce();
+    expect(repository.fail).not.toHaveBeenCalled();
+  });
   it('shutdown aborts work without making a recoverable lease terminal', async () => {
     const { repository, engine } = fixture();
     vi.mocked(engine.execute).mockImplementation(waitingEngine);

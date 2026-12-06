@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const business = Boolean(process.env.GARD_E2E_DATABASE_URL);
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
@@ -10,9 +12,18 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: 'pnpm --filter @gard/api dev',
-      url: 'http://127.0.0.1:3101/health/live',
-      env: { API_PORT: '3101', API_HOST: '127.0.0.1' },
+      command: business
+        ? 'node tests/e2e/support/start-business-api.mjs'
+        : 'pnpm --filter @gard/api dev',
+      url: `http://127.0.0.1:3101/health/${business ? 'ready' : 'live'}`,
+      env: {
+        API_PORT: '3101',
+        API_HOST: '127.0.0.1',
+        WEB_ORIGIN: 'http://127.0.0.1:5174',
+        LANGFUSE_ENABLED: 'false',
+        DATABASE_URL: 'postgresql://smoke:smoke@127.0.0.1:1/smoke',
+        CHECKPOINT_DATABASE_URL: 'postgresql://smoke:smoke@127.0.0.1:1/smoke',
+      },
       reuseExistingServer: false,
     },
     {

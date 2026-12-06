@@ -7,7 +7,7 @@ import type {
   FormDraft,
   ResumeFormInput,
 } from '@gard/contracts';
-import type { StructuredModel } from '../adapters/openai.js';
+import type { StructuredModel } from '../adapters/deepseek.js';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
 import { createCheckpointedEngine } from './engine.js';
@@ -74,7 +74,7 @@ function fixture() {
       if (version !== draft.version)
         throw new ConversationError(409, 'FORM_VERSION_CONFLICT', 'stale');
       if (patch.contact === 'invalid')
-        throw new ConversationError(422, 'FORM_VALIDATION', 'invalid');
+        throw new ConversationError(422, 'FORM_INVALID_CONTACT', 'invalid');
       draft.fields = { ...draft.fields, ...patch };
       draft.version++;
       draft.confirmedVersion = null;
@@ -185,11 +185,32 @@ describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
     const f = fixture();
     const first = waiting(await f.execute());
     const invalid = waiting(await f.execute(f.update(first, { contact: 'invalid' })));
-    expect(invalid.waiting.prompt).toContain('部分字段无效');
+    expect(invalid.waiting.prompt).toContain('请输入有效的手机号或邮箱');
     expect(invalid.waiting.draftVersion).toBe(first.waiting.draftVersion);
     const valid = waiting(await f.execute(f.update(invalid, fields)));
     expect(valid.waiting.draftVersion).toBeGreaterThan(first.waiting.draftVersion);
     expect(f.forms.submit).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['FORM_INVALID_CONTACT', '请输入有效的手机号或邮箱'],
+    ['FORM_INVALID_AUCTION', '拍场已结束或不可预约'],
+    ['FORM_CONSENT_REQUIRED', '请先确认同意联系'],
+    ['FORM_VERSION_CONFLICT', '草稿已更新'],
+  ])('shows a safe correction and pauses again after %s', async (code, hint) => {
+    const f = fixture();
+    const first = waiting(await f.execute());
+    const ready = waiting(await f.execute(f.update(first, fields)));
+    vi.mocked(f.forms.submit).mockRejectedValueOnce(
+      new ConversationError(
+        code === 'FORM_VERSION_CONFLICT' ? 409 : 422,
+        code,
+        'private diagnostic',
+      ),
+    );
+    const current = waiting(await f.execute(f.confirm(ready)));
+    expect(current.waiting.prompt).toContain(hint);
+    expect(current.waiting.prompt).not.toContain('private diagnostic');
+    expect(f.getDraft().receipt).toBeNull();
   });
   it('never treats text alone as confirmation or contact consent', async () => {
     const f = fixture();
@@ -272,7 +293,6 @@ describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
       checkpointer: new MemorySaver(),
       retriever: { retrieve: async () => [source] },
       auctions: {} as AuctionRepository,
-      rerank: false,
     });
     const options = { forms: f.forms, signal: new AbortController().signal, emit: async () => {} };
     const first = waiting(await engine.execute(f.input, options));

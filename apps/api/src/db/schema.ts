@@ -74,6 +74,7 @@ export const messages = appSchema.table(
     runId: uuid('run_id').references((): AnyPgColumn => workflowRuns.id, { onDelete: 'set null' }),
     sources: jsonb('sources').notNull().default([]),
     outputKey: text('output_key').notNull().default('final'),
+    chatFollowUp: text('chat_follow_up'),
   },
   (t) => [
     uniqueIndex('messages_conversation_client_idx').on(t.conversationId, t.clientMessageId),
@@ -100,11 +101,13 @@ export const workflowRuns = appSchema.table(
     input: text('input').notNull(),
     history: jsonb('history').notNull().default([]),
     graphVersion: text('graph_version').notNull().default('agent-v2'),
+    checkpointId: uuid('checkpoint_id'),
     interruptId: text('interrupt_id'),
     pendingResume: jsonb('pending_resume'),
     resumeCount: integer('resume_count').notNull().default(0),
     leaseToken: uuid('lease_token'),
     leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    responseDeadlineAt: timestamp('response_deadline_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
     nextEventSequence: integer('next_event_sequence').notNull().default(1),
     errorCode: text('error_code'),
@@ -118,6 +121,11 @@ export const workflowRuns = appSchema.table(
       .on(t.conversationId)
       .where(sql`${t.status} in ('queued', 'running')`),
     index('workflow_runs_claim_idx').on(t.status, t.leaseUntil, t.createdAt),
+    index('workflow_runs_response_deadline_idx')
+      .on(t.responseDeadlineAt)
+      .where(
+        sql`${t.status} in ('queued', 'running') AND ${t.pendingResume} IS NULL AND ${t.responseDeadlineAt} IS NOT NULL`,
+      ),
     index('workflow_runs_conversation_idx').on(t.conversationId, t.createdAt),
     check(
       'workflow_runs_status',

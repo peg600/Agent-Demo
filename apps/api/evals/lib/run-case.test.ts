@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { StructuredModel } from '../../src/adapters/openai.js';
+import type { StructuredModel } from '../../src/adapters/deepseek.js';
 import { loadCases } from './dataset.js';
 import { fixtureRetriever } from './fixtures.js';
 import { runCase } from './run-case.js';

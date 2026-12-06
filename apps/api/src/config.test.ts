@@ -3,7 +3,7 @@ import { readConfig } from './config.js';
 
 describe('local development configuration', () => {
   it('starts without database or external API credentials', () => {
-    expect(readConfig({ OPENAI_API_KEY: '', DATABASE_URL: '' })).toEqual({
+    expect(readConfig({ DEEPSEEK_API_KEY: '', DATABASE_URL: '' })).toEqual({
       host: '127.0.0.1',
       port: 3001,
       logLevel: 'info',

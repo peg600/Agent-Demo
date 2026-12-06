@@ -29,6 +29,164 @@ const id = '8ce38706-96c9-4c57-8bf4-6f3b18faf1be';
 const token = 'e26ff7ad-011d-4daf-a272-09fca9b11148';
 
 describe('workflow repository transaction boundary', () => {
+  it('retries only a failed mixed-message question once per request with a fresh checkpoint', async () => {
+    let accepted = false;
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('FROM app.visitor_sessions')) return [{ id }];
+      if (sql.includes('FOR UPDATE OF r'))
+        return [
+          {
+            id,
+            conversationId: id,
+            userMessageId: token,
+            status: 'failed',
+            retryableQuestion: true,
+            createdAt: now,
+            updatedAt: now,
+            errorCode: 'CHAT_QUESTION_FAILED',
+            errorMessage: '请重试',
+            lastEventSequence: 4,
+          },
+        ];
+      if (sql.includes("scope = 'chat.retry'")) return accepted ? [{ seen: true }] : [];
+      if (sql.startsWith('INSERT INTO app.idempotency_requests')) accepted = true;
+      return [];
+    });
+    await expect(repository.retryQuestion!('digest', id, token, now)).resolves.toMatchObject({
+      id,
+      status: 'queued',
+      errorCode: null,
+      lastEventSequence: 4,
+      retryableQuestion: false,
+      responseDeadlineAt: new Date(now.getTime() + 15_000).toISOString(),
+    });
+    // A lost response followed by another failure must not enqueue the same request again.
+    await expect(repository.retryQuestion!('digest', id, token, now)).resolves.toMatchObject({
+      id,
+      status: 'failed',
+    });
+    const updates = query.mock.calls.filter(([sql]) => sql.includes('checkpoint_id = $3'));
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.[1]?.[2]).not.toBe(token);
+    expect(updates[0]?.[1]?.[2]).toMatch(/^[\da-f-]{36}$/);
+    expect(updates[0]?.[1]?.[3]).toEqual(new Date(now.getTime() + 15_000));
+    expect(query.mock.calls.some(([sql]) => sql.includes('app.form_drafts SET'))).toBe(false);
+    expect(query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO app.messages'))).toBe(
+      false,
+    );
+  });
+
+  it('expires a bounded batch of overdue runs and records failure before committing', async () => {
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('SKIP LOCKED')) return [{ id }];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: 1 }];
+      return [];
+    });
+    await repository.expireResponses!(now);
+    const expiry = query.mock.calls.find(([sql]) => sql.includes('SKIP LOCKED'));
+    expect(expiry?.[0]).toMatch(/status IN \('queued', 'running'\) AND pending_resume IS NULL/);
+    expect(expiry?.[0]).toContain('response_deadline_at <= $1');
+    expect(expiry?.[1]).toEqual([now]);
+    const failed = query.mock.calls.find(([sql]) => sql.includes("SET status = 'failed'"));
+    expect(failed?.[1]).toEqual([id, 'RUN_TIMEOUT', expect.any(String), now]);
+    const event = query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO app.run_events'));
+    expect(event?.[1]).toEqual([
+      expect.any(String),
+      id,
+      1,
+      'run.failed',
+      expect.any(String),
+      null,
+      now,
+    ]);
+    expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+  });
+
+  it('never claims an overdue read-only run even when the expiry sweep has not run', async () => {
+    const rows = [
+      { id, graphVersion: 'qa-v1', responseDeadlineAt: now, pendingResume: null },
+      {
+        id: token,
+        conversationId: id,
+        input: '参拍',
+        graphVersion: 'qa-v1',
+        attempts: 0,
+        history: [],
+        responseDeadlineAt: new Date(now.getTime() + 200),
+        pendingResume: null,
+      },
+    ];
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('SKIP LOCKED')) return [rows.shift()];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: 1 }];
+      return [];
+    });
+    await expect(repository.claim(now, 20)).resolves.toMatchObject({
+      runId: token,
+      responseDeadlineAt: new Date(now.getTime() + 200),
+    });
+    const claimed = query.mock.calls.filter(([sql]) =>
+      sql.startsWith("UPDATE app.workflow_runs SET status = 'running'"),
+    );
+    expect(claimed.map(([, values]) => values?.[0])).toEqual([token]);
+    expect(claimed[0]?.[1]?.[2]).toEqual(new Date(now.getTime() + 20_000));
+  });
+
+  it('publishes the existing receipt when a confirmation run exhausts recovery after its business commit', async () => {
+    let calls = 0;
+    let sequence = 0;
+    const reference = `DEMO-${id}`;
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('SKIP LOCKED') && calls++ === 0)
+        return [
+          {
+            id,
+            conversationId: id,
+            attempts: 3,
+            graphVersion: 'agent-v2',
+            pendingResume: { action: 'confirm' },
+          },
+        ];
+      if (sql.includes('SELECT c.reference FROM app.consultations')) return [{ reference }];
+      if (sql.includes('SELECT next_sequence')) return [{ sequence: 2 }];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: ++sequence }];
+      return [];
+    });
+    await expect(repository.claim(now, 20)).resolves.toBeNull();
+    const events = query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO app.run_events'));
+    expect(events.map(([, values]) => values?.[3])).toEqual(['answer.delta', 'run.completed']);
+    expect(events[0]?.[1]?.[4]).toContain(reference);
+    expect(query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO app.consultations'))).toBe(
+      false,
+    );
+    expect(query.mock.calls.some(([sql]) => sql.includes("SET status = 'failed'"))).toBe(false);
+    expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+  });
+
+  it('terminalizes an invalid stored resume without repeatedly rolling back the claim', async () => {
+    let calls = 0;
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('SKIP LOCKED') && calls++ === 0)
+        return [
+          {
+            id,
+            conversationId: id,
+            input: '续填',
+            history: [],
+            attempts: 0,
+            graphVersion: 'agent-v2',
+            pendingResume: { action: 'unknown' },
+          },
+        ];
+      if (sql.includes('RETURNING next_event_sequence')) return [{ seq: 1 }];
+      return [];
+    });
+    await expect(repository.claim(now, 20)).resolves.toBeNull();
+    const failed = query.mock.calls.find(([sql]) => sql.includes("SET status = 'failed'"));
+    expect(failed?.[1]).toEqual([id, 'INVALID_RESUME', expect.any(String), now]);
+    expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+  });
+
   it('does not publish an answer after cancellation or lease loss', async () => {
     const { repository, query, release } = driver(() => []);
     await expect(

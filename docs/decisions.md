@@ -91,3 +91,37 @@
 新增决策时填写：编号、名称、状态、确认日期、用户确认依据、背景、选择与理由、影响与代价、关联任务，以及替代的旧决策编号（如有）。
 
 状态使用“已确认”或“已被替代”。旧决策被替代时保留原内容，补充新决策引用。DEC-003 与 DEC-004 补充技术方向，DEC-005 授权基础工程准备，不扩展为完整业务实现。
+
+## DEC-011 单聊天框与混合消息串行执行
+
+- 状态为已确认。2026-12-05，用户明确要求“按照 c 方案来改，改之前先提交代码”。
+- 取代 DEC-010 中前端使用独立文本续填入口的做法。聊天继续使用同一输入框，表单明确同意、版本绑定确认及取消动作沿用既有边界。
+- 首版每条消息最多续填一个已有表单运行，随后创建一个只读问答运行。通过现有消息标识和运行唯一来源约束关联两步。表单暂停与问答入队在同一事务中提交。
+
+## DEC-012 对话模型切换至 DeepSeek
+
+- 状态为已确认。2026-12-05，用户要求完全停用 OpenAI，Agent 和 RAGFlow 都使用 DeepSeek。
+- 取代 DEC-004 的运行时对话模型供应商与应用层重排供应商。Agent 使用 DeepSeek Responses API，RAGFlow 的 Chat 使用其原生 DeepSeek 供应商。
+- DeepSeek 官方 API 未公开文本 Embedding。RAGFlow 的向量模型属于单独的选型，决定和部署状态见 TASK-013。
+
+## DEC-013 RAGFlow 本地向量服务
+
+- 2026-12-05，用户要求确认 RAGFlow 能否自动下载模型，并在可行时配置适合的模型。TASK-013 r2 采用 RAGFlow v1.0.0 的 Builtin 接口与 CPU TEI，选择支持中文的 `Qwen/Qwen3-Embedding-0.6B`。
+- Compose 启动时下载公开向量模型，缓存绑定 G 盘项目目录。TEI 通过 RAGFlow 的内部容器网络提供推理。数据集显式选择该模型。
+- 这项变更补齐 DEC-012 的向量部署。项目的应用层重排仍按 DEC-012 配置。 [上游配置](https://ragflow.io/docs/v1.0.0/configurations#embedding-service) · [模型说明](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+
+## DEC-014 本机 TEI 使用 NVIDIA GPU
+
+- 2026-12-05，用户要求将适用的推理切到 GPU。TASK-013 r3 将 DEC-013 的 CPU TEI 改为面向 RTX 50 系列的 CUDA TEI，Compose 为 TEI 分配一张 NVIDIA GPU。
+
+## DEC-015 客服首答时限与知识短路径
+
+- 2026-12-06，用户确认按本轮讨论实施。浏览器首个实质答复以 P95 ≤10 秒为目标，15 秒提供可见反馈。进度、未获证据的超时反馈和实质答案分别记录。
+- 清晰的独立只读意图可绕过模型规划，知识快路径直接采用经过来源核对的检索顺序。审核并生效的 FAQ 可通过当前 SSE 提前发布，其他知识答案引用校验通过后发布。
+- 读答截止时间包括分流与排队，同一混合消息的后续问答继承截止时间。保留 DEC-011 的顺序、版本和幂等语义。worker 租约 20 秒，每 4 秒续期。逐句生成校验与工作队列分流后续根据质量和延迟数据决定。
+
+## DEC-016 Cross-encoder 默认重排
+
+- 2026-12-06，用户要求用 cross-encoder 为 RAGFlow 候选评分，DeepSeek 只在低置信度时参与重排。本地沿用 NVIDIA TEI，新增独立 BGE 重排服务，保留现有向量服务和索引。
+- 复杂和短路径使用同一策略。先按审核清单过滤候选，评分服务异常时使用原检索顺序。低置信且有剩余时间时最多执行一次 DeepSeek 重排，输出仍须引用允许的候选。
+- 沿用 Qwen 模型及 G 盘缓存，通过同一内部地址生成文档和查询向量。RAGFlow 开源版 v1.0.0 的内置 DeepDoc 使用 CPU。[TEI 硬件支持](https://huggingface.co/docs/text-embeddings-inference/en/supported_models#supported-hardware) · [RAGFlow v1.0.0 发布说明](https://github.com/infiniflow/ragflow/releases/tag/v1.0.0#compatibility-and-limitations)

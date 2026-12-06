@@ -1,14 +1,16 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本：10。更新日期：2026-12-04。关联 DEC-001 至 DEC-010、TASK-010 r2。
+文档版本 18，更新于 2026-12-06。关联 DEC-001 至 DEC-016、TASK-015 r2。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
 ## 当前实现与设计边界
 
-已有协作文档、环境模板、Docker基础设施、拍卖目录、匿名会话与消息历史。TASK-008增加知识检索/结构化模型适配器、LangGraph只读任务工作流、PostgresSaver检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009增加对话式咨询表单、显式同意与确认、幂等提交、interrupt/resume和前端续填面板。TASK-010增加Langfuse追踪（默认关闭，见 [可观测性](observability.md)）与离线评估集（见 [评估集](evaluation.md)）。真实数据库迁移、种子、模型/RAGFlow、Langfuse联调与浏览器联调尚未执行；本轮未启动业务容器。见 [表单与恢复](conversation-forms.md)、[知识问答与工作流](knowledge-workflow.md)、[会话模块](conversations.md)、[拍卖目录模块](auction-catalog.md)，实际验证状态见result.md。
+已有协作文档、环境模板、Docker 基础设施、拍卖目录、匿名会话与消息历史。TASK-008 增加知识检索、结构化模型适配器、LangGraph 只读任务工作流、PostgresSaver 检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009 增加对话式咨询表单、显式同意与确认、幂等提交和中断恢复。TASK-010 增加 [Langfuse 追踪](observability.md) 和 [离线评估集](evaluation.md)。TASK-011 将文本续填合入聊天入口，增加混合消息的串行交接。对模型、数据库和知识检索的实际验证状态见 [实施结果](result.md)。
 
-用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop；前后端和自有容器配置集中在本仓库。模型通过 OpenAI API 调用，密钥稍后配置。
+等待表单期间的同步分流最多等待 5 秒。模型不可用时，明确的单句拍卖问题可直接进入只读问答，涉及表单或意图不明的文本会收到澄清。两条结构化续填入口共用联系方式与拍场校验。混合消息字段校验失败时，只排队处理独立问题并保存说明，原草稿继续等待。见 [对话表单](conversation-forms.md)。
+
+用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。Agent 调用 DeepSeek Responses API。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
 
 工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。单API进程调度持久化运行表，不增加独立队列或多Agent自主协作。
 
@@ -17,10 +19,11 @@
 flowchart LR
   U[浏览器 Vue 聊天页面] -->|同源代理 REST 和 SSE| A[宿主机 Fastify API]
   A --> G[LangGraph 工作流]
-  G -->|规划 回答和候选重排| O[OpenAI API]
+  G -->|候选评分| T[GPU TEI cross-encoder]
+  G -->|规划 回答和低置信重排| O[DeepSeek Responses API]
   G --> K[知识检索适配器]
   K --> R[Docker RAGFlow]
-  R --> E[OpenAI Embedding]
+  R --> E[本地 GPU TEI 与 Qwen3-Embedding-0.6B]
   G --> T[拍场查询和表单工具]
   T --> P[(Docker 业务 PostgreSQL)]
   A --> P
@@ -28,7 +31,7 @@ flowchart LR
   A -->|脱敏追踪（可选）| L[Docker Langfuse]
 ```
 
-前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，但两者使用独立网络及数据库；PG/RAGFlow 镜像按本机下载摘要固定，运行数据绑定到 G:/Agent-Demo/data 并被 Git 忽略（DEC-006）。RAGFlow 的五个内部依赖不发布宿主端口。Langfuse 保持独立 Compose 项目，本轮未调整其存储。后续完整容器演示再为自有前后端增加 Dockerfile 和应用 Compose。
+前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，两者使用独立网络及数据库。PG/RAGFlow 镜像按本机下载摘要固定，运行数据和向量模型缓存绑定到 `G:/Agent-Demo/data` 并被 Git 忽略（DEC-006）。RAGFlow 的基础依赖及 TEI 仅在内部网络开放。Langfuse 使用独立 Compose 项目。后续完整容器演示再为自有前后端增加 Dockerfile 和应用 Compose。
 
 | 服务 | 宿主地址 | 职责 |
 | --- | --- | --- |
@@ -36,10 +39,11 @@ flowchart LR
 | Fastify | `127.0.0.1:3001` | REST/SSE、访问者识别、运行调度 |
 | 业务 PostgreSQL | `127.0.0.1:5433` | 消息、草稿、拍场、回执、检查点 |
 | RAGFlow | `127.0.0.1:8080` | 知识库管理、检索 |
+| TEI | 容器网络 `http://tei:80` | 使用 NVIDIA GPU 生成文档与查询向量 |
 | Langfuse | `127.0.0.1:3000` | 模型和工具追踪 |
 | Langfuse 对象服务 | `127.0.0.1:9090` | 自托管附件接口 |
 
-RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks 和 NATS；业务 PostgreSQL 不替代它们。Langfuse 使用独立 PostgreSQL、ClickHouse、Redis、对象存储及 web/worker；本地覆盖配置默认不启动其 AI Gateway。版本与依据见 [官方资料](sources.md)。
+RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAGFlow 的基础依赖为 Elasticsearch、MySQL、对象存储、Kvrocks 和 NATS。Langfuse 使用独立 PostgreSQL、ClickHouse、Redis、对象存储及 web/worker，本地覆盖配置默认关闭其 AI Gateway。版本与依据见 [官方资料](sources.md)。
 
 ## 业务范围
 
@@ -59,7 +63,7 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | `apps/api/src/routes/` | 会话、消息、事件、恢复及健康接口 |
 | `apps/api/src/agent/` | 图、状态、规划器、节点和恢复 |
 | `apps/api/src/tools/` | 知识检索、拍场查询、咨询提交 |
-| `apps/api/src/adapters/` | OpenAI、RAGFlow、Langfuse、业务接口 |
+| `apps/api/src/adapters/` | DeepSeek、RAGFlow、Langfuse、业务接口 |
 | `apps/api/src/db/` 和 `drizzle/` | 业务 schema、仓储、迁移与种子 |
 | `packages/contracts/` | API、SSE、工具与状态共享 schema |
 | `knowledge/`、`evals/` | 演示文档、来源清单、固定问题及结果 |
@@ -69,7 +73,7 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 
 ## Agent 工作流
 
-输入鉴权 → 结构化拆解 → 程序校验任务依赖 DAG → 调度就绪任务 → 工具调用或表单追问 → 汇总回答和引用。
+输入鉴权之后，审核 FAQ 可直接返回明确答案。窄词表命中的独立只读问题走业务工具或知识短路径。其余输入使用结构化拆解、依赖 DAG 校验、工具调用或表单追问，然后汇总回答与引用。
 
 规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。agent-v2任务类型为知识问答、拍场查询、澄清、咨询收集；每次最多一个咨询任务。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，按拓扑顺序串行执行。当前汇总按顺序拼接各任务结果，不额外让模型改写引用；首次表单追问同时展示已完成问答及来源。
 
@@ -86,7 +90,7 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | `visitors`、`visitor_sessions`（已定义） | 服务端访问者、令牌HMAC摘要、固定30天过期时间 |
 | `conversations`（已定义） | `id`、`visitor_id`归属、标题、时间、消息数量、下一消息序号；同访客client_conversation_id唯一 |
 | `messages`（已定义） | 会话、角色、内容、序号、run_id、sources、output_key；同会话client_message_id及sequence唯一，每run/output_key的assistant消息唯一 |
-| `workflow_runs`（已定义） | 归属会话、原消息、输入/历史快照、状态、图版本、租约令牌/期限、重试次数、错误、interrupt_id、pending_resume和resume_count；运行ID即graph thread ID |
+| `workflow_runs`（已定义） | 归属会话、原消息、输入和历史快照、状态、图版本、答复截止时间、租约令牌和期限、重试次数、错误和恢复信息 |
 | `run_events`（已定义） | 事件类型、文本、taskId及时间；`(run_id, seq)`唯一 |
 | `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
 | `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
@@ -105,13 +109,15 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 
 使用 `@langchain/langgraph-checkpoint-postgres`，缺项或确认节点通过 `interrupt()` 暂停，同一 thread ID 配合 `Command({ resume: ... })` 恢复。节点恢复会重入，读取输入、确认、提交拆成独立节点，写操作幂等。[官方恢复规则](https://docs.langchain.com/oss/javascript/langgraph/interrupts)
 
-每个会话可有多条工作流，初版最多一个待完成表单。表单暂停期间插问须知，创建另一个只读工作流，保留原运行和草稿；回答后提示继续。明确继续才恢复原流程。无法区分补字段、修改、取消和新问题时追问，不将所有消息直接传给 resume。
+每个会话最多一个待完成表单。表单等待时，同一个聊天入口可接受明确字段、独立问题或两者的组合。服务端验证字段及目标版本后恢复原运行。混合消息在原运行回到等待状态的同一事务中创建只读问答运行。用户原话保存一次，`clientMessageId` 关联续填，问答运行以这条数据库消息作为唯一来源。含糊输入在聊天中追问。联系同意、提交和取消通过聊天中的明确操作处理。
 
-已实现：每个会话最多一个queued/running任务；waiting_input释放活动名额，但每会话最多一个开放草稿。后台扫描过期租约并按检查点恢复，每次执行最多3次领取；120秒租约、20秒续期、270秒单次总时限。新运行使用agent-v2，旧qa-v1保持原图。恢复绑定原生interrupt ID、草稿版本和requestId，每次合法续填重置领取次数，最多50次续填；检查点记录已消费请求，旧输入不进入下一次中断。状态写入受租约令牌保护；同run检查点另有advisory lock；助手消息及答案/终态事件同事务提交，追问按run和output_key去重。发布或检查点故障保留可接管租约。取消未提交草稿会关闭流程；已提交返回冲突，不能撤回已发出的模型请求或已保存咨询。
+问答运行失败时，可独立重试同一个公开 run。每次确认的重试保持事件序号并由服务端分配新的只读检查点 ID。原表单草稿和运行继续等待输入。
+
+每个会话最多一个活动任务和一个开放草稿，`waiting_input` 释放活动名额。worker 以 20 秒租约领取，每 4 秒续期，每次执行最多领取 3 次。答复截止时间从 API 进入起算 15 秒，涵盖分流、排队和执行。过期只读运行停止继续执行，混合消息的独立问答继承前一动作的截止时间。明确接受的表单续填仍由原检查点和幂等请求恢复，提交结果以数据库为准。状态写入受租约令牌保护，检查点受同 run 的 advisory lock 保护。助手全文和终态事件同事务提交，追问按 run 和 `output_key` 去重。取消未提交草稿会关闭流程，已提交时返回冲突。
 
 ## API 和 SSE
 
-已实现的拍卖目录GET接口见 [目录接口文档](auction-catalog.md)，只读公开演示数据不需要匿名会话。会话接口见 [会话模块](conversations.md)，运行及SSE见 [工作流模块](knowledge-workflow.md)，表单见 [表单与恢复](conversation-forms.md)。下表health/ready仍是后续设计。
+已实现的拍卖目录 GET 接口见 [目录接口文档](auction-catalog.md)，只读公开演示数据不需要匿名会话。会话接口见 [会话模块](conversations.md)，运行及 SSE 见 [工作流模块](knowledge-workflow.md)，表单见 [表单与恢复](conversation-forms.md)。
 
 | 方法及路径 | 行为 |
 | --- | --- |
@@ -126,8 +132,9 @@ RAGFlow 默认 CPU 路径附带 Elasticsearch、MySQL、对象存储、Kvrocks �
 | `GET /api/runs/:id/form` | 草稿、缺项、版本及回执 |
 | `POST /api/runs/:id/resume` | 请求 ID、interrupt ID、草稿版本和输入 |
 | `POST /api/runs/:id/cancel` | 停止后续执行 |
+| `POST /api/runs/:id/retry-question` | 用请求 ID 幂等重试失败的混合消息问答 |
 | `GET /health/live` | 已实现，检查 API 进程存活 |
-| `GET /health/ready` | 待实现，用于检查数据库及必需配置是否就绪 |
+| `GET /health/ready` | 验证业务 PostgreSQL 与关键迁移、检查点 PostgreSQL 与所需表，以及会话和模型的本地配置。就绪返回 200，否则返回 503 |
 
 Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、SameSite=Lax，写接口校验 Origin；开发监听 loopback。所有会话、事件、草稿、恢复和提交入口验证归属。匿名 cookie 仅适合单机演示，不代表正式用户身份；前端传 userId 不能改变归属。
 
@@ -139,12 +146,12 @@ Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、
 
 小型中文 Markdown/TXT 起步，按主题和版本分文档，导入后检查解析、切片及元数据。过期版本禁用并重建索引；错误召回用类别、版本和阈值过滤；无有效证据则澄清。引用只能来自本次有效检索。实时档期和状态始终查询业务工具。
 
-Chat 与 Embedding 分别配置。第一版采用 RAGFlow 混合召回 + Fastify 应用层 OpenAI 重排：最多返回 10 个候选片段，模型以结构化输出给出候选 ID 顺序及相关性，程序校验 ID 属于候选集、去重并取前 5 个，保留原文和引用。超时或无效输出退回原检索排序并记录降级，不编造片段。它增加模型调用成本，必须做开启前后的检索对照测试。
-
-这与用户描述中“在 RAGFlow 内配置重排”的位置存在差异：当前只有 OpenAI Key，不能假定 RAGFlow 镜像自带 reranker 或 OpenAI 提供兼容的 rerank endpoint。第一版 `RAGFLOW_RERANK_ID` 留空，`RERANK_MODE=openai`；原生 RAGFlow + CPU TEI/provider 重排作为后续兼容性验证项，成功后再切换。不能把应用层重排写成已完成 RAGFlow 原生重排。此项是本轮方案说明，不替用户宣称已有能力。
+RAGFlow 混合召回最多返回 10 个候选片段。两条知识路径默认用独立 GPU TEI 的 `BAAI/bge-reranker-base` 评分，取前 5 个片段生成带引用答案。评分置信度低且时间充足时，调用一次 DeepSeek 重排。TEI 不可用或超时时采用原召回顺序。DeepSeek 重排失败时采用已验证的 cross-encoder 排序。审核 FAQ 直接答复，普通知识仍核对引用。 [配置及事件](knowledge-workflow.md)
 
 ## 观测与验收
 
 Langfuse 按 TASK-010 r2 记录工作流运行、模型调用、检索和表单操作。conversationId 与 runId 用于关联同一次会话及运行。埋点只采集运行元数据，模型完成结构校验后才记录成功，失败记录固定状态。追踪默认关闭。配置、各埋点采集的字段与验证方式见 [可观测性](observability.md)。
 
 评测通过同一运行中的任务开始事件识别执行路径，检查回复中的事实、引用文档和各轮表单状态。数据集与运行方式见 [评估集](evaluation.md)。真实服务验收另覆盖模型、RAGFlow、数据库写入与重启恢复、SSE 重连及访客隔离，见 [实施计划](implementation-plan.md)。
+
+浏览器记录发送至首段实质答案的延迟，无证据和超时分别记录。10 秒 P95 是真实发布环境的验收目标。 [观测口径](observability.md)

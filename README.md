@@ -3,7 +3,7 @@ An AI Customer Support Agent Demo
 
 嘉德智能客服 Agent 的 Windows 本地演示项目，目标包括参拍须知问答、拍场查询推荐、对话表单、多问题拆解及中断恢复。业务使用虚构资料，不连接真实拍卖生产系统。
 
-技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker，模型使用 OpenAI API。当前已有拍卖目录、匿名会话、知识问答与Agent工作流、运行状态、引用展示，以及对话式咨询表单、确认提交和中断恢复的前后端代码。数据库、模型、RAGFlow与浏览器联调仍待执行；完整观测尚未实现。表单操作与接口见 [表单与恢复](docs/conversation-forms.md)。
+技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [实施结果](docs/result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
 
 ## 开发入口
 
@@ -17,7 +17,7 @@ An AI Customer Support Agent Demo
 - [分阶段实施与验收](docs/implementation-plan.md)：从环境到完整演示的任务和验证标准。
 - [官方资料](docs/sources.md)：固定版本及关键机制依据。
 
-数据库和 RAGFlow 在 Docker Desktop，前后端先在宿主机热更新；PostgreSQL/RAGFlow 数据绑定到本项目 `data/`，整个数据目录不提交 Git。根 `compose.yaml` 管理启动配置；当前尚未启动业务容器。
+数据库和 RAGFlow 在 Docker Desktop，前后端在宿主机热更新。根 `compose.yaml` 管理启动配置，RAGFlow 的 TEI 向量服务在本机 NVIDIA GPU 上运行 Qwen3-Embedding-0.6B。运行数据和首次自动下载的权重缓存绑定到项目 `data/`，该目录由 Git 忽略。[本地向量模型配置](docs/local-development.md#ragflow-本地向量模型)
 
 基础前后端可以独立于 Docker 启动：在项目根目录执行 `pnpm dev`，访问 `http://127.0.0.1:5173/setup` 检查连接。首页拍卖目录需要业务PostgreSQL，并先执行 `pnpm db:migrate` 和 `pnpm db:seed`；这些写库步骤本轮未执行。实际验证结果见 [实施结果](docs/result.md)。
 

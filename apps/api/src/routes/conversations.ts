@@ -23,6 +23,7 @@ import {
   resumeRunResponseSchema,
 } from '@gard/contracts';
 import type { FormRepository, WorkflowRepository } from '../agent/ports.js';
+import { createChatMessageRouter } from '../agent/chat-message-router.js';
 import { streamRunEvents } from './run-stream.js';
 import {
   ConversationError,
@@ -50,7 +51,12 @@ export async function registerConversationRoutes(
   repository: ConversationRepository,
   clock: () => Date,
   config: () => ConversationConfig = readConversationConfig,
-  workflows?: { repository: WorkflowRepository; wake: () => void; forms?: FormRepository },
+  workflows?: {
+    repository: WorkflowRepository;
+    wake: () => void;
+    forms?: FormRepository;
+    routeChatMessage?: ReturnType<typeof createChatMessageRouter>;
+  },
 ) {
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
@@ -126,6 +132,7 @@ export async function registerConversationRoutes(
   }
   const id = (request: FastifyRequest) =>
     z.object({ id: conversationIdSchema }).strict().parse(request.params).id;
+  const routeChatMessage = workflows?.routeChatMessage ?? createChatMessageRouter();
   app.post(
     '/api/visitor-session',
     { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
@@ -185,12 +192,21 @@ export async function registerConversationRoutes(
   app.post(
     '/api/conversations/:id/messages',
     endpoint(sendMessageResponseSchema, async (request, reply, settings, now) => {
-      const result = await repository.send(
-        requiredDigest(request, settings),
-        id(request),
-        sendMessageSchema.parse(request.body),
-        now,
-      );
+      const digest = requiredDigest(request, settings);
+      const conversationId = id(request);
+      const input = sendMessageSchema.parse(request.body);
+      const prepared = await repository.prepareChat?.(digest, conversationId, input, now);
+      const result = prepared?.duplicate
+        ? prepared.result
+        : prepared?.draft
+          ? await repository.send(
+              digest,
+              conversationId,
+              input,
+              now,
+              await routeChatMessage(input.content, prepared.draft, request.signal),
+            )
+          : await repository.send(digest, conversationId, input, now);
       reply.status(result.duplicate ? 200 : result.processing === 'queued' ? 202 : 201);
       if (result.processing === 'queued') workflows?.wake();
       return result;
@@ -255,6 +271,26 @@ export async function registerConversationRoutes(
         return { data: await runs.cancel(requiredDigest(request, settings), id(request), now) };
       }),
     );
+    const retryQuestion = runs.retryQuestion?.bind(runs);
+    if (retryQuestion) {
+      app.post(
+        '/api/runs/:id/retry-question',
+        endpoint(workflowRunResponseSchema, async (request, reply, settings, now) => {
+          const { requestId } = z.object({ requestId: z.uuid() }).strict().parse(request.body);
+          const data = await retryQuestion(
+            requiredDigest(request, settings),
+            id(request),
+            requestId,
+            now,
+          );
+          if (data.status === 'queued') {
+            reply.status(202);
+            workflows.wake();
+          }
+          return { data };
+        }),
+      );
+    }
     app.get('/api/runs/:id/events', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       try {

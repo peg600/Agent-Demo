@@ -47,12 +47,17 @@ const {
   run: activeRun,
   events: runEvents,
   partialAnswer,
+  responseWaitExpired,
   cancelling,
+  retryingQuestion,
+  canRetryQuestion,
   error: workflowError,
   connection,
   busy: runBusy,
+  busyForChanges: runBusyForChanges,
   reconnect,
   cancelRun,
+  retryQuestion,
 } = workflow;
 const statusLabels = {
   queued: '等待处理',
@@ -78,6 +83,19 @@ const steps = computed(() =>
     ['plan.ready', 'task.started', 'task.completed'].includes(event.type),
   ),
 );
+const visiblePartialAnswer = computed(() => {
+  if (!partialAnswer.value.trim()) return '';
+  const lastUserSequence = messages.value.findLast((message) => message.role === 'user')?.sequence;
+  return messages.value.some(
+    (message) =>
+      message.role === 'assistant' &&
+      message.runId === activeRun.value?.id &&
+      message.sequence > (lastUserSequence ?? 0) &&
+      message.content === partialAnswer.value,
+  )
+    ? ''
+    : partialAnswer.value;
+});
 
 function onInput(event: Event) {
   updateDraft((event.target as HTMLTextAreaElement).value);
@@ -181,7 +199,9 @@ function onInput(event: Event) {
               {{ olderError }} 可再次点击加载。
             </p>
           </div>
-          <p v-if="!messages.length" class="chat-empty">此会话还没有消息，可以先写下你的问题。</p>
+          <p v-if="!messages.length && !visiblePartialAnswer" class="chat-empty">
+            此会话还没有消息，可以先写下你的问题。
+          </p>
           <ol v-else class="message-list" aria-label="消息历史">
             <li
               v-for="message in messages"
@@ -218,15 +238,27 @@ function onInput(event: Event) {
                 </ol>
               </details>
             </li>
+            <li
+              v-if="visiblePartialAnswer"
+              class="message message-assistant answer-preview"
+              aria-live="polite"
+            >
+              <div class="message-meta"><strong>客服助手</strong></div>
+              <p>{{ visiblePartialAnswer }}</p>
+            </li>
           </ol>
           <section
-            v-if="activeRun || workflowError || runBusy"
+            v-if="activeRun || workflowError || runBusy || responseWaitExpired"
             class="workflow-panel"
             aria-label="回答处理状态"
           >
             <div class="workflow-heading">
               <strong role="status">{{
-                activeRun ? statusLabels[activeRun.status] : '读取运行状态…'
+                responseWaitExpired
+                  ? '本次等待已结束'
+                  : activeRun
+                    ? statusLabels[activeRun.status]
+                    : '读取运行状态…'
               }}</strong>
               <button
                 v-if="activeRun && ['queued', 'running'].includes(activeRun.status)"
@@ -238,11 +270,21 @@ function onInput(event: Event) {
               </button>
             </div>
             <p
-              v-if="connection === 'connecting' || connection === 'reconnecting'"
+              v-if="
+                !responseWaitExpired &&
+                (connection === 'connecting' || connection === 'reconnecting')
+              "
               class="muted"
               role="status"
             >
               {{ connection === 'reconnecting' ? '连接中断，正在重连…' : '正在连接执行状态…' }}
+            </p>
+            <p v-if="responseWaitExpired" class="muted" role="status">
+              {{
+                visiblePartialAnswer
+                  ? '上方是目前可用的回答。'
+                  : '暂未收到回答，若有结果会显示在会话中。'
+              }}
             </p>
             <ol v-if="steps.length" class="run-steps">
               <li v-for="step in steps" :key="step.id">
@@ -257,8 +299,17 @@ function onInput(event: Event) {
               </li>
             </ol>
             <p v-if="activeRun?.status === 'failed'" class="chat-error" role="alert">
-              {{ activeRun.errorMessage ?? '本次回答未能完成，请稍后重新提问。' }}
+              {{ activeRun.errorMessage ?? '本次回答未能完成。' }}
             </p>
+            <button
+              v-if="canRetryQuestion"
+              type="button"
+              class="secondary"
+              :disabled="runBusy || sending || formSubmitting"
+              @click="retryQuestion"
+            >
+              {{ retryingQuestion ? '正在重试…' : '只重试回答' }}
+            </button>
             <p v-if="activeRun?.status === 'cancelled'" class="muted">
               已取消本次回答，提问与已有历史仍保留。
             </p>
@@ -266,16 +317,13 @@ function onInput(event: Event) {
               <p>{{ workflowError }}</p>
               <button class="secondary" @click="reconnect">重新连接</button>
             </div>
-            <div v-if="partialAnswer" class="answer-preview">
-              <span class="muted">正在接收回答片段</span>
-              <p>{{ partialAnswer }}</p>
-            </div>
           </section>
           <ConsultationForm
             v-if="formDraft"
+            :key="formDraft.id"
             :draft="formDraft"
             :editable="formEditable"
-            :busy="runBusy || sending || formLoading"
+            :busy="runBusyForChanges || sending || formLoading"
             :submitting="formSubmitting"
             :error="formError"
             :notice="formNotice"
@@ -293,9 +341,9 @@ function onInput(event: Event) {
               <p>最新历史读取失败，回答可能已保存。{{ historyRefreshError }}</p>
               <button type="button" class="secondary" @click="refreshHistory">重新读取历史</button>
             </div>
-            <label for="chat-content">咨询内容</label>
+            <label for="chat-content">聊天消息</label>
             <p v-if="formDraft && formEditable" class="muted">
-              此处用于另问问题，不会自动修改预约。继续填表请使用上方“补充表单信息”。
+              在这里补充或修改预约信息，也可以同时问拍卖相关问题。
             </p>
             <textarea
               id="chat-content"
@@ -303,13 +351,21 @@ function onInput(event: Event) {
               :disabled="sending"
               maxlength="4000"
               rows="4"
-              placeholder="例如：参拍前需要了解什么？再帮我找北京的书画拍场。"
+              :placeholder="
+                formDraft && formEditable
+                  ? '例如：称呼改为小张，这周末有什么拍卖会？'
+                  : '例如：参拍前需要了解什么？再帮我找北京的书画拍场。'
+              "
               aria-describedby="composer-help"
               @input="onInput"
             ></textarea>
             <div class="composer-footer">
               <span id="composer-help">{{ draft.length }} / 4000 · Enter 换行</span
-              ><button :disabled="sending || runBusy || !draft.trim() || draft.length > 4000">
+              ><button
+                :disabled="
+                  sending || formSubmitting || runBusy || !draft.trim() || draft.length > 4000
+                "
+              >
                 {{
                   sending
                     ? '正在发送…'
@@ -317,7 +373,7 @@ function onInput(event: Event) {
                       ? '回答处理中'
                       : sendError
                         ? '重试发送'
-                        : '发送问题'
+                        : '发送消息'
                 }}
               </button>
             </div>

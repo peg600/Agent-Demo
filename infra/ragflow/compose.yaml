@@ -1,6 +1,7 @@
 # Adapted from RAGFlow v1.0.0 docker-compose*.yml; see vendor/UPSTREAM.json.
-# Deliberately contains only the CPU + Elasticsearch + MySQL dependency stack.
+# Local stack with Elasticsearch, MySQL, and NVIDIA TEI inference.
 name: gard-ragflow
+x-tei-model: &tei-model ${TEI_MODEL:-Qwen/Qwen3-Embedding-0.6B}
 x-logging: &logging
   driver: json-file
   options:
@@ -16,6 +17,10 @@ services:
       KVROCKS_HOST: kvrocks
       KVROCKS_PORT: "6379"
       HF_HOME: /root/.cache/huggingface
+      COMPOSE_PROFILES: tei-gpu
+      TEI_HOST: tei
+      TEI_BASE_URL: http://tei:80
+      TEI_MODEL: *tei-model
       RAGFLOW_INGESTOR_CONCURRENT_WORKERS: "1"
       RAGFLOW_INGESTOR_PAGE_CONCURRENCY: "1"
     depends_on:
@@ -24,6 +29,7 @@ services:
       minio: { condition: service_healthy }
       kvrocks: { condition: service_healthy }
       nats: { condition: service_started }
+      tei: { condition: service_started }
     ports:
       - "127.0.0.1:8080:80"
     volumes:
@@ -53,6 +59,88 @@ services:
       interval: 15s
       timeout: 10s
       start_period: 120s
+      retries: 40
+    networks: [ragflow]
+    logging: *logging
+
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:120-1.10
+    restart: unless-stopped
+    cpus: 2.0
+    mem_limit: 6g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      RAYON_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    command:
+      - --model-id
+      - *tei-model
+      - --dtype
+      - float16
+      - --tokenization-workers
+      - "2"
+      - --max-batch-tokens
+      - "2048"
+      - --max-concurrent-requests
+      - "32"
+    volumes:
+      - type: bind
+        source: ../../data/ragflow/tei
+        target: /data
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30m
+      retries: 40
+    networks: [ragflow]
+    logging: *logging
+
+  tei-rerank:
+    image: ghcr.io/huggingface/text-embeddings-inference:120-1.10
+    restart: unless-stopped
+    cpus: 2.0
+    mem_limit: 4g
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      RAYON_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    command:
+      - --model-id
+      - ${TEI_RERANK_MODEL:-BAAI/bge-reranker-base}
+      - --dtype
+      - float16
+      - --tokenization-workers
+      - "2"
+      - --max-batch-tokens
+      - "2048"
+      - --max-concurrent-requests
+      - "32"
+    ports:
+      - "127.0.0.1:8082:80"
+    volumes:
+      - type: bind
+        source: ../../data/ragflow/tei-rerank
+        target: /data
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30m
       retries: 40
     networks: [ragflow]
     logging: *logging
