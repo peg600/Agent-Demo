@@ -20,3 +20,12 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
   const parsed = configSchema.parse(environment);
   return { host: parsed.API_HOST, port: parsed.API_PORT, logLevel: parsed.LOG_LEVEL };
 }
+
+const workerConfigSchema = z.object({
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+});
+
+export function readWorkerConfig(environment: NodeJS.ProcessEnv = process.env) {
+  const { WORKER_CONCURRENCY: concurrency } = workerConfigSchema.parse(environment);
+  return { concurrency };
+}

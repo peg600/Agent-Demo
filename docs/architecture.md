@@ -1,6 +1,6 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 20，更新于 2026-12-06。关联 DEC-001 至 DEC-017、TASK-017 r1。
+文档版本 21，更新于 2026-12-06。关联 DEC-001 至 DEC-018、TASK-018 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
@@ -12,7 +12,7 @@
 
 用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。Agent 调用 DeepSeek Responses API。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
 
-工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果；独立 worker 从 PostgreSQL 领取 run，每副本串行执行一条。等待表单期间的同步分流仍由请求所在的 API 完成。
+工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果。独立 worker 从 PostgreSQL 领取 run，每个副本最多并发执行 `WORKER_CONCURRENCY` 条，默认 1。等待表单期间的同步分流仍由请求所在的 API 完成。
 
 ## 本地拓扑
 ```mermaid
@@ -114,7 +114,9 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 问答运行失败时，可独立重试同一个公开 run。每次确认的重试保持事件序号并由服务端分配新的只读检查点 ID。原表单草稿和运行继续等待输入。
 
-混合子问题读取原消息之前的会话历史，复用审核 FAQ 和简单拍场只读入口。规划器接收的快照屏蔽常见电话和邮箱，并保留目录 ID 和日期。表单恢复沿用原检查点及已接受的写入命令。自动恢复次数耗尽时，尚可恢复的草稿可由访客重试原操作或取消。worker 完成一条后继续领取直到队空。
+混合子问题读取原消息之前的会话历史，复用审核 FAQ 和简单拍场只读入口。规划器接收的快照屏蔽常见电话和邮箱，并保留目录 ID 和日期。表单恢复沿用原检查点及已接受的写入命令。自动恢复次数耗尽时，尚可恢复的草稿可由访客重试原操作或取消。
+
+每个 worker 进程有 1–16 个执行槽，共用 Node.js 事件循环。每槽一次领取一条 run，等待远程响应时其他槽可继续工作；任一槽空闲即继续领取。每条 run 独立续租和处理失败。停止进程时先停止领取，等待所有在途工作结束再关闭连接。每个在执行的 run 在同一数据库会话持有自己的检查点锁，LangGraph 使用同池的其他连接读写检查点。每进程检查点连接上限为并发数的 3 倍，按需建立连接，业务查询另有连接池。
 
 每个会话最多一个活动任务和一个开放草稿，`waiting_input` 释放活动名额。worker 以 20 秒租约领取，每 4 秒续期，每次执行最多领取 3 次。答复截止时间从 API 进入起算 15 秒，涵盖分流、排队和执行。过期只读运行停止继续执行，混合消息的独立问答继承前一动作的截止时间。明确接受的表单续填仍由原检查点和幂等请求恢复，提交结果以数据库为准。状态写入受租约令牌保护，检查点受同 run 的 advisory lock 保护。助手全文和终态事件同事务提交，追问按 run 和 `output_key` 去重。取消未提交草稿会关闭流程，已提交时返回冲突。
 

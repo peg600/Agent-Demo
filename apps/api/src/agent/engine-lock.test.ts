@@ -3,6 +3,7 @@ import type { AuctionRepository } from '../repositories/auction-repository.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
 
 const state = vi.hoisted(() => ({
+  pool: vi.fn(),
   query: vi.fn(),
   release: vi.fn(),
   end: vi.fn(),
@@ -11,6 +12,9 @@ const state = vi.hoisted(() => ({
 vi.mock('./form-engine.js', () => ({ executeFormGraph: state.executeFormGraph }));
 vi.mock('pg', () => ({
   Pool: class {
+    constructor(config: unknown) {
+      state.pool(config);
+    }
     on() {}
     async connect() {
       return { query: state.query, release: state.release };
@@ -28,7 +32,8 @@ const input = {
   input: '问题',
   history: [],
 };
-function fixture() {
+function fixture(concurrency?: number) {
+  state.pool.mockReset();
   state.query.mockReset();
   state.release.mockReset();
   state.end.mockReset();
@@ -40,11 +45,26 @@ function fixture() {
   vi.stubEnv('MAX_TOOL_CALLS_PER_RUN', '8');
   vi.stubEnv('TOOL_TIMEOUT_MS', '15000');
   vi.stubEnv('RERANK_MODE', 'none');
-  return createAgentEngine({} as AuctionRepository);
+  return createAgentEngine({} as AuctionRepository, concurrency);
 }
 afterEach(() => vi.unstubAllEnvs());
 
 describe('checkpoint advisory lock connection lifecycle (mock driver)', () => {
+  it.each([
+    [undefined, 3],
+    [2, 6],
+  ])('budgets checkpoint connections for concurrency %s', async (concurrency, max) => {
+    const engine = fixture(concurrency);
+    state.query.mockRejectedValueOnce(new Error('simulated query failure'));
+    await expect(
+      engine.execute(input, { signal: new AbortController().signal, emit: async () => {} }),
+    ).rejects.toMatchObject({ code: 'CHECKPOINT_UNAVAILABLE' });
+    expect(state.pool).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ max, application_name: 'gard-worker-checkpoint' }),
+    );
+    await engine.close();
+  });
+
   it('classifies trusted form business errors without exposing their raw details', async () => {
     for (const [code, expected] of [
       ['FORM_ALREADY_OPEN', 'FORM_ALREADY_OPEN'],

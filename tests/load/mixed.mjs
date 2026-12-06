@@ -1,18 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { measureResources } from './resources.mjs';
 
 const { values } = parseArgs({
   options: {
     api: { type: 'string', default: 'http://127.0.0.1:53101' },
     origin: { type: 'string', default: 'http://127.0.0.1:5173' },
     workers: { type: 'string' },
+    concurrency: { type: 'string', default: '1' },
+    'worker-ids': { type: 'string' },
+    'postgres-id': { type: 'string' },
     rounds: { type: 'string', default: '4' },
     out: { type: 'string' },
   },
 });
 const api = new URL(values.api);
 const workers = Number(values.workers);
+const concurrency = Number(values.concurrency);
+const workerIds = values['worker-ids']?.split(',');
+if (!Number.isInteger(concurrency) || concurrency < 1)
+  throw new Error('Specify a positive integer for --concurrency');
+if (
+  Boolean(workerIds) !== Boolean(values['postgres-id']) ||
+  (workerIds && (workerIds.length !== workers || new Set(workerIds).size !== workers))
+)
+  throw new Error('Provide a distinct container ID per worker and one PostgreSQL container ID');
 const rounds = Number(values.rounds);
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(api.hostname) || api.protocol !== 'http:')
   throw new Error('Use a loopback URL for the isolated benchmark API');
@@ -208,12 +221,19 @@ if (warmup.some((s) => s.outcome !== 'ok')) {
   throw new Error('Warm-up did not receive all three expected answers and sources');
 }
 const samples = [];
-for (let round = 1; round <= rounds; round++) {
-  samples.push(...(await batch(burstSize, round)));
+async function runRounds() {
+  for (let round = 1; round <= rounds; round++) {
+    samples.push(...(await batch(burstSize, round)));
+  }
 }
+const resources = workerIds
+  ? await measureResources(workerIds, values['postgres-id'], runRounds)
+  : await runRounds();
 const report = {
   generatedAt: new Date().toISOString(),
   configuredWorkers: workers,
+  concurrencyPerWorker: concurrency,
+  resources,
   rounds,
   burstSize,
   warmup,

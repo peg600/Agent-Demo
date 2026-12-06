@@ -114,6 +114,80 @@ describe('durable workflow worker without external services', () => {
     expect(repository.complete).not.toHaveBeenCalled();
     expect(repository.fail).not.toHaveBeenCalled();
   });
+  it('reuses the first free slot while another run is waiting and enforces the process limit', async () => {
+    const { repository, engine, claim } = fixture();
+    const runs = Array.from({ length: 3 }, () => ({
+      ...claim,
+      runId: randomUUID(),
+      leaseToken: randomUUID(),
+    }));
+    const claimNext = vi.mocked(repository.claim).mockReset();
+    for (const run of runs) claimNext.mockResolvedValueOnce(run);
+    claimNext.mockResolvedValue(null);
+    const finishes = new Map<string, () => void>();
+    vi.mocked(engine.execute).mockImplementation(async ({ runId }) => {
+      await new Promise<void>((resolve) => finishes.set(runId, resolve));
+      return { answer: '已处理', sources: [] };
+    });
+    const worker = createWorkflowWorker(repository, engine, { concurrency: 2, pollMs: 60_000 });
+    try {
+      worker.start();
+      await vi.waitFor(() => expect(finishes.size).toBe(2));
+      worker.wake();
+      expect(claimNext).toHaveBeenCalledTimes(2);
+      finishes.get(runs[1]!.runId)!();
+      await vi.waitFor(() => expect(finishes.has(runs[2]!.runId)).toBe(true));
+      expect(repository.complete).toHaveBeenCalledExactlyOnceWith(
+        runs[1]!.runId,
+        runs[1]!.leaseToken,
+        expect.anything(),
+        expect.any(Date),
+      );
+    } finally {
+      const stopping = worker.stop();
+      for (const finish of finishes.values()) finish();
+      await stopping;
+    }
+    expect(repository.complete).toHaveBeenCalledTimes(3);
+    expect(claimNext).toHaveBeenCalledTimes(3);
+  });
+  it('continues the other lease while one concurrent run loses its heartbeat', async () => {
+    const { repository, engine, claim } = fixture();
+    const other = { ...claim, runId: randomUUID(), leaseToken: randomUUID() };
+    vi.mocked(repository.claim).mockResolvedValueOnce(other);
+    vi.mocked(repository.heartbeat).mockImplementation(async (id) => id === other.runId);
+    let finish!: () => void;
+    vi.mocked(engine.execute).mockImplementation(async (input, options) => {
+      if (input.runId === claim.runId) return waitingEngine(input, options);
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      options.signal.throwIfAborted();
+      return { answer: '已处理', sources: [] };
+    });
+    const worker = createWorkflowWorker(repository, engine, { concurrency: 2, heartbeatMs: 5 });
+    try {
+      worker.start();
+      await vi.waitFor(() => expect(repository.claim).toHaveBeenCalledTimes(3));
+      expect(repository.heartbeat).toHaveBeenCalledWith(
+        other.runId,
+        other.leaseToken,
+        expect.any(Date),
+        20,
+      );
+    } finally {
+      const stopping = worker.stop();
+      finish?.();
+      await stopping;
+    }
+    expect(repository.fail).not.toHaveBeenCalled();
+    expect(repository.complete).toHaveBeenCalledExactlyOnceWith(
+      other.runId,
+      other.leaseToken,
+      expect.anything(),
+      expect.any(Date),
+    );
+  });
   it('drains a burst before the next poll and preserves a wake during an empty claim', async () => {
     const { repository, engine, claim } = fixture();
     const runs = Array.from({ length: 4 }, () => ({ ...claim, runId: randomUUID() }));

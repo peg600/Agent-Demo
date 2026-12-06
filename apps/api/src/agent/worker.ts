@@ -33,11 +33,13 @@ const failureMessages: Record<string, string> = {
   FORM_LIMIT: '本次表单已达到续填上限，请取消后重新创建。',
 };
 
-// One process executes one run at a time; DB leases also guard against another process.
+type WorkerSlot = { current?: Promise<void>; wakeRequested: boolean };
+
 export function createWorkflowWorker(
   repository: WorkflowRepository,
   engine: AgentEngine,
   options: {
+    concurrency?: number;
     clock?: () => Date;
     pollMs?: number;
     leaseSeconds?: number;
@@ -60,8 +62,9 @@ export function createWorkflowWorker(
     throw new RangeError('Workflow heartbeat must be positive and shorter than the lease');
   let stopped = true;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let current: Promise<void> | undefined;
-  let wakeRequested = false;
+  const slots = Array.from({ length: options.concurrency ?? 1 }, (): WorkerSlot => ({
+    wakeRequested: false,
+  }));
   let expiryScan: Promise<void> | undefined;
   let lastReport = -Infinity;
 
@@ -219,26 +222,29 @@ export function createWorkflowWorker(
       options.report?.();
     }
   }
-  function wake() {
+  function wakeSlot(slot: WorkerSlot) {
     if (stopped) return;
-    wakeRequested = true;
-    if (current) return;
-    current = drain()
+    slot.wakeRequested = true;
+    if (slot.current) return;
+    slot.current = drain(slot)
       .catch(report)
       .finally(() => {
-        current = undefined;
-        if (wakeRequested) wake();
+        delete slot.current;
+        if (slot.wakeRequested) wakeSlot(slot);
       });
   }
-  async function drain() {
+  async function drain(slot: WorkerSlot) {
     while (!stopped) {
-      wakeRequested = false;
+      slot.wakeRequested = false;
       const worked = await executeOne();
-      if (!worked && !wakeRequested) break;
+      if (!worked && !slot.wakeRequested) break;
     }
   }
+  function wake() {
+    for (const slot of slots) wakeSlot(slot);
+  }
   function poll() {
-    // Expiry must advance even when the only worker is occupied by another run.
+    // Expiry must advance even when every execution slot is occupied.
     if (!expiryScan && repository.expireResponses) {
       expiryScan = repository
         .expireResponses(now())
@@ -260,7 +266,7 @@ export function createWorkflowWorker(
     async stop() {
       stopped = true;
       clearInterval(timer);
-      await Promise.all([current, expiryScan]);
+      await Promise.all([...slots.map((slot) => slot.current), expiryScan]);
       await flushTracing();
     },
   };

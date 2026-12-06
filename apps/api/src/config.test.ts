@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readConfig } from './config.js';
+import { readConfig, readWorkerConfig } from './config.js';
 
 describe('local development configuration', () => {
   it('starts without database or external API credentials', () => {
@@ -21,5 +21,17 @@ describe('local development configuration', () => {
   it('supports an explicit container bind address and rejects arbitrary hostnames', () => {
     expect(readConfig({ API_HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
     expect(() => readConfig({ API_HOST: 'invalid-host' })).toThrow();
+  });
+});
+
+describe('worker process configuration', () => {
+  it('runs one slot by default and accepts explicit concurrency up to 16', () => {
+    expect(readWorkerConfig({}).concurrency).toBe(1);
+    expect(readWorkerConfig({ WORKER_CONCURRENCY: '2' }).concurrency).toBe(2);
+    expect(readWorkerConfig({ WORKER_CONCURRENCY: '16' }).concurrency).toBe(16);
+  });
+
+  it.each(['', '-2', '0', '1.5', '17', 'many'])('rejects invalid concurrency %j', (value) => {
+    expect(() => readWorkerConfig({ WORKER_CONCURRENCY: value })).toThrow(/WORKER_CONCURRENCY/);
   });
 });

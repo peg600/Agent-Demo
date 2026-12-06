@@ -1,18 +1,20 @@
 import { shutdownTracing } from './adapters/tracing.js';
 import { createAgentEngine } from './agent/engine.js';
 import { createWorkflowWorker } from './agent/worker.js';
-import { loadRootEnv } from './config.js';
+import { loadRootEnv, readWorkerConfig } from './config.js';
 import { createAuctionRepository } from './repositories/auction-repository.js';
 import { createFormRepository } from './repositories/form-repository.js';
 import { createWorkflowRepository } from './repositories/workflow-repository.js';
 
 loadRootEnv();
+const { concurrency } = readWorkerConfig();
 const auctions = createAuctionRepository();
 const workflows = createWorkflowRepository();
 const forms = createFormRepository();
-const engine = createAgentEngine(auctions);
+const engine = createAgentEngine(auctions, concurrency);
 const worker = createWorkflowWorker(workflows, engine, {
   forms,
+  concurrency,
   report: () => console.warn('Workflow scheduler unavailable'),
 });
 

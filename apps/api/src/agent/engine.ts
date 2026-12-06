@@ -267,7 +267,10 @@ export function createCheckpointedEngine(deps: EngineDependencies): AgentEngine 
   };
 }
 
-export function createAgentEngine(auctionRepository: AuctionRepository): AgentEngine {
+export function createAgentEngine(
+  auctionRepository: AuctionRepository,
+  concurrency = 1,
+): AgentEngine {
   let engine: AgentEngine | undefined;
   let pool: Pool | undefined;
   return {
@@ -282,7 +285,9 @@ export function createAgentEngine(auctionRepository: AuctionRepository): AgentEn
         const reranker = createKnowledgeReranker(env);
         pool = new Pool({
           connectionString: env.CHECKPOINT_DATABASE_URL,
-          max: 3,
+          // Each active run pins a lock session while its graph reads and writes checkpoints.
+          max: 3 * concurrency,
+          application_name: 'gard-worker-checkpoint',
           connectionTimeoutMillis: 3000,
           query_timeout: 6000,
           statement_timeout: 5000,

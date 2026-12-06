@@ -77,5 +77,8 @@ services:
       retries: 6
   worker:
     <<: *service
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     command: ["node", "apps/api/dist/worker.js"]
     stop_grace_period: 5m

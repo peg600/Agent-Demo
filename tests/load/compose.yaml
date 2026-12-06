@@ -80,6 +80,9 @@ services:
       retries: 30
   worker:
     <<: *app
-    environment: *app-env
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: ${GARD_LOAD_WORKER_CONCURRENCY:-1}
+      DATABASE_URL: postgresql://gard_load:fixture-only@postgres:5432/gard_load?application_name=gard-load-worker
     stop_grace_period: 5m
     command: ['node', 'apps/api/dist/worker.js']
