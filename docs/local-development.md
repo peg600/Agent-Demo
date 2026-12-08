@@ -15,7 +15,7 @@
 | 对话模型 | Agent 需要根 `.env` 中的 `DEEPSEEK_API_KEY`。默认模型为 `deepseek-flash`。 | 在 DeepSeek 平台生成 Key，填入服务端环境并重启 API。用虚构用例验证响应能按 Schema 输出。 |
 | 知识检索 | Compose 内置 NVIDIA GPU 向量服务，首次启动自动下载 `Qwen/Qwen3-Embedding-0.6B`。Agent 仍需根 `.env` 中的 `RAGFLOW_API_KEY`、`RAGFLOW_DATASET_IDS`。 | 在 RAGFlow 选择内置向量模型，创建数据集并解析 `knowledge/demo-consultation.md`，把 API token 和数据集 ID 填回根 `.env`。需要用 RAGFlow 自己聊天时，在其 Model providers 配置 DeepSeek Chat。 |
 | 引用来源 | 默认的 `knowledge/sources.local.json` 尚不存在。API 使用它核验检索片段的知识库、文档、版本和有效期。 | 从 `knowledge/sources.example.json` 复制本地文件，用 RAGFlow 实际返回的 dataset ID 和 document ID 建立映射，核对版本、有效期后设 `approved: true`。若使用其他路径，设置 `KNOWLEDGE_SOURCES_PATH`。 |
-| Langfuse（验证追踪时需要） | 已有 `infra/langfuse/.env`，缺少 `infra/langfuse/vendor`，应用端追踪关闭，两项项目密钥为空。 | 运行 `pwsh -File scripts/prepare-upstream.ps1 -Service langfuse` 获取固定版本，按下文“后期开启 Langfuse”启动独立栈。进入本地 Langfuse 创建项目及 API keys，将 public/secret key 分别填入根 `.env` 的 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`，核对 `LANGFUSE_BASE_URL`，设 `LANGFUSE_ENABLED=true` 并重启 API。 |
+| Langfuse | 2026-12-06 已在本机部署 4.86.0，本地项目 ID 为 `gard-customer-agent`。 | 本机访问 `http://127.0.0.1:3000`。凭据保存在本地环境文件，启动方式见下文。 |
 
 校验评测数据、运行本地替身测试可以独立于以上外部服务。使用固定检索、拍场和表单数据的真实模型评测需要可用聊天模型；真实知识库问答还需要已审核的来源与可用的 RAGFlow 索引。
 
@@ -136,13 +136,13 @@ Invoke-RestMethod http://127.0.0.1:8082/rerank -Method Post -ContentType 'applic
 
 `index` 是请求中候选片段的零基索引。上面的测试中，相关片段的索引为 `1`。默认模型 `BAAI/bge-reranker-base` 首次启动下载到 `data/ragflow/tei-rerank`。重排在 Agent 拿到 RAGFlow 候选后执行，无需在 RAGFlow 数据集重复绑定重排模型或重新索引。通过 `infra/ragflow/.env` 的 `TEI_RERANK_MODEL` 更换模型时，需重新校准重排阈值。 [TEI 重排 REST API](https://huggingface.co/docs/text-embeddings-inference/quick_tour#re-rankers)
 
-## 后期开启 Langfuse
+## 本地 Langfuse
 
-业务链路完成后再启动观测栈：
+本机沿用现有项目与 Docker 卷。新机器需先准备上游文件和私有环境配置。
 
 ```powershell
-pwsh -File scripts/prepare-upstream.ps1 -Service langfuse
-pwsh -File scripts/init-local-env.ps1 -Service langfuse
+if (!(Test-Path infra/langfuse/vendor/docker-compose.yml)) { pwsh -File scripts/prepare-upstream.ps1 -Service langfuse }
+if (!(Test-Path infra/langfuse/.env)) { pwsh -File scripts/init-local-env.ps1 -Service langfuse }
 $lfArgs = @('--project-name','gard-langfuse','--project-directory','infra/langfuse/vendor','--env-file','infra/langfuse/.env','-f','infra/langfuse/vendor/docker-compose.yml','-f','infra/langfuse/compose.local.yaml')
 docker compose @lfArgs config --quiet
 docker compose @lfArgs up -d
@@ -150,7 +150,11 @@ docker compose @lfArgs ps
 Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 ```
 
-本项目默认直连 DeepSeek。访问本地 Langfuse 注册管理员、创建项目，把项目 public/secret key 写入根 `.env`，设置 `LANGFUSE_ENABLED=true`。所有内部数据库端口由 override 隐藏，两套第三方依赖各有数据库和卷。
+本机通过 Langfuse 的 headless initialization 创建了管理员和项目。登录邮箱和密码分别在 `infra/langfuse/.env` 的 `LANGFUSE_INIT_USER_EMAIL`、`LANGFUSE_INIT_USER_PASSWORD`。新部署也可在控制台创建项目并生成项目凭据。根 `.env` 使用对应的 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 和 `LANGFUSE_ENABLED=true`。修改后重新创建 API 和 worker。宿主机使用 `http://127.0.0.1:3000`，Docker Desktop 内的客服通过 `http://host.docker.internal:3000` 导出。独立的 PostgreSQL、ClickHouse、Redis、MinIO 使用 Langfuse 专属卷。 [上游初始化说明](https://langfuse.com/self-hosting/administration/headless-initialization)
+
+## 从两张图升级到统一工作流
+
+升级到迁移 0009 时，先准备同一版本的 API 与 worker 镜像，停止旧 API 接收请求，并让所有旧 worker 停止领取、结束在途执行。旧 worker 只认识图版本，会把新版只读 run 当作普通表单任务。确认旧进程已退出后执行应用迁移，再启动同版 API 与所有 worker。迁移保留公开 runId、既有检查点标识和草稿。只读问答失败重试时分配新 checkpoint_id；已有表单仍从原检查点继续。
 
 ## 前后端与后续业务命令
 
@@ -173,3 +177,5 @@ Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 | 重启后丢数据 | 项目 data/ 是否仍在、挂载路径是否改变；Langfuse 另查其 named volumes |
 
 PG/RAGFlow 日常使用根目录 `docker compose stop`；`docker compose down` 删除容器和网络但保留 data/。Langfuse 仍使用独立配置和 named volumes，不要把 `down -v` 当普通重启步骤。备份业务 PG 使用 pg_dump 的自定义格式和输出文件参数，恢复测试另建空数据库；RAGFlow 的原始演示知识文件和来源清单也随项目保留。备份、真实 `.env`、上游下载缓存及容器数据均不提交 Git。
+
+迁移 0010 增加子任务队列。升级时先让旧 worker 结束在途任务并退出，执行 `pnpm db:migrate`，再启动同一版本的 API 和 worker。两个单槽副本即可并行处理同一计划内的两个独立任务。单槽单副本仍可运行，任务会顺序领取。已有表单从原检查点恢复。

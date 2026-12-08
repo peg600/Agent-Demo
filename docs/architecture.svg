@@ -49,7 +49,7 @@
   <!-- graph -->
   <rect x="820" y="100" width="230" height="72" rx="9" fill="#f7f1e8" stroke="#b28450" stroke-width="1.4"/>
   <text x="935" y="131" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a26">LangGraph 图</text>
-  <text x="935" y="152" font-size="11.5" text-anchor="middle" fill="#7a6f66">agent-v2 / qa-v1</text>
+  <text x="935" y="152" font-size="11.5" text-anchor="middle" fill="#7a6f66">agent-v2</text>
 
   <!-- pg app -->
   <rect x="300" y="250" width="240" height="86" rx="9" fill="#fffdf9" stroke="#c9bdb0" stroke-width="1.2"/>

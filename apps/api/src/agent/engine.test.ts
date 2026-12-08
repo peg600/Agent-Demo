@@ -1,4 +1,4 @@
-import { MemorySaver } from '@langchain/langgraph';
+import { Annotation, END, MemorySaver, START, StateGraph } from '@langchain/langgraph';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createCheckpointedEngine } from './engine.js';
@@ -353,7 +353,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
     const { engine, retriever } = fixture();
     const emit = vi.fn(async () => {});
     const first = await engine.execute(input, { signal: signal(), emit });
-    if ('waiting' in first) throw new Error('qa-v1 must not pause for forms');
+    if ('waiting' in first) throw new Error('read-only runs must not pause for forms');
     const count = emit.mock.calls.length;
     const second = await engine.execute(input, { signal: signal(), emit });
     expect(second).toEqual(first);
@@ -374,7 +374,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
       }),
     ).rejects.toThrow('simulated process failure');
     const answer = await engine.execute(input, { signal: signal(), emit: async () => {} });
-    if ('waiting' in answer) throw new Error('qa-v1 must not pause for forms');
+    if ('waiting' in answer) throw new Error('read-only runs must not pause for forms');
     expect(answer.answer).toContain('second');
     expect(retriever.retrieve.mock.calls.map((call) => call[0])).toEqual(['first', 'second']);
   });
@@ -385,7 +385,12 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
         throw new AgentError('RETRIEVAL_UNAVAILABLE', 'offline');
       return [chunk];
     });
-    const followUp = { ...input, chatFollowUp: true };
+    const followUp: RunInput = {
+      ...input,
+      graphVersion: 'agent-v2',
+      executionMode: 'read_only',
+      chatFollowUp: true,
+    };
     const emit = vi.fn(async () => {});
     await expect(engine.execute(followUp, { signal: signal(), emit })).rejects.toMatchObject({
       code: 'CHAT_QUESTION_FAILED',
@@ -435,7 +440,7 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
         events.push(event);
       },
     });
-    if ('waiting' in result) throw new Error('qa-v1 must not pause for forms');
+    if ('waiting' in result) throw new Error('read-only runs must not pause for forms');
     expect(result.sources).toEqual([]);
     expect(result.answer).toContain('无法确认');
     expect(events.map((event) => event.type)).toEqual([
@@ -444,6 +449,59 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
       'task.completed',
     ]);
   });
+  it('finishes an in-flight legacy read-only checkpoint after migration without replanning', async () => {
+    const checkpointer = new MemorySaver();
+    const legacyState = Annotation.Root({
+      input: Annotation<RunInput>(),
+      tasks: Annotation<AgentTask[]>(),
+      index: Annotation<number>(),
+      attempts: Annotation<number>(),
+      retries: Annotation<number>(),
+      results: Annotation<never[]>(),
+    });
+    // Seed the old graph's channel layout without any executionMode or form state.
+    const legacy = new StateGraph(legacyState)
+      .addNode('plan', () => ({
+        tasks: [task('one')],
+        index: 0,
+        attempts: 0,
+        retries: 0,
+        results: [],
+      }))
+      .addNode('reserve', () => ({ attempts: 1 }))
+      .addNode('execute', () => {
+        throw new Error('old worker stopped');
+      })
+      .addEdge(START, 'plan')
+      .addEdge('plan', 'reserve')
+      .addEdge('reserve', 'execute')
+      .addEdge('execute', END)
+      .compile({ checkpointer });
+    await expect(
+      legacy.invoke(
+        { input: { ...input, graphVersion: 'qa-v1' } },
+        {
+          configurable: { thread_id: input.runId },
+        },
+      ),
+    ).rejects.toThrow('old worker stopped');
+    const structured = model([]);
+    const generate = vi.spyOn(structured, 'generate');
+    const engine = createCheckpointedEngine({
+      checkpointer,
+      model: structured,
+      retriever: { retrieve: async () => [chunk] },
+      auctions: {} as AuctionRepository,
+    });
+    const migrated: RunInput = { ...input, graphVersion: 'agent-v2', executionMode: 'read_only' };
+    const options = { signal: signal(), emit: async () => {} };
+    await expect(
+      engine.execute({ ...migrated, executionMode: 'standard' }, options),
+    ).rejects.toMatchObject({ code: 'CHECKPOINT_INVALID' });
+    await expect(engine.execute(migrated, options)).resolves.toMatchObject({ answer: '演示回答' });
+    expect(generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer']);
+  });
+
   it('charges a replayed execute node after checkpoint recovery against the same budget', async () => {
     const { engine, retriever } = fixture([task('one')], async () => [chunk], 1);
     await expect(

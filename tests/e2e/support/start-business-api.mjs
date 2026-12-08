@@ -41,6 +41,7 @@ const env = {
   SESSION_SECRET: 'gard-e2e-fixture-secret-only-for-this-business-test',
   LANGFUSE_ENABLED: 'false',
   LOG_LEVEL: 'warn',
+  WORKER_CONCURRENCY: '1',
 };
 const pool = new Pool({ connectionString: databaseUrl, max: 1, connectionTimeoutMillis: 3000 });
 pool.on('error', () => {});
@@ -66,7 +67,7 @@ try {
 try {
   provider.listen(3102, '127.0.0.1');
   await once(provider, 'listening');
-  const children = ['src/server.ts', 'src/worker.ts'].map((entry) =>
+  const children = ['src/server.ts', 'src/worker.ts', 'src/worker.ts'].map((entry) =>
     launch(['--import', 'tsx', entry], env),
   );
   const exits = children.map((child) => once(child, 'exit'));

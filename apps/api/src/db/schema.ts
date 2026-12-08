@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -101,6 +102,7 @@ export const workflowRuns = appSchema.table(
     input: text('input').notNull(),
     history: jsonb('history').notNull().default([]),
     graphVersion: text('graph_version').notNull().default('agent-v2'),
+    executionMode: text('execution_mode').notNull().default('standard'),
     checkpointId: uuid('checkpoint_id'),
     interruptId: text('interrupt_id'),
     pendingResume: jsonb('pending_resume'),
@@ -109,6 +111,7 @@ export const workflowRuns = appSchema.table(
     leaseUntil: timestamp('lease_until', { withTimezone: true }),
     responseDeadlineAt: timestamp('response_deadline_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
+    taskToolCalls: integer('task_tool_calls').notNull().default(0),
     nextEventSequence: integer('next_event_sequence').notNull().default(1),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
@@ -132,6 +135,40 @@ export const workflowRuns = appSchema.table(
       sql`${t.status} in ('queued', 'running', 'waiting_input', 'completed', 'failed', 'cancelled')`,
     ),
     check('workflow_runs_counts', sql`${t.attempts} >= 0 AND ${t.nextEventSequence} > 0`),
+    check('workflow_runs_execution_mode', sql`${t.executionMode} in ('standard', 'read_only')`),
+    check('workflow_runs_retired_graph', sql`${t.graphVersion} <> 'qa-v1'`),
+  ],
+);
+
+export const workflowTasks = appSchema.table(
+  'workflow_tasks',
+  {
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => workflowRuns.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').notNull(),
+    displayOrder: integer('display_order').notNull(),
+    plan: jsonb('plan').notNull(),
+    checkpointId: uuid('checkpoint_id').notNull(),
+    responseDeadlineAt: timestamp('response_deadline_at', { withTimezone: true }),
+    status: text('status').notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    leaseToken: uuid('lease_token'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    result: jsonb('result'),
+    published: boolean('published').notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.taskId] }),
+    uniqueIndex('workflow_tasks_order_idx').on(t.runId, t.displayOrder),
+    index('workflow_tasks_active_deadline_idx')
+      .on(t.responseDeadlineAt, t.runId)
+      .where(sql`${t.status} in ('queued','running')`),
+    check(
+      'workflow_tasks_status',
+      sql`${t.status} in ('queued','running','waiting_input','succeeded','failed','blocked','cancelled')`,
+    ),
+    check('workflow_tasks_order', sql`${t.displayOrder} >= 0 AND ${t.displayOrder} < 5`),
   ],
 );
 

@@ -63,6 +63,35 @@ afterEach(() => {
 });
 
 describe('conversation event lifecycle', () => {
+  it('receives ordered answers for a waiting form while a separate question remains active', async () => {
+    const stream = eventStream();
+    const parked = run('waiting_input');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/runs'))
+          return json({ data: [run('running', nextRunId), parked], eventCursor: 50, previews: [] });
+        if (url.includes('/events')) return stream.response;
+        return json({
+          data: {
+            ...parked,
+            retryableQuestion: true,
+            retryableTasks: [{ taskId: 'B', question: '参拍材料' }],
+          },
+        });
+      }),
+    );
+    const state = setup();
+    await state.load(conversationA);
+    stream.send(frame(runId, 'answer.preview', 8, 51, '请继续填写；参拍材料查询暂不可用。') + idle);
+    await vi.waitFor(() => expect(state.waitingPreviews.value[runId]).toContain('参拍材料'));
+    expect(state.run.value?.id).toBe(nextRunId);
+    expect(state.partialAnswer.value).toBe('');
+    expect(state.runs.value.find((item) => item.id === runId)?.retryableTasks?.[0]?.taskId).toBe(
+      'B',
+    );
+    state.reset();
+  });
   it('starts from the snapshot when active, reuses a stream after a run ends, and reconnects only on input after idle', async () => {
     const opening = eventStream();
     const reopened = eventStream();

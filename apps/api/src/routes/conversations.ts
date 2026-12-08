@@ -25,6 +25,7 @@ import {
 import type { FormRepository, WorkflowRepository } from '../agent/ports.js';
 import { createChatMessageRouter } from '../agent/chat-message-router.js';
 import { streamEvents } from './run-stream.js';
+import { traceMessage } from '../adapters/tracing.js';
 import type { ConversationEventRepository } from '../repositories/conversation-events.js';
 import {
   ConversationError,
@@ -212,14 +213,13 @@ export async function registerConversationRoutes(
       const prepared = await repository.prepareChat?.(digest, conversationId, input, now);
       const result = prepared?.duplicate
         ? prepared.result
-        : prepared?.draft
-          ? await repository.send(
-              digest,
-              conversationId,
-              input,
-              now,
-              await routeChatMessage(input.content, prepared.draft, request.signal),
-            )
+        : prepared
+          ? await traceMessage(conversationId, async () => {
+              const dispatch = prepared.draft
+                ? await routeChatMessage(input.content, prepared.draft, request.signal)
+                : undefined;
+              return repository.send(digest, conversationId, input, now, dispatch);
+            })
           : await repository.send(digest, conversationId, input, now);
       reply.status(result.duplicate ? 200 : result.processing === 'queued' ? 202 : 201);
       return result;
@@ -300,14 +300,24 @@ export async function registerConversationRoutes(
       app.post(
         '/api/runs/:id/retry-question',
         endpoint(workflowRunResponseSchema, async (request, reply, settings, now) => {
-          const { requestId } = z.object({ requestId: z.uuid() }).strict().parse(request.body);
+          const { requestId, taskId } = z
+            .object({
+              requestId: z.uuid(),
+              taskId: z
+                .string()
+                .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/)
+                .optional(),
+            })
+            .strict()
+            .parse(request.body);
           const data = await retryQuestion(
             requiredDigest(request, settings),
             id(request),
             requestId,
             now,
+            ...(taskId ? ([taskId] as const) : []),
           );
-          if (data.status === 'queued') reply.status(202);
+          if (data.status === 'queued' || data.status === 'running') reply.status(202);
           return { data };
         }),
       );

@@ -14,6 +14,17 @@ const previewAnswer = '演示预展是正式开拍前供访客现场查看拍品
 const previewChunk = 'e2e-preview-chunk';
 const catalogueQuestion = '请推荐北京的书画拍场';
 const contactUpdate = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
+export const dispatchQuestion = '请依次介绍预展、图录，以及如何在现场使用预展资料';
+export const formDispatchQuestion = '我想预约参拍咨询，同时也请介绍图录的用途';
+export const dispatchExamples = {
+  A: ['如何获取预展资料？', '演示预展资料在入口处领取。'],
+  B: ['图录的用途是什么？', '演示图录用于查看所展作品的介绍。'],
+  C: ['领取预展资料后如何使用？', '演示预展资料可以用于比对现场作品。'],
+};
+
+function dispatchId(question) {
+  return Object.keys(dispatchExamples).find((id) => dispatchExamples[id][0] === question);
+}
 
 function plan(type, question, argumentsPatch = {}) {
   return {
@@ -41,6 +52,21 @@ function plan(type, question, argumentsPatch = {}) {
 function structuredOutput(name, input) {
   switch (name) {
     case 'customer_plan_v2':
+      if (input.question === dispatchQuestion)
+        return {
+          tasks: Object.entries(dispatchExamples).map(([taskId, [question]]) => ({
+            ...plan('knowledge', question).tasks[0],
+            taskId,
+            dependsOn: taskId === 'C' ? ['A'] : [],
+          })),
+        };
+      if (input.question === formDispatchQuestion)
+        return {
+          tasks: [
+            { ...plan('consultation', '我想预约参拍咨询').tasks[0], taskId: 'form' },
+            { ...plan('knowledge', dispatchExamples.B[0]).tasks[0], taskId: 'B' },
+          ],
+        };
       if (input.question === '我想预约参拍咨询') return plan('consultation', input.question);
       if (input.question === catalogueQuestion)
         return plan('auction', input.question, {
@@ -94,6 +120,13 @@ function structuredOutput(name, input) {
       )
         return { answer: previewAnswer, citationIds: [previewChunk] };
       return undefined;
+    case 'grounded_answer': {
+      const id = dispatchId(input.question);
+      if (!id || input.evidence?.[0]?.id !== 'dispatch-' + id) return undefined;
+      if (id === 'C' && !JSON.stringify(input.dependencyResults).includes(dispatchExamples.A[1]))
+        return undefined;
+      return { answer: dispatchExamples[id][1], citationIds: ['dispatch-' + id] };
+    }
     default:
       return undefined;
   }
@@ -101,6 +134,9 @@ function structuredOutput(name, input) {
 
 export function createBusinessProvider() {
   let retrievalAvailable = true;
+  let arrivals = [];
+  let gates = {};
+  let failB = false;
   return createServer(async (request, response) => {
     const json = (status, payload) => {
       response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -108,6 +144,24 @@ export function createBusinessProvider() {
     };
     try {
       if (request.method !== 'POST') return json(404, {});
+      if (request.url.startsWith('/_e2e/dispatch/')) {
+        const action = request.url.split('/').at(-1);
+        if (action === 'reset') {
+          for (const gate of Object.values(gates)) gate.resolve();
+          gates = { A: Promise.withResolvers(), B: Promise.withResolvers() };
+          arrivals = [];
+          failB = false;
+        } else if (action === 'fail-B') {
+          failB = true;
+          gates.B.resolve();
+        } else if (action === 'recover-B') {
+          failB = false;
+          gates.B = Promise.withResolvers();
+        } else if (action === 'release-A' || action === 'release-B') {
+          gates[action.at(-1)].resolve();
+        } else if (action !== 'state') return json(404, {});
+        return json(200, { arrivals });
+      }
       if (request.url === '/_e2e/allow-retrieval' || request.url === '/_e2e/block-retrieval') {
         retrievalAvailable = request.url === '/_e2e/allow-retrieval';
         return json(200, { retrievalAvailable });
@@ -123,6 +177,8 @@ export function createBusinessProvider() {
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (rerank) {
+        if (dispatchId(body.query) && body.texts?.length === 1)
+          return json(200, [{ index: 0, score: 0.95 }]);
         if (body.raw_scores !== false || body.texts?.length !== 2) return json(400, {});
         if (body.query === previewQuestion && body.texts[0] === depositAnswer)
           return json(200, [
@@ -137,8 +193,28 @@ export function createBusinessProvider() {
         return json(400, {});
       }
       if (request.url === '/api/v1/retrieval') {
-        if (!retrievalAvailable) return json(503, {});
         if (body.dataset_ids?.[0] !== 'e2e-deposit-dataset') return json(400, {});
+        const id = dispatchId(body.question);
+        if (id) {
+          arrivals.push(id);
+          await gates[id]?.promise;
+          if (id === 'B' && failB) return json(503, {});
+          return json(200, {
+            code: 0,
+            data: {
+              chunks: [
+                {
+                  id: 'dispatch-' + id,
+                  document_id: 'e2e-preview-document',
+                  dataset_id: 'e2e-deposit-dataset',
+                  content: dispatchExamples[id][1],
+                  similarity: 0.98,
+                },
+              ],
+            },
+          });
+        }
+        if (!retrievalAvailable) return json(503, {});
         if (body.question === '拍卖图录是什么？')
           return json(200, { code: 0, data: { chunks: [] } });
         if (![depositQuestion, previewQuestion].includes(body.question)) return json(400, {});

@@ -1,4 +1,5 @@
 import { readModelHistory } from './model-history.js';
+import { publishTaskProgress } from './workflow-task-repository.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -28,6 +29,7 @@ import {
 export { validContact } from './form-validation.js';
 
 type Run = {
+  taskId?: string | null;
   id: string;
   conversationId: string;
   visitorId: string;
@@ -116,9 +118,17 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
     return found.rows[0];
   }
   async function leased(client: PoolClient, id: string, token: string, now: Date): Promise<Run> {
+    // Re-read the task token after obtaining the scheduler's parent lock. A
+    // statement that waited for this lock can have an older view of the child.
+    await client.query('SELECT id FROM app.workflow_runs WHERE id = $1 FOR UPDATE', [id]);
     const found = await client.query<Run>(
-      `SELECT ${runColumns} FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id
-       WHERE r.id = $1 AND r.lease_token = $2 AND r.status = 'running' AND r.lease_until > $3
+      `SELECT ${runColumns}, t.task_id AS "taskId" FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id
+       LEFT JOIN app.workflow_tasks t ON t.run_id = r.id AND t.lease_token = $2
+         AND t.status = 'running' AND t.plan->>'type' = 'consultation' AND t.lease_until > $3
+         AND (t.response_deadline_at IS NULL OR t.response_deadline_at > $3 OR r.pending_resume IS NOT NULL)
+       WHERE r.id = $1 AND r.status = 'running'
+         AND ((r.lease_token = $2 AND r.lease_until > $3) OR t.task_id IS NOT NULL)
+         AND r.execution_mode = 'standard'
          AND (r.response_deadline_at IS NULL OR r.response_deadline_at > $3 OR r.pending_resume IS NOT NULL)
        FOR UPDATE OF r`,
       [id, token, now],
@@ -531,6 +541,24 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
           );
           await event(client, runId, 'run.waiting_input', payload.prompt, now);
         }
+        if (run.taskId) {
+          await client.query(
+            `UPDATE app.workflow_tasks SET status = 'waiting_input', lease_token = NULL,
+               lease_until = NULL, published = false, result = $4::jsonb
+             WHERE run_id = $1 AND task_id = $2 AND lease_token = $3`,
+            [
+              runId,
+              run.taskId,
+              token,
+              JSON.stringify({
+                answer: payload.prompt,
+                sources: payload.sources,
+                feedback: 'feedback',
+              }),
+            ],
+          );
+          await publishTaskProgress(client, runId, now);
+        }
         const pending = resumeFormSchema.safeParse(run.pendingResume);
         if (pending.success && pending.data.action === 'update') {
           // Release the active slot and enqueue the follow-up in the same transaction.
@@ -544,8 +572,8 @@ export function createFormRepository(pool = createLazyPool()): FormRepository {
           if (source) {
             const history = await readModelHistory(client, run.conversationId, source.sequence);
             await client.query(
-              `INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, graph_version, history, created_at, updated_at, response_deadline_at)
-               VALUES ($1, $2, $3, $4, 'qa-v1', $5::jsonb, $6, $6, $7)
+              `INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, execution_mode, history, created_at, updated_at, response_deadline_at)
+               VALUES ($1, $2, $3, $4, 'read_only', $5::jsonb, $6, $6, $7)
                ON CONFLICT (user_message_id) DO NOTHING`,
               [
                 randomUUID(),

@@ -25,6 +25,7 @@ export function useWorkflow(options: {
   const runs = shallowRef<WorkflowRun[]>([]);
   const events = shallowRef<RunEvent[]>([]);
   const partialAnswer = ref('');
+  const waitingPreviews = ref<Record<string, string>>({});
   const answerKind = ref<'substantive' | 'no_evidence' | 'feedback'>();
   const responseWaitExpired = ref(false);
   const loading = ref(false);
@@ -40,7 +41,9 @@ export function useWorkflow(options: {
     () => retryingQuestion.value || (busyForChanges.value && !responseWaitExpired.value),
   );
   const canRetryQuestion = computed(
-    () => run.value?.status === 'failed' && run.value.retryableQuestion === true,
+    () =>
+      run.value?.retryableQuestion === true &&
+      ['failed', 'waiting_input'].includes(run.value.status),
   );
   const parkedForm = computed(() => runs.value.find((item) => item.retryableForm));
   let lifecycle = new AbortController();
@@ -51,7 +54,14 @@ export function useWorkflow(options: {
   const lastSeen = new Map<string, number>();
   let sourceMessageId: string | undefined;
   let pendingRetry:
-    { runId: string; sequence: number; requestId: string; submittedAt: number } | undefined;
+    | {
+        runId: string;
+        sequence: number;
+        taskId: string | undefined;
+        requestId: string;
+        submittedAt: number;
+      }
+    | undefined;
   let localDeadline: number | undefined;
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   let finalAnswerReceived = false;
@@ -62,6 +72,7 @@ export function useWorkflow(options: {
     finalAnswerReceived = false;
   }
   function reset() {
+    waitingPreviews.value = {};
     lifecycle.abort();
     stream?.abort();
     stream = undefined;
@@ -142,10 +153,15 @@ export function useWorkflow(options: {
       clearAnswer();
     }
     events.value = [...events.value, event].slice(-80);
-    if (event.type === 'answer.preview') {
+    if (event.type.startsWith('answer.preview')) {
       if (finalAnswerReceived) return;
       partialAnswer.value = event.message ?? '';
-      answerKind.value = 'substantive';
+      answerKind.value =
+        event.type === 'answer.preview.feedback'
+          ? 'feedback'
+          : event.type === 'answer.preview.no_evidence'
+            ? 'no_evidence'
+            : 'substantive';
     } else if (['answer.delta', 'answer.no_evidence', 'answer.feedback'].includes(event.type)) {
       finalAnswerReceived = true;
       partialAnswer.value = event.message ?? '';
@@ -174,19 +190,38 @@ export function useWorkflow(options: {
   async function applyEvent(event: ConversationEvent, signal: AbortSignal) {
     if ((lastSeen.get(event.runId) ?? 0) < event.conversationSeq) {
       const known = runs.value.find((item) => item.id === event.runId);
+      // A read retry can start in a run that still has an open form.
+      const wasWaiting = known?.status === 'waiting_input';
+      const stillWaiting =
+        wasWaiting &&
+        (event.type !== 'run.started' ||
+          (await json(`/api/runs/${event.runId}`, workflowRunResponseSchema, signal)).data
+            .status === 'waiting_input');
+      if (signal.aborted) return;
       const current = {
         ...(known ?? pendingRun(event.runId, event.userMessageId, event.createdAt)),
         userMessageId: event.userMessageId,
-        status: 'running' as const,
+        status: stillWaiting ? ('waiting_input' as const) : ('running' as const),
         lastEventSequence: event.seq,
         updatedAt: event.createdAt,
       };
       remember(current);
-      select(current);
-      showEvent(event);
+      if (
+        current.status === 'waiting_input' &&
+        event.type.startsWith('answer.preview') &&
+        event.message
+      )
+        waitingPreviews.value[current.id] = event.message;
+      if (current.status !== 'waiting_input' || current.id === run.value?.id || !active.value) {
+        select(current);
+        showEvent(event);
+      }
       lastSeen.set(event.runId, event.conversationSeq);
     }
-    if (!terminalEventTypes.includes(event.type)) return;
+    const waitingProgress =
+      event.type.startsWith('answer.preview') &&
+      runs.value.some((item) => item.id === event.runId && item.status === 'waiting_input');
+    if (!terminalEventTypes.includes(event.type) && !waitingProgress) return;
     // Full records carry draft IDs, receipts and retry capabilities. Only the
     // completed transition needs a status read; later runs arrive on this stream.
     const latest = await json(`/api/runs/${event.runId}`, workflowRunResponseSchema, signal);
@@ -194,7 +229,9 @@ export function useWorkflow(options: {
     if (latest.data.id !== event.runId || latest.data.conversationId !== conversationId)
       throw new Error('Unexpected run status');
     remember(latest.data);
+    if (latest.data.status !== 'waiting_input') delete waitingPreviews.value[event.runId];
     if (run.value?.id === event.runId) select(latest.data);
+    if (waitingProgress) return;
     const persisted = await options.onTerminal();
     if (signal.aborted) return;
     if (
@@ -332,10 +369,17 @@ export function useWorkflow(options: {
           snapshot.data[0] ??
           null;
         select(chosen);
+        for (const item of snapshot.previews) {
+          if (
+            item.message &&
+            snapshot.data.some((r) => r.id === item.runId && r.status === 'waiting_input')
+          )
+            waitingPreviews.value[item.runId] = item.message;
+        }
         const preview = snapshot.previews?.find((item) => item.runId === chosen?.id);
         if (preview && !partialAnswer.value) showEvent(preview);
       }
-      if (active.value) ensureStream();
+      if (active.value || run.value?.status === 'waiting_input') ensureStream();
       await options.onRuns?.(runs.value);
     } catch (cause) {
       if (!signal.aborted) report(cause);
@@ -374,21 +418,26 @@ export function useWorkflow(options: {
     ensureStream();
     await options.onTerminal();
   }
-  async function retryQuestion() {
-    if (run.value && canRetryQuestion.value) await retry(run.value, 'question');
+  async function retryQuestion(taskId?: string) {
+    if (run.value && canRetryQuestion.value) await retry(run.value, 'question', taskId);
   }
   async function retryForm() {
     if (parkedForm.value) await retry(parkedForm.value, 'form');
   }
-  async function retry(target: WorkflowRun, kind: 'question' | 'form') {
+  async function retry(target: WorkflowRun, kind: 'question' | 'form', taskId?: string) {
     if (busyForChanges.value || cancelling.value) return;
     const signal = lifecycle.signal;
     const id = target.id;
     const sequence = target.lastEventSequence;
-    if (pendingRetry?.runId !== id || pendingRetry.sequence !== sequence)
+    if (
+      pendingRetry?.runId !== id ||
+      pendingRetry.sequence !== sequence ||
+      pendingRetry.taskId !== taskId
+    )
       pendingRetry = {
         runId: id,
         sequence,
+        taskId,
         requestId: crypto.randomUUID(),
         submittedAt: Date.now(),
       };
@@ -403,6 +452,7 @@ export function useWorkflow(options: {
         signal,
         {
           requestId: pending.requestId,
+          ...(taskId && { taskId }),
           ...(kind === 'form' && { expectedSequence: sequence }),
         },
       );
@@ -463,6 +513,7 @@ export function useWorkflow(options: {
     runs,
     events,
     partialAnswer,
+    waitingPreviews,
     answerKind,
     responseWaitExpired,
     loading,

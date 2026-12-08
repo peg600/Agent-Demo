@@ -46,6 +46,7 @@ const {
 const {
   run: activeRun,
   partialAnswer,
+  waitingPreviews,
   responseWaitExpired,
   cancelling,
   retryingQuestion,
@@ -83,8 +84,20 @@ const {
   cancel: cancelForm,
   refresh: refreshForm,
 } = consultation;
+// A paused run can receive query results while another run owns the input.
+// Keep its cumulative answer on the latest prompt belonging to that form.
+const promptUpdates = computed(() => {
+  const byMessage = new Map<string, string>();
+  for (const [id, text] of Object.entries(waitingPreviews.value)) {
+    const prompt = messages.value.findLast((m) => m.runId === id && m.role === 'assistant');
+    if (prompt && text.includes(prompt.content)) byMessage.set(prompt.id, text);
+  }
+  return byMessage;
+});
 const visiblePartialAnswer = computed(() => {
   if (!partialAnswer.value.trim()) return '';
+  if (existingFinal.value) return '';
+  if ([...promptUpdates.value.values()].includes(partialAnswer.value)) return '';
   const lastUserSequence = messages.value.findLast((message) => message.role === 'user')?.sequence;
   return messages.value.some(
     (message) =>
@@ -96,6 +109,17 @@ const visiblePartialAnswer = computed(() => {
     ? ''
     : partialAnswer.value;
 });
+// A task retry revises one persisted answer. Keep its already-visible tail
+// while the replacement prefix still matches, then update that same bubble.
+const existingFinal = computed(() =>
+  messages.value.find((m) => m.isFinalAnswer && m.runId === activeRun.value?.id),
+);
+function displayedAnswer(message: (typeof messages.value)[number]) {
+  const progress = partialAnswer.value;
+  if (message.id === existingFinal.value?.id && progress && !message.content.startsWith(progress))
+    return progress;
+  return promptUpdates.value.get(message.id) ?? message.content;
+}
 
 function onInput(event: Event) {
   updateDraft((event.target as HTMLTextAreaElement).value);
@@ -223,7 +247,10 @@ function splitSessionLinks(content: string) {
                 }}</time>
               </div>
               <p v-if="message.role === 'assistant'">
-                <template v-for="(part, index) in splitSessionLinks(message.content)" :key="index">
+                <template
+                  v-for="(part, index) in splitSessionLinks(displayedAnswer(message))"
+                  :key="index"
+                >
                   <RouterLink v-if="index % 2" :to="part">查看专场详情</RouterLink>
                   <template v-else>{{ part }}</template>
                 </template>
@@ -299,14 +326,26 @@ function splitSessionLinks(content: string) {
               {{ activeRun.errorMessage ?? '本次回答未能完成。' }}
             </p>
             <button
-              v-if="canRetryQuestion"
+              v-if="canRetryQuestion && (activeRun?.retryableTasks?.length ?? 0) <= 1"
               type="button"
               class="secondary"
               :disabled="runBusy || sending || formSubmitting"
-              @click="retryQuestion"
+              @click="retryQuestion(activeRun?.retryableTasks?.[0]?.taskId)"
             >
               {{ retryingQuestion ? '正在重试…' : '只重试回答' }}
             </button>
+            <template v-if="canRetryQuestion && (activeRun?.retryableTasks?.length ?? 0) > 1">
+              <button
+                v-for="task in activeRun?.retryableTasks"
+                :key="task.taskId"
+                type="button"
+                class="secondary"
+                :disabled="runBusy || sending || formSubmitting"
+                @click="retryQuestion(task.taskId)"
+              >
+                重试「{{ task.question }}」
+              </button>
+            </template>
             <p v-if="activeRun?.status === 'cancelled'" class="muted">
               已取消本次回答，提问与已有历史仍保留。
             </p>

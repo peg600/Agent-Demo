@@ -1,9 +1,16 @@
 import {
   AgentExecutionError,
+  TaskPlanDispatched,
+  type AgentAnswer,
+  type AgentWaiting,
+  type ClaimedRun,
+  type ClaimedTask,
+  executionModeOf,
   type AgentEngine,
   type FormRepository,
   type WorkflowRepository,
 } from './ports.js';
+import { AgentError } from './errors.js';
 import { flushTracing, traceEvent, traceRun } from '../adapters/tracing.js';
 
 const failureMessages: Record<string, string> = {
@@ -68,8 +75,17 @@ export function createWorkflowWorker(
   let expiryScan: Promise<void> | undefined;
   let lastReport = -Infinity;
 
+  let preferTask = true;
   async function executeOne() {
-    const run = await repository.claim(now(), leaseSeconds);
+    const taskFirst = preferTask;
+    preferTask = !preferTask;
+    const claimTask = () => repository.claimTask?.(now(), leaseSeconds);
+    let task: ClaimedTask | null | undefined;
+    let parent: ClaimedRun | null = null;
+    if (taskFirst) task = await claimTask();
+    if (!task) parent = await repository.claim(now(), leaseSeconds);
+    if (!taskFirst && !parent) task = await claimTask();
+    const run = task ?? parent;
     // A claim may commit while a shutdown signal is arriving. Finish that lease.
     if (!run) return false;
     const abort = new AbortController();
@@ -94,21 +110,26 @@ export function createWorkflowWorker(
       };
       const emit = async (event: Parameters<WorkflowRepository['append']>[2]) => {
         abort.signal.throwIfAborted();
+        // Task results enter the public stream only through the ordered publisher.
+        if (task) return;
         if (!(await repository.append(run.runId, run.leaseToken, event, now()))) {
           lostLease = true;
           abort.abort();
           throw new Error('Lease lost');
         }
       };
+      const executionMode = executionModeOf(run);
       // claim() has already persisted run.started atomically with the lease.
       await traceRun(
-        'agent.run',
+        task ? 'agent.task' : 'agent.run',
         {
           sessionId: run.conversationId,
           runId: run.runId,
           attempt: run.attempt,
-          graphVersion: run.graphVersion ?? 'qa-v1',
+          graphVersion: 'agent-v2',
+          executionMode,
           resumed: Boolean(run.resume),
+          ...(task && { taskExecutionId: task.checkpointId }),
         },
         async () => {
           const remaining =
@@ -121,8 +142,16 @@ export function createWorkflowWorker(
           heartbeat = setInterval(() => {
             if (renewing || abort.signal.aborted) return;
             renewing = true;
-            void repository
-              .heartbeat(run.runId, run.leaseToken, now(), leaseSeconds)
+            const renewal = task
+              ? repository.heartbeatTask!(
+                  run.runId,
+                  task.task.taskId,
+                  run.leaseToken,
+                  now(),
+                  leaseSeconds,
+                )
+              : repository.heartbeat(run.runId, run.leaseToken, now(), leaseSeconds);
+            void renewal
               .then((valid) => {
                 if (!valid) {
                   lostLease = true;
@@ -145,26 +174,62 @@ export function createWorkflowWorker(
                 renewing = false;
               });
           }, heartbeatMs);
-          const answer = await engine.execute(
-            {
-              runId: run.runId,
-              conversationId: run.conversationId,
-              input: run.input,
-              history: run.history,
-              ...(run.graphVersion ? { graphVersion: run.graphVersion } : {}),
-              ...(run.checkpointId ? { checkpointId: run.checkpointId } : {}),
-              ...(run.chatFollowUp ? { chatFollowUp: true } : {}),
-              ...(run.resume ? { resume: run.resume } : {}),
-            },
-            {
-              signal: abort.signal,
-              emit,
-              ...(interactiveDeadline !== undefined && { responseDeadlineAt: interactiveDeadline }),
-              ...(options.forms
-                ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
-                : {}),
-            },
-          );
+          const input = {
+            runId: run.runId,
+            conversationId: run.conversationId,
+            input: run.input,
+            history: run.history,
+            graphVersion: 'agent-v2' as const,
+            executionMode,
+            ...(run.checkpointId ? { checkpointId: run.checkpointId } : {}),
+            ...(run.chatFollowUp ? { chatFollowUp: true } : {}),
+            ...(run.resume ? { resume: run.resume } : {}),
+          };
+          const execution = {
+            signal: abort.signal,
+            emit,
+            ...(interactiveDeadline !== undefined && { responseDeadlineAt: interactiveDeadline }),
+            ...(options.forms &&
+            executionMode === 'standard' &&
+            (!task || task.task.type === 'consultation')
+              ? { forms: options.forms.runtime(run.runId, run.leaseToken, now) }
+              : {}),
+          };
+          let answer: AgentAnswer | AgentWaiting;
+          if (task?.task.type === 'consultation') {
+            if (!execution.forms || !engine.executeConsultation)
+              throw new AgentExecutionError('FORM_UNAVAILABLE');
+            answer = await engine.executeConsultation(input, task.task, task.dependencies, {
+              ...execution,
+              forms: execution.forms,
+            });
+          } else if (task) {
+            if (!engine.executeTask) throw new AgentExecutionError('AGENT_CONFIG');
+            answer = await engine.executeTask(task.task, task.dependencies, execution);
+          } else {
+            try {
+              answer = await engine.execute(input, {
+                ...execution,
+                ...(repository.dispatchTasks &&
+                  engine.executeTask && {
+                    dispatchTasks: async (tasks) => {
+                      abort.signal.throwIfAborted();
+                      if (
+                        !(await repository.dispatchTasks!(run.runId, run.leaseToken, tasks, now()))
+                      )
+                        throw new AgentExecutionError('RUN_LEASE_LOST');
+                      throw new TaskPlanDispatched();
+                    },
+                  }),
+              });
+            } catch (error) {
+              if (error instanceof TaskPlanDispatched) {
+                wake();
+                return;
+              }
+              throw error;
+            }
+          }
           if (interactiveDeadline !== undefined && now().getTime() >= interactiveDeadline)
             signalTimeout();
           abort.signal.throwIfAborted();
@@ -173,6 +238,15 @@ export function createWorkflowWorker(
           if ('waiting' in answer) {
             if (!options.forms) throw new AgentExecutionError('FORM_UNAVAILABLE');
             await options.forms.pause(run.runId, run.leaseToken, answer.waiting, now());
+          } else if (task) {
+            await repository.completeTask!(
+              run.runId,
+              task.task.taskId,
+              run.leaseToken,
+              answer,
+              now(),
+            );
+            wake();
           } else {
             await repository.complete(run.runId, run.leaseToken, answer, now());
           }
@@ -208,7 +282,18 @@ export function createWorkflowWorker(
             ? error.code
             : 'RUN_FAILED';
         const code = Object.hasOwn(failureMessages, requested) ? requested : 'RUN_FAILED';
-        await repository.fail(run.runId, run.leaseToken, code, failureMessages[code]!, now());
+        if (task) {
+          await repository.failTask!(
+            run.runId,
+            task.task.taskId,
+            run.leaseToken,
+            error instanceof AgentError && error.retryable && !timeout,
+            now(),
+            code === 'FORM_ALREADY_OPEN' ? code : undefined,
+          );
+          wake();
+        } else
+          await repository.fail(run.runId, run.leaseToken, code, failureMessages[code]!, now());
       }
     } finally {
       clearInterval(heartbeat);

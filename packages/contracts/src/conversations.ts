@@ -51,6 +51,7 @@ export const conversationMessageSchema = z.object({
   sequence: z.number().int().positive(),
   createdAt: instant,
   runId: z.uuid().nullable().default(null),
+  isFinalAnswer: z.boolean().optional(),
   sources: z.array(answerSourceSchema).max(50).default([]),
 });
 export const messageListQuerySchema = z

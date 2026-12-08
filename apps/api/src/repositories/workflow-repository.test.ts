@@ -29,6 +29,21 @@ const id = '8ce38706-96c9-4c57-8bf4-6f3b18faf1be';
 const token = 'e26ff7ad-011d-4daf-a272-09fca9b11148';
 
 describe('workflow repository transaction boundary', () => {
+  it('rejects a retry key already bound to another task before changing the saved plan', async () => {
+    const { repository, query } = driver((sql) => {
+      if (sql.includes('FROM app.visitor_sessions')) return [{ id }];
+      if (sql.includes('FOR UPDATE OF r')) return [{ visitor: id }];
+      if (sql.includes('scope = $4 AND request_id')) return [{ requestHash: 'task:A' }];
+      return [];
+    });
+    await expect(repository.retryQuestion!('digest', id, token, now, 'B')).rejects.toMatchObject({
+      status: 409,
+      code: 'QUESTION_RETRY_CONFLICT',
+    });
+    expect(query.mock.calls.map(([sql]) => sql).filter((sql) => sql.startsWith('UPDATE'))).toEqual(
+      [],
+    );
+  });
   it('retries only a failed mixed-message question once per request with a fresh checkpoint', async () => {
     let accepted = false;
     const { repository, query } = driver((sql) => {
@@ -106,12 +121,19 @@ describe('workflow repository transaction boundary', () => {
 
   it('never claims an overdue read-only run even when the expiry sweep has not run', async () => {
     const rows = [
-      { id, graphVersion: 'qa-v1', responseDeadlineAt: now, pendingResume: null },
+      {
+        id,
+        graphVersion: 'agent-v2',
+        executionMode: 'read_only',
+        responseDeadlineAt: now,
+        pendingResume: null,
+      },
       {
         id: token,
         conversationId: id,
         input: '参拍',
-        graphVersion: 'qa-v1',
+        graphVersion: 'agent-v2',
+        executionMode: 'read_only',
         attempts: 0,
         history: [],
         responseDeadlineAt: new Date(now.getTime() + 200),
@@ -146,6 +168,7 @@ describe('workflow repository transaction boundary', () => {
             conversationId: id,
             attempts: 3,
             graphVersion: 'agent-v2',
+            executionMode: 'standard',
             pendingResume: { action: 'confirm' },
           },
         ];
@@ -177,6 +200,7 @@ describe('workflow repository transaction boundary', () => {
             history: [],
             attempts: 0,
             graphVersion: 'agent-v2',
+            executionMode: 'standard',
             pendingResume: { action: 'unknown' },
           },
         ];
@@ -201,7 +225,14 @@ describe('workflow repository transaction boundary', () => {
       if (sql.includes('SKIP LOCKED') && !scanned) {
         scanned = true;
         return [
-          { id, conversationId: id, graphVersion: 'agent-v2', attempts: 3, pendingResume: resume },
+          {
+            id,
+            conversationId: id,
+            graphVersion: 'agent-v2',
+            executionMode: 'standard',
+            attempts: 3,
+            pendingResume: resume,
+          },
         ];
       }
       if (sql.includes("SET status = 'failed', error_code = 'FORM_RECOVERY_PAUSED'"))
@@ -421,7 +452,7 @@ describe('conversation message and run atomicity', () => {
     const createRun = query.mock.calls.find(([sql]) =>
       sql.startsWith('INSERT INTO app.workflow_runs'),
     );
-    expect(createRun).toBeDefined();
+    expect(createRun?.[1]?.at(-1)).toBe('standard');
     const history = JSON.parse(String(createRun![1]![4])) as { content: string }[];
     expect(history.reduce((sum, item) => sum + item.content.length, 0)).toBe(20000);
     expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');

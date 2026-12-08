@@ -33,6 +33,7 @@ export const workflowRunSchema = z.object({
   interruptId: z.string().nullable().default(null),
   formDraftId: z.uuid().nullable().optional(),
   retryableQuestion: z.boolean().optional(),
+  retryableTasks: z.array(z.object({ taskId: z.string(), question: z.string() })).optional(),
   retryableForm: z.boolean().optional(),
   formResumeMessageId: z.uuid().nullable().optional(),
 });
@@ -42,6 +43,8 @@ export const runEventTypeSchema = z.enum([
   'task.started',
   'task.completed',
   'answer.preview',
+  'answer.preview.feedback',
+  'answer.preview.no_evidence',
   'answer.delta',
   'answer.no_evidence',
   'answer.feedback',

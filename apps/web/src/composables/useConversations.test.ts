@@ -105,6 +105,8 @@ describe('chat message acknowledgement and retry', () => {
   });
   it.each([
     ['answer.preview', '保证金通常原路退回', 'first_useful_answer'],
+    ['answer.preview.feedback', '暂时无法回答第一项', 'feedback'],
+    ['answer.preview.no_evidence', '本项缺少依据', 'no_evidence'],
     ['answer.delta', knowledgeUnavailableAnswer, 'no_evidence'],
     ['answer.no_evidence', '未找到与本次问题相关的现行规则', 'no_evidence'],
     ['answer.feedback', '请补充拍卖会名称', 'feedback'],

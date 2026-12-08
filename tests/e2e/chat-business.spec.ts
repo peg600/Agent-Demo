@@ -24,7 +24,7 @@ const contactMessage = '联系方式是 visitor@example.test。咨询内容是�
 const rejectedMixedMessage = '我的电话是12345。请推荐北京的书画拍场';
 const { Client } = createRequire(new URL('../../apps/api/package.json', import.meta.url))('pg');
 
-// These scenarios share one real worker and one switchable retrieval fixture.
+// These scenarios share the real worker processes and a switchable retrieval fixture.
 test.describe.configure({ mode: 'default' });
 test.afterEach(async ({ request }) => {
   if (process.env.GARD_E2E_DATABASE_URL)
@@ -47,6 +47,24 @@ async function readDraft(page: Page, runId: string) {
   const response = await page.request.get(`/api/runs/${runId}/form`);
   expect(response.status()).toBe(200);
   return formDraftResponseSchema.parse(await response.json()).data;
+}
+
+async function storedExecution(runId: string) {
+  const db = new Client({ connectionString: isolatedDatabase(process.env.GARD_E2E_DATABASE_URL) });
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT graph_version, execution_mode, checkpoint_id,
+              (SELECT COUNT(*)::int FROM app.idempotency_requests
+               WHERE run_id = r.id AND scope = 'form.update') AS form_updates
+         FROM app.workflow_runs r WHERE id = $1`,
+      [runId],
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0];
+  } finally {
+    await db.end();
+  }
 }
 
 test('enters chat from home once, resumes on return and isolates expired visitor history', async ({
@@ -178,7 +196,8 @@ test('replays B in full from the conversation cursor after losing the connection
         RETURN NEW;
       END $$`);
     await db.query(`CREATE TRIGGER e2e_gate_child_claim BEFORE UPDATE OF status ON app.workflow_runs
-      FOR EACH ROW WHEN (OLD.status = 'queued' AND NEW.status = 'running' AND NEW.graph_version = 'qa-v1')
+      FOR EACH ROW WHEN (OLD.status = 'queued' AND NEW.status = 'running'
+                         AND NEW.graph_version = 'agent-v2' AND NEW.execution_mode = 'read_only')
       EXECUTE FUNCTION app.e2e_gate_child_claim('${conversationId}')`);
     await db.query('SELECT pg_advisory_lock(2061127, 24)');
     const streamPath = `**/api/conversations/${conversationId}/events*`;
@@ -195,7 +214,6 @@ test('replays B in full from the conversation cursor after losing the connection
           form!.id,
         );
       await expect.poll(waiting).toHaveLength(2);
-      const cut = (await waiting()).at(-1)!.conversationSeq;
       const child = (await listRuns(page, conversationId)).find((r) => r.id !== form!.id)!;
       expect(child).toMatchObject({ status: 'queued', lastEventSequence: 0 });
       const updated = await readDraft(page, form!.id);
@@ -206,7 +224,17 @@ test('replays B in full from the conversation cursor after losing the connection
         await releaseReconnect.promise;
         await route.continue();
       });
-      await page.evaluate(() => window.streamProbe.disconnect());
+      // A task-backed form can publish its updated prompt just after run.waiting_input.
+      // Disconnect only once the browser has consumed A's entire committed prefix.
+      const formEnd = (await readRun(page, form!.id)).lastEventSequence;
+      await expect
+        .poll(() => page.evaluate(() => window.streamProbe.connections[0]?.events.at(-1)?.seq))
+        .toBe(formEnd);
+      const cut = await page.evaluate(() => {
+        const last = window.streamProbe.connections[0]!.events.at(-1)!;
+        window.streamProbe.disconnect();
+        return last.conversationSeq;
+      });
       await db.query('SELECT pg_advisory_unlock(2061127, 24)');
       await expect.poll(async () => (await readRun(page, child.id)).status).toBe('completed');
       const messages = messageListResponseSchema.parse(
@@ -287,8 +315,14 @@ test('idles the conversation stream for two minutes and reconnects when a draft 
     .poll(async () => (await readDraft(page, form!.id)).fields.auctionSessionId)
     .toBe(sessionId);
   await expect
-    .poll(() => page.evaluate(() => window.streamProbe.connections[1]?.events.at(-1)?.type))
-    .toBe('run.waiting_input');
+    .poll(() =>
+      page.evaluate(() =>
+        window.streamProbe.connections[1]?.events.some(
+          (event) => event.type === 'run.waiting_input',
+        ),
+      ),
+    )
+    .toBe(true);
   expect(await page.evaluate(() => window.streamProbe.connections.map((s) => s.after))).toEqual([
     0,
     cut,
@@ -474,6 +508,19 @@ test('saves one mixed message, resumes its form and retries only the failed answ
     fields: { ...before.fields, name: '演示访客' },
     receipt: null,
   });
+  const waitingA = await readRun(page, formRun.id);
+  const storedA = await storedExecution(formRun.id);
+  expect(storedA).toMatchObject({
+    graph_version: 'agent-v2',
+    execution_mode: 'standard',
+    form_updates: 1,
+  });
+  const storedB = await storedExecution(followUp.id);
+  expect(storedB).toMatchObject({
+    graph_version: 'agent-v2',
+    execution_mode: 'read_only',
+    form_updates: 0,
+  });
 
   const allow = await request.post(`${provider}/_e2e/allow-retrieval`);
   expect(allow.ok()).toBe(true);
@@ -498,6 +545,11 @@ test('saves one mixed message, resumes its form and retries only the failed answ
   );
   expect(completed.lastEventSequence).toBeGreaterThan(followUp.lastEventSequence);
   expect(await readDraft(page, formRun.id)).toEqual(updated);
+  expect(await readRun(page, formRun.id)).toEqual(waitingA);
+  expect(await storedExecution(formRun.id)).toEqual(storedA);
+  const retriedB = await storedExecution(followUp.id);
+  expect(retriedB).toEqual({ ...storedB, checkpoint_id: expect.any(String) });
+  expect(retriedB.checkpoint_id).not.toBe(storedB.checkpoint_id);
   expect(await listRuns(page, conversationId)).toHaveLength(2);
   const storedHistory = await page.request.get(messagesPath);
   expect(storedHistory.status()).toBe(200);
@@ -523,7 +575,17 @@ test('saves one mixed message, resumes its form and retries only the failed answ
   await expect(history.locator(`a[href="/sessions/${sessionId}"]`).first()).toBeVisible({
     timeout: 15_000,
   });
+  const afterAsk = await listRuns(page, conversationId);
+  expect(afterAsk).toHaveLength(3);
+  const standalone = afterAsk.find((r) => r.id !== formRun.id && r.id !== followUp.id)!;
+  expect(standalone).toMatchObject({ status: 'completed', formDraftId: null });
+  expect(await storedExecution(standalone.id)).toMatchObject({
+    graph_version: 'agent-v2',
+    execution_mode: 'read_only',
+    form_updates: 0,
+  });
   expect(await readDraft(page, formRun.id)).toEqual(updated);
+  expect(await readRun(page, formRun.id)).toEqual(waitingA);
 
   const auctionSummary = draftCard.getByText('从目录选择拍场', { exact: true });
   const auctionSelect = draftCard.getByLabel('感兴趣的拍场');

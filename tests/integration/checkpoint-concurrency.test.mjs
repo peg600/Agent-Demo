@@ -49,11 +49,13 @@ test('three concurrent runs can persist independent final checkpoints while hold
       LANGFUSE_ENABLED: 'false',
     });
     runs = Promise.allSettled(
-      runIds.map((runId) =>
+      runIds.map((runId, index) =>
         engine.execute(
           {
             runId,
             checkpointId: runId,
+            graphVersion: 'agent-v2',
+            executionMode: index % 2 === 0 ? 'standard' : 'read_only',
             conversationId: randomUUID(),
             input: '请推荐北京的书画拍场',
             history: [],
@@ -79,6 +81,11 @@ test('three concurrent runs can persist independent final checkpoints while hold
       assert.match(result.value.answer, /没有符合条件的拍场/);
       const saved = await saver.getTuple({ configurable: { thread_id: runIds[index] } });
       assert.equal(saved.checkpoint.channel_values.input.runId, runIds[index]);
+      assert.equal(saved.checkpoint.channel_values.input.graphVersion, 'agent-v2');
+      assert.equal(
+        saved.checkpoint.channel_values.input.executionMode,
+        index % 2 === 0 ? 'standard' : 'read_only',
+      );
       assert.deepEqual(saved.checkpoint.channel_values.final, result.value);
     }
   } finally {

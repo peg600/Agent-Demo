@@ -9,6 +9,8 @@ const businessSchema = `
   SELECT m.chat_follow_up, r.checkpoint_id, r.pending_resume, r.response_deadline_at
   FROM app.messages m
   CROSS JOIN app.workflow_runs r
+  WHERE r.execution_mode IN ('standard', 'read_only')
+  UNION ALL SELECT plan::text, checkpoint_id, result, response_deadline_at FROM app.workflow_tasks
   UNION ALL SELECT conversation_seq::text, conversation_id, NULL, NULL FROM app.run_events
   UNION ALL SELECT last_seq::text, conversation_id, NULL, NULL FROM app.conversation_event_cursors
   UNION ALL SELECT NULL, NULL, NULL, NULL FROM app.conversations

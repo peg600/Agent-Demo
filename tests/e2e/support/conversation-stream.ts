@@ -5,6 +5,7 @@ type ObservedEvent = {
   runId: string;
   seq: number;
   type: string;
+  taskId: string | null;
   message: string | null;
 };
 

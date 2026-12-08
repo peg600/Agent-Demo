@@ -1,6 +1,6 @@
 # 本项目的图（Mermaid 源）
 
-> SVG 图是手绘的示意版本，下面 Mermaid 才是「结构唯一事实来源」。改动图后请同步两边。
+图中节点和条件边依据工作流源码整理。
 
 ## 1. 系统架构
 
@@ -9,7 +9,7 @@ flowchart LR
   B["浏览器 Vue 3"] -->|REST| A["Fastify API :3001"]
   A -->|SSE 事件| B
   A -->|写消息 + 建 run| P[("PostgreSQL app")]
-  A -->|wake| W["Worker 轮询"]
+  W["Worker 副本"] -->|领取规划或子任务| P
   W -->|claim / lease / complete| P
   W -->|graph.invoke| G["LangGraph 图"]
   G -->|规划 / 作答 / 重排| O["DeepSeek Responses API"]
@@ -18,45 +18,27 @@ flowchart LR
   G -->|工具读写| P
 ```
 
-## 2. agent-v2（qa-v1 超集：多了 consultation）
+## 子任务的执行与交付
 
 ```mermaid
-flowchart TD
-  S(["START"]) --> plan["plan<br/>拆解任务 DAG"]
-  plan --> route{"route()"}
-  route -->|普通任务| reserve["reserve<br/>预占工具预算"]
-  route -->|consultation| fp["form_prepare<br/>抽字段 / 建草稿"]
-  route -->|任务耗尽| finish["finish<br/>拼接答案"]
-  reserve --> execute["execute<br/>知识检索 / 拍场查询"]
-  execute -->|可恢复错误| reserve
-  execute -->|下一任务| route
-  fp --> fw["form_wait<br/>interrupt() 挂起"]
-  fw -->|confirm| fs["form_submit<br/>幂等提交"]
-  fw -->|update| fparse["form_parse<br/>抽取补充字段"]
-  fparse --> fapply["form_apply<br/>更新草稿 / 版本"]
-  fapply --> fw
-  fs -->|已提交| route
-  fs -->|未提交| fw
-  finish --> E(["END"])
+flowchart LR
+  P["规划并保存 A、B、C 的顺序"] --> A["worker 领取 A"]
+  P --> B["另一个 worker 领取 B"]
+  A --> C["A 的结果入库，C 可领取"]
+  A --> Q["任务结果提交即发布"]
+  B --> Q
+  C --> Q
+  Q --> S["会话 SSE，按 runId 展示累计答复"]
 ```
 
-## 3. qa-v1（旧图，无表单）
+A 和 B 可同时执行，C 只依赖 A。A 先完成就先展示 A。若 C 在 B 之前完成，下一段回复立即展示 C，最后追加 B。若 A 是预约，待填提示即可占据展示位置；依赖预约最终结果的 C 仍需等预约完成。
 
-```mermaid
-flowchart TD
-  S(["START"]) --> plan["plan"] --> reserve["reserve"] --> execute["execute"]
-  execute -->|retry 或有剩余任务| reserve
-  execute -->|任务耗尽| finish["finish"] --> E(["END"])
-```
+## v28 工作流导出
 
-## 4. 出图方式
+当前实现使用一张 agent-v2 图。服务端在创建 run 时固定 standard 或 read_only 模式，后者只允许知识问答、拍场查询和澄清。
 
-```bash
-# A. 项目内导出 Mermaid（需把 graph 构建抽成可导出函数，见 scripts/graph.ts 草案）
-pnpm tsx scripts/graph.ts > docs/graphs/agent-v2.mmd
+1. [worker 执行入口与知识快路径](../output/pdf/01-worker-routing.mmd)
+2. [标准与只读共用的 LangGraph 节点及条件边](../output/pdf/02-agent-v2.mmd)
+3. [混合消息的 A、B 与独立重试](../output/pdf/03-form-question-retry.mmd)
 
-# B. Mermaid CLI 出 PNG / SVG
-npx @mermaid-js/mermaid-cli -i docs/graphs/agent-v2.mmd -o docs/graphs/agent-v2.png
-
-# C. 在线粘贴：https://mermaid.live
-```
+[三页 A4 工作流 PDF](../output/pdf/customer-agent-workflows-v28.pdf)。Mermaid 源文件可直接编辑并通过 Mermaid CLI 导出。

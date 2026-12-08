@@ -1,0 +1,13 @@
+---
+title: qa-v1 · 只读问答工作流
+---
+flowchart LR
+    start(["START"]) --> plan["plan<br/>拆分问答任务"]
+    plan --> reserve["reserve<br/>计入调用预算"]
+    reserve --> execute["execute<br/>执行当前任务"]
+    execute -->|重试或还有任务| reserve
+    execute -->|任务已完成| finish["finish<br/>汇总答复与来源"]
+    finish --> stop(["END"])
+    %% 表单等待期间的新插问和混合消息拆出的问答也使用该版本，并支持恢复历史运行。
+    classDef boundary fill:#e3eeeb,stroke:#31685b,color:#143c32;
+    class start,stop boundary;

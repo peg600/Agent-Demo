@@ -1,6 +1,6 @@
 # Langfuse 追踪
 
-TASK-010 r2。应用默认关闭追踪。完成自托管安装后，在根 `.env` 中配置项目凭据并重启 API。安装步骤见 [本地开发手册](local-development.md)。
+TASK-025 r1。本机部署 Langfuse 4.86.0，项目为 `Gard Customer Agent`。应用模板默认关闭追踪。本机根 `.env` 中启用了项目凭据，修改后需要重新创建 API 和 worker 容器。[本地开发手册](local-development.md)
 
 ```dotenv
 LANGFUSE_ENABLED=true
@@ -14,7 +14,9 @@ LANGFUSE_ENVIRONMENT=local
 
 | 观测点 | 记录内容 |
 | --- | --- |
-| `agent.run` | 每次工作流领取及执行建立一条 trace。会话 ID 用于在 Langfuse 找到多轮记录，运行 ID、图版本、尝试次数和是否恢复用于关联同一次运行。 |
+| `api.message` | API 核对会话归属后记录新消息受理。成功后记录对应 runId，与 worker 共享 sessionId；独立的 API trace 可在同一会话内查看。 |
+| `agent.task` | 跨 worker 执行时，每次领取子任务建立一条独立追踪。通过 conversationId、runId 和服务端生成的 taskExecutionId 关联同一项的尝试。该任务的检索和模型调用位于这条追踪下。 |
+| `agent.run` | 每次工作流领取及执行建立一条 trace。会话 ID 用于在 Langfuse 找到多轮记录，运行 ID、图版本、执行模式、尝试次数和是否恢复用于关联同一次运行。 |
 | `model.<schema>` | 每次调用尝试记录一个 generation，包含模型名、尝试次数、耗时、可用的 token 用量和固定失败状态。模型输出通过 JSON 和结构校验后才标为成功。 |
 | `ragflow.retrieval`、`tool.knowledge`、`tool.auction` | 数据集、候选片段、引用或命中拍场数量。 |
 | `knowledge.rerank` | 候选数、cross-encoder 是否成功、是否低置信、是否因预算跳过，以及是否调用和采用 DeepSeek 兜底。 |
@@ -34,6 +36,8 @@ SDK 在首次有凭据的运行中加载，按批导出。Worker 停止时刷新
 ## 验证
 
 本地测试使用实际 Langfuse SpanProcessor 加内存 exporter，核对属性、模型重试结果、原始异常隔离、第三方 span 过滤以及超时和租约丢失事件的父子关系。启用自托管实例后，用虚构会话在 Langfuse 查找 `agent.run`，核对会话关联、模型用量、错误状态和子记录。
+
+本机 4.86.0 的 events_only 模式支持用项目密钥访问 `GET /api/public/v2/observations?sessionId=<conversationId>&fields=core,basic,usage,model,metadata,time`。用根观测的 `metadata.runId` 匹配业务运行，用 `parentObservationId` 查看模型和工具的归属。
 
 ## 知识问答不可用时
 

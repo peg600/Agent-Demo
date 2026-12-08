@@ -59,7 +59,7 @@ function fixture() {
   let failFollowUp = false;
   let waitingPersisted = false;
   let pendingWaiting = false;
-  const followUps: { id: string; sourceMessageId: string; input: string; graphVersion: string }[] =
+  const followUps: { id: string; sourceMessageId: string; input: string; executionMode: string }[] =
     [];
   let pendingFollowUp: (typeof followUps)[number] | undefined;
   const query = vi.fn(async (sql: string, values: unknown[] = []) => {
@@ -135,7 +135,7 @@ function fixture() {
           id: String(values[0]),
           sourceMessageId: mixedMessage.id,
           input: String(values[3]),
-          graphVersion: /'([^']+)', \$5::jsonb/.exec(sql)?.[1] ?? '',
+          executionMode: /'([^']+)', \$5::jsonb/.exec(sql)?.[1] ?? '',
         };
     } else if (sql.startsWith("UPDATE app.workflow_runs SET status = 'queued'"))
       run.status = 'queued';
@@ -487,7 +487,7 @@ describe('mixed chat form-to-question handoff', () => {
         id: expect.any(String),
         sourceMessageId: mixedMessageId,
         input: mixedQuestion,
-        graphVersion: 'qa-v1',
+        executionMode: 'read_only',
       },
     ]);
     expect(

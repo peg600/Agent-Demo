@@ -1,0 +1,18 @@
+---
+title: 客服执行入口与知识快路径
+---
+flowchart TD
+    run(["worker 领取 run"]) --> eligible{"满足快路径条件？"}
+    eligible -->|是| faq{"命中有效审核 FAQ？"}
+    faq -->|是| fixed["返回审核答复和来源"]
+    faq -->|否| rag["快速知识问答<br/>检索、重排、生成、校验"]
+    eligible -->|否| entry["进入 agent-v2 的 plan 节点"]
+    entry --> mode{"服务端保存的执行模式"}
+    mode -->|standard| full["知识、拍场、澄清、预约"]
+    mode -->|read_only| ro["知识、拍场、澄清"]
+    %% 仅非 resume，且没有 checkpointId 或属于 chatFollowUp；须命中审核 FAQ 或简单知识句式，且查无既有检查点。
+    %% 模式仅约束规划与能力，两个模式共用同一个 agent-v2 图。
+    classDef boundary fill:#e3eeeb,stroke:#31685b,color:#143c32;
+    classDef decision fill:#fff6e4,stroke:#97712d,color:#493515;
+    class run,fixed,rag,entry boundary;
+    class eligible,faq,mode decision;

@@ -47,7 +47,7 @@ TASK-011 r1 / DEC-011，分流与续填行为更新于 TASK-014 r1。业务为�
 
 ## 中断与恢复
 
-旧qa-v1图保留原规划类型和节点语义，新消息使用agent-v2。表单读取/提取、interrupt等待、应用修改及提交拆成独立步骤。interrupt节点重入时，前置步骤必须可重放，不能在捕获一般异常时吞掉LangGraph暂停信号。
+表单 run 与独立问答 run 共用 agent-v2。独立问答采用受限规划器和只读执行模式；表单工具只对 standard run 开放。表单读取/提取、interrupt等待、应用修改及提交拆成独立步骤。interrupt节点重入时，前置步骤必须可重放，不能在捕获一般异常时吞掉LangGraph暂停信号。
 
 先保存原生interrupt检查点，再由worker写waiting_input和对应中断标识。若两者之间崩溃，接管者读取已存在interrupt并补写等待状态，不盲目继续图。
 

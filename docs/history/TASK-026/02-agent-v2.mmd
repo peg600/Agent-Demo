@@ -1,0 +1,28 @@
+---
+title: agent-v2 · 问答与咨询预约
+---
+flowchart TD
+    start(["START"]) --> plan["plan · 拆分任务"]
+    plan --> route{"下一项任务"}
+    route -->|已全部完成| finish["finish · 汇总答复"]
+    finish --> stop(["END"])
+    route -->|非预约任务| reserve["reserve · 计入调用预算"]
+    reserve --> execute["execute · 执行查询或澄清"]
+    execute -->|可重试失败，限一次| reserve
+    execute -->|移至下一项| route
+    route -->|咨询预约| form_prepare["form_prepare · 准备草稿"]
+    form_prepare --> form_wait(["form_wait · 暂停并等待用户"])
+    form_wait -->|补充或更正| form_parse["form_parse · 解析字段"]
+    form_parse --> form_apply["form_apply · 更新草稿"]
+    form_apply --> form_wait
+    form_wait -->|明确确认| form_submit["form_submit · 校验并提交"]
+    form_submit -->|需修正草稿| form_wait
+    form_submit -->|已提交，移至下一项| route
+    %% 菱形表示条件边调用的 route(state)，不是持久化的 LangGraph 节点。
+    %% form_wait 调用 interrupt()，由新的用户操作恢复；取消由图外业务入口处理。
+    classDef boundary fill:#e3eeeb,stroke:#31685b,color:#143c32;
+    classDef decision fill:#fff6e4,stroke:#97712d,color:#493515;
+    classDef waiting fill:#dceee8,stroke:#317461,color:#133b32,stroke-width:2px;
+    class start,stop boundary;
+    class route decision;
+    class form_wait waiting;

@@ -39,7 +39,14 @@ test('preserves a mixed resume through exhausted leases and replays its original
     const before = await draft();
     // Pause this run before native resume. Expire only its accepted command's lease
     // to exercise the same claim boundary as three crashed worker processes.
-    const lock = `gard:qa-v1:${form!.id}`;
+    const {
+      rows: [task],
+    } = await db.query(
+      "SELECT checkpoint_id,task_id FROM app.workflow_tasks WHERE run_id=$1 AND plan->>'type'='consultation'",
+      [form!.id],
+    );
+    expect(task).toBeDefined();
+    const lock = `gard:qa-v1:${task.checkpoint_id}`;
     await db.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lock]);
     const accepted = page.waitForResponse(
       (response) =>
@@ -48,10 +55,21 @@ test('preserves a mixed resume through exhausted leases and replays its original
     );
     await ask('我叫演示访客。保证金什么时候退？');
     expect((await accepted).status()).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.query('SELECT status FROM app.workflow_tasks WHERE run_id=$1 AND task_id=$2', [
+              form!.id,
+              task.task_id,
+            ])
+          ).rows[0].status,
+      )
+      .toBe('running');
     const expired = await db.query(
-      `UPDATE app.workflow_runs SET attempts = 3, status = 'running', lease_token = NULL, lease_until = CURRENT_TIMESTAMP
-       WHERE id = $1 AND conversation_id = $2 AND status IN ('queued','running') AND pending_resume IS NOT NULL`,
-      [form!.id, conversationId],
+      `UPDATE app.workflow_tasks SET attempts=3, lease_until=CURRENT_TIMESTAMP
+       WHERE run_id=$1 AND task_id=$2 AND status='running'`,
+      [form!.id, task.task_id],
     );
     expect(expired.rowCount).toBe(1);
     await db.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lock]);

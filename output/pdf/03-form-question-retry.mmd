@@ -1,0 +1,15 @@
+---
+title: 混合消息 · 更新 A 与独立重试 B
+---
+flowchart LR
+    msg(["补充字段并提问"]) --> a["A · standard<br/>恢复表单并更新草稿"]
+    a --> tx["A 回到等待输入<br/>同一事务创建 B"]
+    tx --> b["B · read_only<br/>执行独立问答"]
+    b -->|成功| answer(["保存答复"])
+    b -->|失败| fail["B 可单独重试"]
+    fail -->|用户重试回答| retry["沿用 B 的 runId<br/>分配新检查点"]
+    retry --> b
+    %% 对应字段有效的混合消息。单独插问直接创建只读 run。
+    %% 重试只更新 B；A 保留自己的检查点、草稿版本和已接受的更新记录。
+    classDef boundary fill:#e3eeeb,stroke:#31685b,color:#143c32;
+    class msg,answer boundary;

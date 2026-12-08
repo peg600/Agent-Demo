@@ -195,7 +195,7 @@ describe('unified input message dispatch', () => {
     );
     expect(userMessage?.[0]).toContain('chat_follow_up');
     expect(userMessage?.[1]?.at(-1)).toBe(question);
-    expect(query.mock.calls.some(([sql]) => sql.includes("graph_version = 'qa-v1'"))).toBe(true);
+    expect(questionRuns[0]?.[1]?.at(-1)).toBe('read_only');
     expect(query.mock.calls.some(([sql]) => sql.includes('pending_resume'))).toBe(false);
     expect(query.mock.calls.find(([sql]) => sql.includes('message_count + $4'))?.[1]?.[3]).toBe(2);
   });
@@ -215,7 +215,7 @@ describe('unified input message dispatch', () => {
       sql.startsWith('INSERT INTO app.workflow_runs'),
     );
     expect(questionWrite?.[1]).toEqual(expect.arrayContaining([result.data.id, question]));
-    expect(query.mock.calls.some(([sql]) => sql.includes("graph_version = 'qa-v1'"))).toBe(true);
+    expect(questionWrite?.[1]?.at(-1)).toBe('read_only');
     expect(query.mock.calls.some(([sql]) => sql.includes('pending_resume'))).toBe(false);
   });
 

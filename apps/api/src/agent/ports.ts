@@ -19,10 +19,16 @@ export type RunInput = {
   input: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   graphVersion?: 'qa-v1' | 'agent-v2';
+  executionMode?: 'standard' | 'read_only';
   checkpointId?: string;
   chatFollowUp?: boolean;
   resume?: ResumeFormInput | null;
 };
+// Before executionMode was persisted, only agent-v2 was allowed to change forms.
+export function executionModeOf(input: Pick<RunInput, 'executionMode' | 'graphVersion'>) {
+  if (input.graphVersion === 'qa-v1') return 'read_only';
+  return input.executionMode ?? (input.graphVersion === 'agent-v2' ? 'standard' : 'read_only');
+}
 export const responseBudgetMs = 15_000;
 export const responseDeadline = (now: Date) => new Date(now.getTime() + responseBudgetMs);
 
@@ -41,6 +47,13 @@ export type AgentAnswer = {
   answer: string;
   sources: AnswerSource[];
   feedback?: 'no_evidence' | 'feedback';
+};
+export class TaskPlanDispatched extends Error {}
+export type TaskDependencyResult = AgentAnswer & { taskId: string; question: string };
+export type ClaimedTask = ClaimedRun & {
+  task: FormTask;
+  dependencies: TaskDependencyResult[];
+  checkpointId: string;
 };
 export function combinedFeedback(results: AgentAnswer[]): Pick<AgentAnswer, 'feedback'> {
   if (!results.length || results.some((result) => !result.feedback)) return {};
@@ -90,6 +103,23 @@ export interface AgentEngine {
       emit(event: AgentEvent): Promise<void>;
       forms?: FormRuntime;
       responseDeadlineAt?: number;
+      dispatchTasks?(tasks: FormTask[]): Promise<void>;
+    },
+  ): Promise<AgentAnswer | AgentWaiting>;
+  executeTask?(
+    task: FormTask,
+    dependencies: TaskDependencyResult[],
+    options: { signal: AbortSignal; responseDeadlineAt?: number },
+  ): Promise<AgentAnswer>;
+  executeConsultation?(
+    input: RunInput,
+    task: FormTask,
+    dependencies: TaskDependencyResult[],
+    options: {
+      signal: AbortSignal;
+      emit(event: AgentEvent): Promise<void>;
+      forms: FormRuntime;
+      responseDeadlineAt?: number;
     },
   ): Promise<AgentAnswer | AgentWaiting>;
   close(): Promise<void>;
@@ -114,7 +144,13 @@ export interface WorkflowRepository {
     now: Date,
     expectedFormSequence?: number,
   ): Promise<WorkflowRun>;
-  retryQuestion?(digest: string, id: string, requestId: string, now: Date): Promise<WorkflowRun>;
+  retryQuestion?(
+    digest: string,
+    id: string,
+    requestId: string,
+    now: Date,
+    taskId?: string,
+  ): Promise<WorkflowRun>;
   retryForm?(
     digest: string,
     id: string,
@@ -123,6 +159,30 @@ export interface WorkflowRepository {
     expectedSequence: number,
   ): Promise<WorkflowRun>;
   claim(now: Date, leaseSeconds: number): Promise<ClaimedRun | null>;
+  dispatchTasks?(id: string, token: string, tasks: FormTask[], now: Date): Promise<boolean>;
+  claimTask?(now: Date, leaseSeconds: number): Promise<ClaimedTask | null>;
+  heartbeatTask?(
+    runId: string,
+    taskId: string,
+    token: string,
+    now: Date,
+    leaseSeconds: number,
+  ): Promise<boolean>;
+  completeTask?(
+    runId: string,
+    taskId: string,
+    token: string,
+    answer: AgentAnswer,
+    now: Date,
+  ): Promise<boolean>;
+  failTask?(
+    runId: string,
+    taskId: string,
+    token: string,
+    retryable: boolean,
+    now: Date,
+    formConflict?: 'FORM_ALREADY_OPEN',
+  ): Promise<boolean>;
   expireResponses?(now: Date): Promise<void>;
   heartbeat(id: string, token: string, now: Date, leaseSeconds: number): Promise<boolean>;
   append(id: string, token: string, event: AgentEvent, now: Date): Promise<boolean>;

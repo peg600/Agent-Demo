@@ -11,9 +11,9 @@ import type { StructuredModel } from '../adapters/deepseek.js';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
 import { createCheckpointedEngine } from './engine.js';
-import { orderedFormTasks } from './form-planner.js';
+import { orderedFormTasks, type FormTask } from './form-planner.js';
 import { extractFormFields } from '../tools/form-fields.js';
-import type { AgentWaiting, FormRuntime, RunInput } from './ports.js';
+import { TaskPlanDispatched, type AgentWaiting, type FormRuntime, type RunInput } from './ports.js';
 
 const args = {
   q: null,
@@ -140,6 +140,102 @@ function waiting(value: Awaited<ReturnType<ReturnType<typeof fixture>['execute']
   return value;
 }
 describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
+  it('dispatches the original reply order once before running tools, including a consultation', async () => {
+    const f = fixture();
+    const first: FormTask = { ...task, type: 'consultation', dependsOn: ['catalogue'] };
+    const second: FormTask = { ...task, taskId: 'catalogue', type: 'auction' };
+    vi.mocked(f.model.generate).mockImplementation(async (_name, schema) =>
+      schema.parse({ tasks: [first, second] }),
+    );
+    const dispatchTasks = vi
+      .fn<(tasks: FormTask[]) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const emit = vi.fn(async () => {});
+    await expect(
+      f.engine.execute(f.input, {
+        signal: new AbortController().signal,
+        emit,
+        forms: f.forms,
+        dispatchTasks,
+      }),
+    ).rejects.toBeInstanceOf(TaskPlanDispatched);
+    expect(dispatchTasks).toHaveBeenCalledExactlyOnceWith([first, second]);
+    expect(emit).not.toHaveBeenCalled();
+    expect(f.model.generate).toHaveBeenCalledOnce();
+    expect(f.forms.ensure).not.toHaveBeenCalled();
+  });
+
+  it('resumes a claimed consultation at its own checkpoint without replanning or republishing earlier results', async () => {
+    const f = fixture();
+    const input = { ...f.input, checkpointId: randomUUID() };
+    const item: FormTask = { ...task, type: 'consultation', dependsOn: ['catalogue'] };
+    const dependencies = [
+      { taskId: 'catalogue', question: '北京拍场', answer: '前项已经发布', sources: [] },
+    ];
+    const options = {
+      forms: f.forms,
+      signal: new AbortController().signal,
+      emit: vi.fn(async () => {}),
+    };
+    const run = (resume?: ResumeFormInput) =>
+      f.engine.executeConsultation(
+        { ...input, ...(resume && { resume }) },
+        item,
+        dependencies,
+        options,
+      );
+    const first = waiting(await run());
+    expect(first.waiting.prompt).not.toContain(dependencies[0]!.answer);
+    expect(vi.mocked(f.model.generate).mock.calls[0]?.[3]).toMatchObject({
+      context: { dependencies },
+    });
+    expect(waiting(await run())).toEqual(first);
+    const updated = waiting(await run(f.update(first, fields)));
+    const receipt = await run(f.confirm(updated));
+    expect(receipt).toMatchObject({ answer: expect.stringContaining('DEMO-RECEIPT') });
+    expect(receipt).toMatchObject({ answer: expect.not.stringContaining(dependencies[0]!.answer) });
+    expect(f.forms.ensure).toHaveBeenCalledOnce();
+    expect(f.forms.submit).toHaveBeenCalledOnce();
+    expect(vi.mocked(f.model.generate).mock.calls.map(([name]) => name)).toEqual([
+      'consultation_fields',
+    ]);
+    expect(options.emit).not.toHaveBeenCalled();
+  });
+
+  it('restricts a read-only run even when the planner requests a consultation and forms are available', async () => {
+    const { input, engine, forms, model } = fixture();
+    vi.mocked(model.generate).mockImplementation(async (_name, schema) =>
+      schema.parse({ tasks: [task] }),
+    );
+    const result = await engine.execute(
+      { ...input, executionMode: 'read_only' },
+      {
+        forms,
+        signal: new AbortController().signal,
+        emit: async () => {},
+      },
+    );
+    expect(result).toMatchObject({ feedback: 'feedback' });
+    expect(vi.mocked(model.generate).mock.calls.map(([name]) => name)).toEqual([
+      'customer_plan',
+      'customer_plan',
+    ]);
+    expect(forms.ensure).not.toHaveBeenCalled();
+  });
+
+  it('rejects a read-only caller trying to reuse a standard form checkpoint or submit its interrupt', async () => {
+    const { input, engine, forms, execute, confirm } = fixture();
+    const draft = waiting(await execute());
+    const options = { forms, signal: new AbortController().signal, emit: async () => {} };
+    const readOnly = { ...input, executionMode: 'read_only' as const };
+    await expect(engine.execute(readOnly, options)).rejects.toMatchObject({
+      code: 'CHECKPOINT_INVALID',
+    });
+    await expect(
+      engine.execute({ ...readOnly, resume: confirm(draft) }, options),
+    ).rejects.toMatchObject({ code: 'INVALID_RESUME' });
+    expect(forms.submit).not.toHaveBeenCalled();
+  });
   it('discards identity copied from dependencies but accepts the user’s formatted phone on initial extraction', async () => {
     const model: StructuredModel = {
       async generate(_name, schema) {

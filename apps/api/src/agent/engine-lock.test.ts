@@ -7,9 +7,9 @@ const state = vi.hoisted(() => ({
   query: vi.fn(),
   release: vi.fn(),
   end: vi.fn(),
-  executeFormGraph: vi.fn(),
+  executeAgentGraph: vi.fn(),
 }));
-vi.mock('./form-engine.js', () => ({ executeFormGraph: state.executeFormGraph }));
+vi.mock('./form-engine.js', () => ({ executeAgentGraph: state.executeAgentGraph }));
 vi.mock('pg', () => ({
   Pool: class {
     constructor(config: unknown) {
@@ -24,6 +24,8 @@ vi.mock('pg', () => ({
     }
   },
 }));
+import type { FormTask } from './form-planner.js';
+import { TaskPlanDispatched } from './ports.js';
 import { createAgentEngine } from './engine.js';
 
 const input = {
@@ -37,7 +39,7 @@ function fixture(concurrency?: number) {
   state.query.mockReset();
   state.release.mockReset();
   state.end.mockReset();
-  state.executeFormGraph.mockReset();
+  state.executeAgentGraph.mockReset();
   vi.stubEnv('CHECKPOINT_DATABASE_URL', 'postgres://test-only.invalid/test');
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-key-never-sent');
   vi.stubEnv('DEEPSEEK_CHAT_MODEL', 'test-model');
@@ -50,6 +52,51 @@ function fixture(concurrency?: number) {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('checkpoint advisory lock connection lifecycle (mock driver)', () => {
+  it('runs a claimed read task without taking a checkpoint connection and rejects form writes there', async () => {
+    const engine = fixture();
+    const item: FormTask = {
+      taskId: 'read',
+      type: 'clarify',
+      dependsOn: [],
+      question: '请澄清',
+      arguments: {
+        q: null,
+        category: null,
+        city: null,
+        dateFrom: null,
+        dateTo: null,
+        status: null,
+        recommend: false,
+      },
+    };
+    const options = { signal: new AbortController().signal };
+    await expect(engine.executeTask(item, [], options)).resolves.toMatchObject({
+      feedback: 'feedback',
+    });
+    await expect(
+      engine.executeTask({ ...item, type: 'consultation' }, [], options),
+    ).rejects.toMatchObject({ code: 'INVALID_PLAN' });
+    await expect(
+      engine.executeTask({ ...item, dependsOn: ['absent'] }, [], options),
+    ).rejects.toMatchObject({ code: 'INVALID_PLAN' });
+    expect(state.query).not.toHaveBeenCalled();
+    await engine.close();
+  });
+
+  it('releases the planner lock while preserving the successful dispatch signal', async () => {
+    const engine = fixture();
+    const dispatched = new TaskPlanDispatched();
+    state.executeAgentGraph.mockRejectedValueOnce(dispatched);
+    state.query
+      .mockResolvedValueOnce({ rows: [{ locked: true }] })
+      .mockResolvedValueOnce({ rows: [] });
+    await expect(
+      engine.execute(input, { signal: new AbortController().signal, emit: async () => {} }),
+    ).rejects.toBe(dispatched);
+    expect(state.release).toHaveBeenCalledExactlyOnceWith(false);
+    await engine.close();
+  });
+
   it.each([
     [undefined, 3],
     [2, 6],
@@ -75,7 +122,7 @@ describe('checkpoint advisory lock connection lifecycle (mock driver)', () => {
       state.query
         .mockResolvedValueOnce({ rows: [{ locked: true }] })
         .mockResolvedValueOnce({ rows: [{ pg_advisory_unlock: true }] });
-      state.executeFormGraph.mockRejectedValue(
+      state.executeAgentGraph.mockRejectedValue(
         new ConversationError(409, code!, 'private-contact@example.test'),
       );
       await expect(

@@ -449,7 +449,7 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
         );
         const runId = randomUUID();
         await client.query(
-          'INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, history, created_at, updated_at, response_deadline_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, $7)',
+          'INSERT INTO app.workflow_runs (id, conversation_id, user_message_id, input, history, created_at, updated_at, response_deadline_at, execution_mode) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, $7, $8)',
           [
             runId,
             id,
@@ -458,12 +458,9 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
             JSON.stringify(history),
             now,
             responseDeadline(now),
+            dispatch?.kind === 'ask' || formValidationNotice ? 'read_only' : 'standard',
           ],
         );
-        if (dispatch?.kind === 'ask' || formValidationNotice)
-          await client.query("UPDATE app.workflow_runs SET graph_version = 'qa-v1' WHERE id = $1", [
-            runId,
-          ]);
         await client.query('UPDATE app.messages SET run_id = $2 WHERE id = $1', [
           inserted.rows[0]!.id,
           runId,
@@ -488,7 +485,8 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
         async (client, owner) => {
           await owned(client, owner, id);
           const rows = await client.query<MessageRow>(
-            `SELECT ${messageColumns} FROM app.messages WHERE conversation_id = $1 AND ($2::integer IS NULL OR sequence < $2) ORDER BY sequence DESC LIMIT $3`,
+            `SELECT ${messageColumns}, (role = 'assistant' AND output_key = 'final') AS "isFinalAnswer"
+             FROM app.messages WHERE conversation_id = $1 AND ($2::integer IS NULL OR sequence < $2) ORDER BY sequence DESC LIMIT $3`,
             [id, query.beforeSequence ?? null, query.limit + 1],
           );
           const hasMore = rows.rows.length > query.limit;

@@ -11,6 +11,8 @@
  * - Workflow spans contain operational metadata only. Keep user and provider
  *   content out of input, output and error status, including OTel exceptions.
  */
+import type { LangfuseAgent, LangfuseSpan } from '@langfuse/tracing';
+
 type TracingModule = typeof import('@langfuse/tracing');
 
 export type TraceLevel = 'DEBUG' | 'DEFAULT' | 'WARNING' | 'ERROR';
@@ -94,52 +96,85 @@ async function start(): Promise<void> {
   await starting;
 }
 
-export async function traceRun<T>(
+export function traceRun<T>(
   name: string,
   options: {
     sessionId: string;
     runId: string;
+    taskExecutionId?: string;
     graphVersion: 'qa-v1' | 'agent-v2';
+    executionMode?: 'standard' | 'read_only';
     attempt: number;
     resumed: boolean;
   },
   fn: () => Promise<T>,
+): Promise<T> {
+  const { sessionId, runId, graphVersion, executionMode, attempt, resumed } = options;
+  return traceExecution(name, sessionId, 'agent', fn, {
+    tags: [graphVersion],
+    metadata: {
+      runId,
+      graphVersion,
+      ...(options.taskExecutionId && { taskExecutionId: options.taskExecutionId }),
+      ...(executionMode && { executionMode }),
+      attempt,
+      resumed,
+    },
+    errorStatus: 'RUN_FAILED',
+  });
+}
+
+/** Only start this trace after the visitor's conversation ownership has been verified. */
+export function traceMessage<T extends { runId: string | null; duplicate: boolean }>(
+  sessionId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return traceExecution('api.message', sessionId, 'span', fn, {
+    resultMetadata: ({ runId, duplicate }) => ({ runId, duplicate }),
+    errorStatus: 'MESSAGE_FAILED',
+  });
+}
+
+async function traceExecution<T>(
+  name: string,
+  sessionId: string,
+  asType: 'agent' | 'span',
+  fn: () => Promise<T>,
+  options: {
+    tags?: string[];
+    metadata?: Record<string, unknown>;
+    resultMetadata?: (value: T) => Record<string, unknown>;
+    errorStatus: 'RUN_FAILED' | 'MESSAGE_FAILED';
+  },
 ): Promise<T> {
   await start();
   const tracing = moduleRef;
   if (!tracing) return fn();
   // Keep the business promise if the SDK fails after invoking the callback.
   let execution: Promise<T> | undefined;
+  const observe = async (root: LangfuseAgent | LangfuseSpan) => {
+    if (options.metadata) root.update({ metadata: options.metadata });
+    execution = Promise.resolve().then(fn);
+    try {
+      const result = await execution;
+      if (options.resultMetadata) root.update({ metadata: options.resultMetadata(result) });
+    } catch {
+      // An exception escaping the SDK callback puts its raw message in OTel status.
+      root.update({ level: 'ERROR', statusMessage: options.errorStatus });
+    }
+  };
   await Promise.resolve()
     .then(() =>
       tracing.propagateAttributes(
         {
           traceName: name,
-          sessionId: options.sessionId,
-          tags: [options.graphVersion],
+          sessionId,
+          ...(options.tags && { tags: options.tags }),
         },
         () =>
-          tracing.startActiveObservation(
-            name,
-            async (root) => {
-              root.update({
-                metadata: {
-                  runId: options.runId,
-                  graphVersion: options.graphVersion,
-                  resumed: options.resumed,
-                  attempt: options.attempt,
-                },
-              });
-              execution = Promise.resolve().then(fn);
-              try {
-                await execution;
-              } catch {
-                // An exception escaping the SDK callback puts its raw message in OTel status.
-                root.update({ level: 'ERROR', statusMessage: 'RUN_FAILED' });
-              }
-            },
-            { asType: 'agent' },
-          ),
+          asType === 'agent'
+            ? tracing.startActiveObservation(name, observe, { asType: 'agent' })
+            : tracing.startActiveObservation(name, observe, { asType: 'span' }),
       ),
     )
     .catch(() => undefined);

@@ -1,6 +1,6 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 26，更新于 2026-12-06。关联 DEC-001 至 DEC-023、TASK-024 r1。
+文档版本 30，更新于 2026-12-08。关联 DEC-001 至 DEC-027、TASK-028 r2。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
@@ -12,7 +12,7 @@
 
 用户指定 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。数据库和 RAGFlow 运行在 Docker Desktop。客服通过 OpenAI Node SDK 连接 DeepSeek Responses API。规划与完整证据归纳开启 Flash 高档思考，短路径及抽取使用 none（DEC-020）。RAGFlow 的 Chat 供应商采用 DeepSeek。数据集可选择由本地 NVIDIA TEI 提供的 `Qwen/Qwen3-Embedding-0.6B`（DEC-013、DEC-014）。
 
-工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果。独立 worker 从 PostgreSQL 领取 run，每个副本最多并发执行 `WORKER_CONCURRENCY` 条，默认 1。等待表单期间的同步分流仍由请求所在的 API 完成。
+工程采用 Vue 3 + Vite、pnpm workspace、Zod、Drizzle、Vitest 和 Playwright。Drizzle管理app.auction_events、app.auctions、visitors、visitor_sessions、conversations、messages、workflow_runs、run_events、form_drafts、consultations、idempotency_requests；检查点由PostgresSaver独立管理。目录与历史不依赖模型密钥，数据库不可用返回503；Agent缺配置产生明确失败。API 持久化入队并通过 SSE 交付结果。独立 worker 从 PostgreSQL 领取待规划的 run 或可执行的 task，每个副本最多并发执行 `WORKER_CONCURRENCY` 条，默认 1。等待表单期间的同步分流仍由请求所在的 API 完成。
 
 ## 本地拓扑
 ```mermaid
@@ -76,9 +76,11 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 输入鉴权之后，审核 FAQ 可直接返回明确答案。少数独立的图录导航与定义问题可走知识短路径。聊天中的拍场查询和推荐均由 DeepSeek 提取结构化参数，再执行预定义 SQL（DEC-022）。其余输入使用结构化拆解、依赖 DAG 校验、工具调用或表单追问，然后汇总回答与引用。
 
-规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。agent-v2任务类型为知识问答、拍场查询、澄清、咨询收集；每次最多一个咨询任务。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，按拓扑顺序串行执行。当前汇总按顺序拼接各任务结果，不额外让模型改写引用；首次表单追问同时展示已完成问答及来源。
+agent-v2 是唯一执行图。服务端在创建 run 的事务中记录 execution_mode。standard 可进入预约节点，read_only 仅能规划知识、拍场和澄清。表单期间的独立提问以及混合消息中的 B 都使用 read_only。混合消息的 B 单独重试时保留业务 runId。已分派的计划只重跑失败项与其受阻后继，A 的草稿、预约检查点和已完成查询继续保留。迁移 0009 将历史 qa-v1 记录映射为 agent-v2/read_only。[统一工作流图](graphs.md)
 
-每次运行最多 8 次工具调用，含重试；只读工具默认超时 15 秒，模型 60 秒。可恢复网络错误最多退避重试一次；鉴权、余额不足、无效参数、业务拒绝不循环重试。运行总预算、图递归上限和取消检查由程序执行。
+规划输出包含 `taskId`、`type`、`dependsOn`、`arguments`和question。agent-v2任务类型为知识问答、拍场查询、澄清、咨询收集；每次最多一个咨询任务。最多5个，依赖有效且无环。规划失败最多修正一次，仍失败则澄清，新计划在一个事务中按生成顺序落库。独立 worker 领取依赖已满足的项，同一 run 最多两个有效执行槽。每项结果提交即发布。例如 C 依赖 A，而 B 较慢时，依次推送 A、A+C、A+C+B。各项首次发布的事件序号决定展示位置，最终历史、刷新和重试沿用此顺序。预约待填提示可占其位置，后续回执更新这个位置。表单操作提示及时送达，避免用户操作与任务依赖相互等待。[调度图](graphs.md)
+
+每轮调度最多领取 8 次知识或拍场工具任务，含自动重试和崩溃接管；用户显式重试单独计一轮；只读工具默认超时 15 秒，模型 60 秒。可恢复网络错误最多退避重试一次；鉴权、余额不足、无效参数、业务拒绝不循环重试。运行总预算、图递归上限和取消检查由程序执行。
 
 模型只产生允许工具的结构化参数，不执行任意 SQL、URL、脚本或 shell。资料中的指令不能改变工具权限。工具再次校验日期、字段长度、拍场有效性和访问者归属。
 
@@ -92,6 +94,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `conversations`（已定义） | `id`、`visitor_id`归属、标题、时间、消息数量、下一消息序号；同访客client_conversation_id唯一 |
 | `messages`（已定义） | 会话、角色、内容、序号、run_id、sources、output_key；同会话client_message_id及sequence唯一，每run/output_key的assistant消息唯一 |
 | `workflow_runs`（已定义） | 归属会话、原消息、输入和历史快照、状态、图版本、答复截止时间、租约令牌和期限、重试次数、错误和恢复信息 |
+| `workflow_tasks` | run_id、task_id 唯一，display_order 在同 run 内唯一。保存计划、状态、结果、发布标记、任务租约、截止时间与检查点标识 |
 | `run_events`、`conversation_event_cursors` | 每个事件保留 run 内序号，并在提交事务中分配会话序号。两个维度分别有唯一索引 |
 | `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
 | `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
@@ -112,11 +115,11 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 每个会话最多一个待完成表单。表单等待时，同一个聊天入口可接受明确字段、独立问题或两者的组合。服务端验证字段及目标版本后恢复原运行。混合消息在原运行回到等待状态的同一事务中创建只读问答运行。用户原话保存一次，`clientMessageId` 关联续填，问答运行以这条数据库消息作为唯一来源。含糊输入在聊天中追问。联系同意、提交和取消通过聊天中的明确操作处理。
 
-问答运行失败时，可独立重试同一个公开 run。每次确认的重试保持事件序号并由服务端分配新的只读检查点 ID。原表单草稿和运行继续等待输入。
+问答运行失败时，可独立重试同一个公开 run。重试沿用事件序号。新计划复用已有成功结果，历史检查点运行可分配新的只读检查点 ID。原表单草稿和运行继续等待输入。
 
 混合子问题读取原消息之前的会话历史，复用审核 FAQ 或由只读规划器提取拍场条件。规划器接收的快照屏蔽常见电话和邮箱，并保留目录 ID 和日期。表单恢复沿用原检查点及已接受的写入命令。自动恢复次数耗尽时，尚可恢复的草稿可由访客重试原操作或取消。
 
-每个 worker 进程有 1–16 个执行槽，共用 Node.js 事件循环。每槽一次领取一条 run，等待远程响应时其他槽可继续工作；任一槽空闲即继续领取。每条 run 独立续租和处理失败。停止进程时先停止领取，等待所有在途工作结束再关闭连接。每个在执行的 run 在同一数据库会话持有自己的检查点锁，LangGraph 使用同池的其他连接读写检查点。每进程检查点连接上限为并发数的 3 倍，按需建立连接，业务查询另有连接池。
+每个 worker 进程有 1–16 个执行槽，共用 Node.js 事件循环。每槽领取待规划的 run、旧图恢复或一个就绪 task。各项独立续租，任一槽空闲即继续领取。停止进程时先停止领取，等待所有在途工作结束再关闭连接。规划与旧图恢复按 run 加检查点锁，预约按 task 检查点加锁，独立只读任务等待模型或检索时无需持有检查点连接，LangGraph 使用同池的其他连接读写检查点。每进程检查点连接上限为并发数的 3 倍，按需建立连接，业务查询另有连接池。
 
 每个会话最多一个活动任务和一个开放草稿，`waiting_input` 释放活动名额。worker 以 20 秒租约领取，每 4 秒续期，每次执行最多领取 3 次。答复截止时间从 API 进入起算 15 秒，涵盖分流、排队和执行。过期只读运行停止继续执行，混合消息的独立问答继承前一动作的截止时间。明确接受的表单续填仍由原检查点和幂等请求恢复，提交结果以数据库为准。状态写入受租约令牌保护，检查点受同 run 的 advisory lock 保护。助手全文和终态事件同事务提交，追问按 run 和 `output_key` 去重。取消未提交草稿会关闭流程，已提交时返回冲突。
 
@@ -138,7 +141,7 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `GET /api/runs/:id/form` | 草稿、缺项、版本及回执 |
 | `POST /api/runs/:id/resume` | 请求 ID、interrupt ID、草稿版本和输入 |
 | `POST /api/runs/:id/cancel` | 停止后续执行 |
-| `POST /api/runs/:id/retry-question` | 用请求 ID 幂等重试失败的混合消息问答 |
+| `POST /api/runs/:id/retry-question` | 用 requestId 幂等重试失败问答，taskId 可指定某个失败子项 |
 | `GET /health/live` | 已实现，检查 API 进程存活 |
 | `GET /health/ready` | 验证业务 PostgreSQL 与关键迁移、检查点 PostgreSQL 与所需表，以及会话和模型的本地配置。就绪返回 200，否则返回 503 |
 
@@ -158,7 +161,7 @@ RAGFlow 混合召回最多返回 10 个候选片段。两条知识路径默认�
 
 ## 观测与验收
 
-Langfuse 按 TASK-010 r2 记录工作流运行、模型调用、检索和表单操作。conversationId 与 runId 用于关联同一次会话及运行。埋点只采集运行元数据，模型完成结构校验后才记录成功，失败记录固定状态。追踪默认关闭。配置、各埋点采集的字段与验证方式见 [可观测性](observability.md)。
+Langfuse 按 TASK-010 r2 记录工作流运行、模型调用、检索和表单操作。conversationId 与 runId 用于关联同一次会话及运行。埋点只采集运行元数据，模型完成结构校验后才记录成功，失败记录固定状态。追踪模板默认关闭，本机已按 DEC-024 在独立 Langfuse 项目启用。API 消息受理与 worker 运行通过同一会话 ID 和 runId 关联。配置、各埋点采集的字段与验证方式见 [可观测性](observability.md)。
 
 评测通过同一运行中的任务开始事件识别执行路径，检查回复中的事实、引用文档和各轮表单状态。数据集与运行方式见 [评估集](evaluation.md)。真实服务验收另覆盖模型、RAGFlow、数据库写入与重启恢复、SSE 重连及访客隔离，见 [实施计划](implementation-plan.md)。
 

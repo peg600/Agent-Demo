@@ -1,0 +1,19 @@
+---
+title: 客服运行入口
+---
+flowchart TD
+    run(["worker 执行 run"]) --> eligible{"可走知识快路径？"}
+    eligible -->|是| faq{"知识问题分类"}
+    faq -->|命中已审核 FAQ| fixed["返回已审核答复"]
+    faq -->|简单知识问题| rag["执行快速知识问答"]
+    eligible -->|否| ver{"运行的图版本"}
+    ver -->|agent-v2| current["当前工作流 · 问答与预约"]
+    ver -->|qa-v1| legacy["只读问答 · 表单插问及旧运行"]
+    %% 快路径须同时满足以下条件：
+    %% !input.resume && (!input.checkpointId || input.chatFollowUp)
+    %% 命中已审核 FAQ 或判定为简单知识问题，并且没有已保存的检查点。
+    %% 同时满足两类知识条件时优先返回 FAQ。两个分支都在创建 StateGraph 前返回。
+    classDef boundary fill:#e3eeeb,stroke:#31685b,color:#143c32;
+    classDef decision fill:#fff6e4,stroke:#97712d,color:#493515;
+    class run,fixed,rag,current,legacy boundary;
+    class eligible,faq,ver decision;

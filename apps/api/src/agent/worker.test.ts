@@ -14,6 +14,7 @@ function fixture() {
     conversationId: randomUUID(),
     input: '参拍流程',
     history: [],
+    graphVersion: 'agent-v2' as const,
     leaseToken: randomUUID(),
     attempt: 1,
   };

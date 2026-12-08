@@ -3,13 +3,16 @@ import { trace } from '@opentelemetry/api';
 import type { LangfuseSpanProcessorParams } from '@langfuse/otel';
 import { InMemorySpanExporter } from '@opentelemetry/sdk-trace-node';
 import { z } from 'zod';
+import Fastify from 'fastify';
 import type { AgentEngine, WorkflowRepository } from '../agent/ports.js';
 import { createWorkflowWorker } from '../agent/worker.js';
+import { registerConversationRoutes } from '../routes/conversations.js';
+import { notFound, type ConversationRepository } from '../repositories/conversation-repository.js';
 import { createStructuredModel } from './deepseek.js';
 import { flushTracing, shutdownTracing, traceRun } from './tracing.js';
 
 const exporter = new InMemorySpanExporter();
-const processorOptions = vi.fn<(options: LangfuseSpanProcessorParams) => void>();
+let processorOptions: LangfuseSpanProcessorParams | undefined;
 vi.mock('@langfuse/otel', async (importOriginal) => {
   const sdk = await importOriginal<typeof import('@langfuse/otel')>();
   return {
@@ -17,7 +20,7 @@ vi.mock('@langfuse/otel', async (importOriginal) => {
     LangfuseSpanProcessor: class extends sdk.LangfuseSpanProcessor {
       constructor(options: LangfuseSpanProcessorParams) {
         super({ ...options, exporter });
-        processorOptions(options);
+        processorOptions = options;
       }
     },
   };
@@ -78,6 +81,70 @@ describe('Langfuse exporter payload', () => {
     vi.unstubAllEnvs();
   });
 
+  it('exports only approved API sends and links the receipt without copying its contents', async () => {
+    const app = Fastify();
+    const origin = 'http://127.0.0.1:5173';
+    const input = { clientMessageId: crypto.randomUUID(), content: marker };
+    const accepted = {
+      data: {
+        id: crypto.randomUUID(),
+        role: 'user' as const,
+        conversationId: root.sessionId,
+        ...input,
+        sequence: 1,
+        createdAt: new Date().toISOString(),
+        runId: root.runId,
+        sources: [],
+      },
+      duplicate: false,
+      processing: 'queued' as const,
+      runId: root.runId,
+    };
+    const send = vi.fn<ConversationRepository['send']>().mockResolvedValue(accepted);
+    const prepareChat = vi
+      .fn<NonNullable<ConversationRepository['prepareChat']>>()
+      .mockRejectedValueOnce(notFound())
+      .mockResolvedValueOnce({ duplicate: false, draft: null })
+      .mockResolvedValueOnce({ duplicate: true, result: { ...accepted, duplicate: true } });
+    await registerConversationRoutes(
+      app,
+      {
+        send,
+        prepareChat,
+        establishSession: vi.fn(),
+        create: vi.fn(),
+        list: vi.fn(),
+        detail: vi.fn(),
+        history: vi.fn(),
+        close: vi.fn(),
+      },
+      () => new Date(),
+      () => ({ sessionSecret: 'x'.repeat(32), webOrigin: origin }),
+    );
+    try {
+      const url = `/api/conversations/${root.sessionId}/messages`;
+      const sessionToken = 'y'.repeat(43);
+      const headers = { origin, cookie: `gard_visitor=${sessionToken}` };
+      const post = { method: 'POST' as const, url, headers, payload: input };
+      expect((await app.inject({ ...post, headers: { origin } })).statusCode).toBe(401);
+      expect((await app.inject(post)).statusCode).toBe(404);
+      expect((await app.inject(post)).statusCode).toBe(202);
+      expect((await app.inject(post)).statusCode).toBe(200);
+      expect(send).toHaveBeenCalledOnce();
+      await flushTracing();
+      const spans = exporter.getFinishedSpans();
+      expect(spans.map((span) => span.name)).toEqual(['api.message']);
+      const attributes = JSON.stringify(spans[0]!.attributes);
+      expect(attributes).toContain(root.sessionId);
+      expect(attributes).toContain(root.runId);
+      for (const sensitive of [marker, sessionToken, input.clientMessageId]) {
+        expect(attributes).not.toContain(sensitive);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it('exports a model child with usage, without the prompts, history, evidence or answer', async () => {
     vi.stubGlobal(
       'fetch',
@@ -86,9 +153,10 @@ describe('Langfuse exporter payload', () => {
     expect(await generate()).toEqual({ answer: marker });
     await flushTracing();
     const spans = exporter.getFinishedSpans();
-    expect(processorOptions).toHaveBeenCalledWith(
-      expect.objectContaining({ baseUrl: 'http://127.0.0.1:3000', mediaUploadEnabled: false }),
-    );
+    expect(processorOptions).toMatchObject({
+      baseUrl: 'http://127.0.0.1:3000',
+      mediaUploadEnabled: false,
+    });
     const parent = spans.find((s) => s.name === 'agent.run')!;
     const child = spans.find((s) => s.name === 'model.example')!;
     expect(spans).toHaveLength(2);
