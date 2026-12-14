@@ -14,6 +14,9 @@ const previewAnswer = '演示预展是正式开拍前供访客现场查看拍品
 const previewChunk = 'e2e-preview-chunk';
 const catalogueQuestion = '请推荐北京的书画拍场';
 const contactUpdate = '联系方式是 visitor@example.test。咨询内容是如何参加本地演示拍卖？';
+export const conditionalQuestion = (title) =>
+  `${title}专场的保证金是多少？如果资料没有写清，帮我预约客服咨询。`;
+export const scopedQuestion = '请查询墨韵清赏专场，并核对这个专场的保证金是多少？';
 export const dispatchQuestion = '请依次介绍预展、图录，以及如何在现场使用预展资料';
 export const formDispatchQuestion = '我想预约参拍咨询，同时也请介绍图录的用途';
 export const dispatchExamples = {
@@ -50,8 +53,61 @@ function plan(type, question, argumentsPatch = {}) {
 }
 
 function structuredOutput(name, input) {
+  const ambiguous = '请查秋季雅集的专场详情';
+  if (name === 'customer_plan_v2' && input.question === '预约参拍咨询，也请查秋季雅集的专场详情')
+    return {
+      tasks: [
+        { ...plan('consultation', '我想预约参拍咨询').tasks[0], taskId: 'form' },
+        {
+          ...plan('auction', ambiguous, { intent: 'session_detail', eventQuery: '秋季雅集' })
+            .tasks[0],
+          taskId: 'lookup',
+        },
+      ],
+    };
+  if (['customer_plan', 'customer_plan_v2'].includes(name) && input.question === ambiguous)
+    return plan('auction', ambiguous, { intent: 'session_detail', eventQuery: '秋季雅集' });
+  if (name === 'consultation_message_route' && input.text === ambiguous)
+    return { intent: 'ask', fields: emptyFields, question: ambiguous };
   switch (name) {
     case 'customer_plan_v2':
+      for (const title of ['墨韵清赏', '玉色流光', '未收录场次']) {
+        if (input.question === conditionalQuestion(title))
+          return {
+            tasks: [
+              {
+                ...plan('auction', '内部定位步骤', {
+                  intent: 'session_detail',
+                  eventQuery: '秋季雅集',
+                  q: title,
+                }).tasks[0],
+                taskId: 'A',
+                visibility: 'internal',
+              },
+              {
+                ...plan('knowledge', '该专场的保证金是多少？').tasks[0],
+                taskId: 'B',
+                dependsOn: ['A'],
+              },
+              {
+                ...plan('consultation', '预约核对保证金').tasks[0],
+                taskId: 'C',
+                dependsOn: ['A', 'B'],
+              },
+            ],
+          };
+      }
+      if (input.question === scopedQuestion)
+        return {
+          tasks: [
+            { ...plan('auction', '查询墨韵清赏专场', { q: '墨韵清赏' }).tasks[0], taskId: 'A' },
+            {
+              ...plan('knowledge', '这个专场的保证金是多少？').tasks[0],
+              taskId: 'B',
+              dependsOn: ['A'],
+            },
+          ],
+        };
       if (input.question === dispatchQuestion)
         return {
           tasks: Object.entries(dispatchExamples).map(([taskId, [question]]) => ({
@@ -194,6 +250,30 @@ export function createBusinessProvider() {
       }
       if (request.url === '/api/v1/retrieval') {
         if (body.dataset_ids?.[0] !== 'e2e-deposit-dataset') return json(400, {});
+        if (body.question.includes('墨韵清赏')) {
+          if (JSON.stringify(body.document_ids) !== '["e2e-ink-conditions"]') return json(400, {});
+          return json(200, {
+            code: 0,
+            data: {
+              chunks: [
+                {
+                  id: 'other',
+                  dataset_id: 'e2e-deposit-dataset',
+                  document_id: 'e2e-deposit-document',
+                  content: '无关保证金为9999元。',
+                  similarity: 0.99,
+                },
+                {
+                  id: 'ink',
+                  dataset_id: 'e2e-deposit-dataset',
+                  document_id: 'e2e-ink-conditions',
+                  content: '本演示专场保证金为2300元。',
+                  similarity: 0.98,
+                },
+              ],
+            },
+          });
+        }
         const id = dispatchId(body.question);
         if (id) {
           arrivals.push(id);

@@ -18,7 +18,8 @@ const terminalEventTypes = ['run.completed', 'run.failed', 'run.cancelled', 'run
 
 export function useWorkflow(options: {
   onUnauthorized(): void;
-  onTerminal(): Promise<void | boolean>;
+  onTerminal(runId?: string): Promise<void | boolean>;
+  onWaitingPreview?(): void;
   onRuns?(runs: WorkflowRun[]): Promise<void>;
 }) {
   const run = shallowRef<WorkflowRun | null>(null);
@@ -231,8 +232,11 @@ export function useWorkflow(options: {
     remember(latest.data);
     if (latest.data.status !== 'waiting_input') delete waitingPreviews.value[event.runId];
     if (run.value?.id === event.runId) select(latest.data);
-    if (waitingProgress) return;
-    const persisted = await options.onTerminal();
+    if (waitingProgress) {
+      options.onWaitingPreview?.();
+      return;
+    }
+    const persisted = await options.onTerminal(event.runId);
     if (signal.aborted) return;
     if (
       run.value?.id === event.runId &&
@@ -418,6 +422,15 @@ export function useWorkflow(options: {
     ensureStream();
     await options.onTerminal();
   }
+  // Selecting a candidate can resume an earlier answer or a read-only branch
+  // of a still-paused form. It never creates another user message or resumes
+  // the form, so don't synthesize a queued form run via trackAccepted.
+  async function followClarification(runId: string, submittedAt: number) {
+    sourceMessageId = undefined;
+    localDeadline = submittedAt + 15000;
+    ensureStream();
+    await load(conversationId, runId);
+  }
   async function retryQuestion(taskId?: string) {
     if (run.value && canRetryQuestion.value) await retry(run.value, 'question', taskId);
   }
@@ -528,6 +541,7 @@ export function useWorkflow(options: {
     load,
     beginAction,
     trackAccepted,
+    followClarification,
     reset,
     reconnect,
     cancelRun,

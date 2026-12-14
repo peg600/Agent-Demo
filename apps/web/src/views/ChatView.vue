@@ -4,6 +4,8 @@ import { RouterLink } from 'vue-router';
 import { useConversations } from '../composables/useConversations.js';
 import { formatDate, safeSourceUrl } from '../composables/useCatalogue.js';
 import ConsultationForm from '../components/ConsultationForm.vue';
+import ClarificationCard from '../components/ClarificationCard.vue';
+import AnswerContent from '../components/AnswerContent.vue';
 
 const {
   selectedId,
@@ -31,6 +33,12 @@ const {
   sendError,
   savedNotice,
   historyRefreshError,
+  clarifications,
+  choosing,
+  clarificationError,
+  choiceError,
+  loadClarifications,
+  choose,
   loadList,
   establishIdentity,
   createConversation,
@@ -84,6 +92,19 @@ const {
   cancel: cancelForm,
   refresh: refreshForm,
 } = consultation;
+// A conversation may contain several pending questions and a separate form.
+// Attach choices only to the most recent assistant response of their own run.
+const choicesByMessage = computed(() => {
+  const responses = new Map<string, string>();
+  const groups = new Map<string, typeof clarifications.value>();
+  for (const message of messages.value)
+    if (message.role === 'assistant' && message.runId) responses.set(message.runId, message.id);
+  for (const item of clarifications.value) {
+    const target = responses.get(item.runId);
+    if (target) groups.set(target, [...(groups.get(target) ?? []), item]);
+  }
+  return groups;
+});
 // A paused run can receive query results while another run owns the input.
 // Keep its cumulative answer on the latest prompt belonging to that form.
 const promptUpdates = computed(() => {
@@ -123,10 +144,6 @@ function displayedAnswer(message: (typeof messages.value)[number]) {
 
 function onInput(event: Event) {
   updateDraft((event.target as HTMLTextAreaElement).value);
-}
-
-function splitSessionLinks(content: string) {
-  return content.split(/(?<=目录：)(\/sessions\/[a-z0-9-]+)(?=\s|$)/u);
 }
 </script>
 
@@ -247,13 +264,7 @@ function splitSessionLinks(content: string) {
                 }}</time>
               </div>
               <p v-if="message.role === 'assistant'">
-                <template
-                  v-for="(part, index) in splitSessionLinks(displayedAnswer(message))"
-                  :key="index"
-                >
-                  <RouterLink v-if="index % 2" :to="part">查看专场详情</RouterLink>
-                  <template v-else>{{ part }}</template>
-                </template>
+                <AnswerContent :content="displayedAnswer(message)" />
               </p>
               <p v-else>{{ message.content }}</p>
               <details v-if="message.sources.length" class="answer-sources">
@@ -273,6 +284,21 @@ function splitSessionLinks(content: string) {
                   </li>
                 </ol>
               </details>
+              <ClarificationCard
+                v-for="item in choicesByMessage.get(message.id)"
+                :key="`${item.runId}-${item.taskId}-${item.version}`"
+                :item="item"
+                :has-form="!!formDraft && formEditable"
+                :disabled="
+                  runBusyForChanges ||
+                  cancelling ||
+                  sending ||
+                  formSubmitting ||
+                  !!clarificationError
+                "
+                :pending="choosing"
+                @choose="choose"
+              />
             </li>
             <li
               v-if="visiblePartialAnswer"
@@ -280,9 +306,24 @@ function splitSessionLinks(content: string) {
               aria-live="polite"
             >
               <div class="message-meta"><strong>客服助手</strong></div>
-              <p>{{ visiblePartialAnswer }}</p>
+              <p><AnswerContent :content="visiblePartialAnswer" /></p>
             </li>
           </ol>
+          <div
+            v-if="clarificationError || choiceError"
+            class="workflow-panel chat-error"
+            role="alert"
+          >
+            <p>{{ clarificationError || choiceError }}</p>
+            <button
+              v-if="clarificationError"
+              class="secondary"
+              type="button"
+              @click="loadClarifications"
+            >
+              重新读取选项
+            </button>
+          </div>
           <section
             v-if="activeRun || workflowError || runBusy || responseWaitExpired"
             class="workflow-panel"
@@ -329,7 +370,7 @@ function splitSessionLinks(content: string) {
               v-if="canRetryQuestion && (activeRun?.retryableTasks?.length ?? 0) <= 1"
               type="button"
               class="secondary"
-              :disabled="runBusy || sending || formSubmitting"
+              :disabled="runBusy || sending || formSubmitting || !!choosing"
               @click="retryQuestion(activeRun?.retryableTasks?.[0]?.taskId)"
             >
               {{ retryingQuestion ? '正在重试…' : '只重试回答' }}
@@ -340,7 +381,7 @@ function splitSessionLinks(content: string) {
                 :key="task.taskId"
                 type="button"
                 class="secondary"
-                :disabled="runBusy || sending || formSubmitting"
+                :disabled="runBusy || sending || formSubmitting || !!choosing"
                 @click="retryQuestion(task.taskId)"
               >
                 重试「{{ task.question }}」
@@ -359,7 +400,7 @@ function splitSessionLinks(content: string) {
             <button
               type="button"
               class="secondary"
-              :disabled="runBusyForChanges || sending || cancelling"
+              :disabled="runBusyForChanges || sending || cancelling || !!choosing"
               @click="retryForm"
             >
               重试原预约操作
@@ -367,7 +408,7 @@ function splitSessionLinks(content: string) {
             <button
               type="button"
               class="secondary"
-              :disabled="runBusyForChanges || sending || cancelling"
+              :disabled="runBusyForChanges || sending || cancelling || !!choosing"
               @click="confirmCancelParkedForm"
             >
               取消保留的草稿
@@ -378,7 +419,7 @@ function splitSessionLinks(content: string) {
             :key="formDraft.id"
             :draft="formDraft"
             :editable="formEditable"
-            :busy="runBusyForChanges || sending || formLoading"
+            :busy="runBusyForChanges || sending || formLoading || !!choosing"
             :submitting="formSubmitting"
             :error="formError"
             :notice="formNotice"
@@ -394,11 +435,19 @@ function splitSessionLinks(content: string) {
           <form class="message-composer" @submit.prevent="sendMessage">
             <div v-if="historyRefreshError" class="chat-error" role="alert">
               <p>最新历史读取失败，回答可能已保存。{{ historyRefreshError }}</p>
-              <button type="button" class="secondary" @click="refreshHistory">重新读取历史</button>
+              <button type="button" class="secondary" @click="refreshHistory()">
+                重新读取历史
+              </button>
             </div>
             <label for="chat-content">聊天消息</label>
             <p v-if="formDraft && formEditable" class="muted">
               在这里补充或修改预约信息，也可以同时问拍卖相关问题。
+            </p>
+            <p v-if="choicesByMessage.size" class="muted">
+              请点击对应问题下的选项继续查询，也可以直接提新问题。
+            </p>
+            <p v-else-if="clarifications.length && hasMore" class="muted">
+              更早的消息里有待选择的查询，可在上方加载历史消息查看。
             </p>
             <textarea
               id="chat-content"
@@ -418,7 +467,12 @@ function splitSessionLinks(content: string) {
               <span id="composer-help">{{ draft.length }} / 4000 · Enter 换行</span
               ><button
                 :disabled="
-                  sending || formSubmitting || runBusy || !draft.trim() || draft.length > 4000
+                  sending ||
+                  formSubmitting ||
+                  !!choosing ||
+                  runBusy ||
+                  !draft.trim() ||
+                  draft.length > 4000
                 "
               >
                 {{

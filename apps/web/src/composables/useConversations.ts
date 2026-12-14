@@ -4,6 +4,9 @@ import { useWorkflow } from './useWorkflow.js';
 import { useConsultationForm } from './useConsultationForm.js';
 import { formErrorMessages } from './form-error-messages.js';
 import {
+  clarificationChoiceRequestSchema,
+  clarificationChoiceResponseSchema,
+  clarificationListResponseSchema,
   conversationDetailResponseSchema,
   conversationIdSchema,
   conversationListResponseSchema,
@@ -12,12 +15,15 @@ import {
   messageListResponseSchema,
   sendMessageResponseSchema,
   visitorSessionResponseSchema,
+  type Clarification,
+  type ClarificationChoiceRequest,
   type Conversation,
   type ConversationMessage,
 } from '@gard/contracts';
 
 const conflictMessages = new Map([
   ['RUN_ACTIVE', '当前会话仍在处理上一条消息，请等待完成或取消后再发送。'],
+  ['CHOICE_TARGET_REQUIRED', '请在对应问题下点击选项继续查询。预约草稿不会变更。'],
   ['FORM_INTERRUPT_CONFLICT', '预约状态已更新，请核对最新草稿后重试。'],
   ...formErrorMessages,
   ['FORM_RESUME_LIMIT', '草稿的续填次数已达上限，请取消后重新预约。'],
@@ -95,6 +101,10 @@ export function useConversations() {
   const sendError = ref('');
   const savedNotice = ref('');
   const historyRefreshError = ref('');
+  const clarifications = shallowRef<Clarification[]>([]);
+  const choosing = shallowRef<ClarificationChoiceRequest | null>(null);
+  const clarificationError = ref('');
+  const choiceError = ref('');
   const answerTiming = shallowRef<AnswerTiming>();
   const drafts = new Map<string, Draft>();
   const jobs = new Map<string, Job>();
@@ -102,10 +112,11 @@ export function useConversations() {
   const workflow = useWorkflow({
     onUnauthorized: clearIdentity,
     onTerminal: refreshHistory,
+    onWaitingPreview: loadClarifications,
     onRuns: (runs) => consultation.load(selectedId.value, runs),
   });
   const consultation = useConsultationForm({
-    isBusy: () => workflow.busyForChanges.value || sending.value,
+    isBusy: () => workflow.busyForChanges.value || sending.value || !!choosing.value,
     onUnauthorized: clearIdentity,
     onAction: workflow.beginAction,
     onAccepted: async (id, run) => {
@@ -224,6 +235,12 @@ export function useConversations() {
     return schema.parse(await response.json());
   }
   function resetDetail() {
+    cancel('clarifications');
+    cancel('choice');
+    clarifications.value = [];
+    choosing.value = null;
+    clarificationError.value = '';
+    choiceError.value = '';
     clearAnswerTiming();
     workflow.reset();
     consultation.reset();
@@ -371,6 +388,7 @@ export function useConversations() {
       mergeMessages(history.data);
       beforeSequence.value = history.nextBeforeSequence;
       hasMore.value = history.hasMore;
+      void loadClarifications();
     } catch (cause) {
       if (current('detail', job)) detailError.value = errorMessage(cause, job);
     } finally {
@@ -385,7 +403,7 @@ export function useConversations() {
     messages.value = [...byId.values()].sort((a, b) => a.sequence - b.sequence);
   }
 
-  async function refreshHistory() {
+  async function refreshHistory(runId?: string) {
     if (!ready.value || !selectedId.value) return false;
     const id = selectedId.value;
     const job = start('refresh');
@@ -398,6 +416,19 @@ export function useConversations() {
       if (!current('refresh', job)) return false;
       conversation.value = detail.data;
       mergeMessages(history.data);
+      void loadClarifications();
+      // A resumed answer is revised at its original sequence, which may be
+      // outside the last 30 messages the visitor has scrolled past.
+      const original = runId && messages.value.find((m) => m.runId === runId && m.isFinalAnswer);
+      if (original && !history.data.some((m) => m.id === original.id)) {
+        const page = await request(
+          `/api/conversations/${id}/messages?limit=1&beforeSequence=${original.sequence + 1}`,
+          messageListResponseSchema,
+          job,
+        );
+        if (!current('refresh', job)) return false;
+        mergeMessages(page.data.filter((m) => m.id === original.id));
+      }
       // Keep the older-page cursor so a completed answer cannot discard loaded history.
       void loadList();
       return true;
@@ -406,6 +437,95 @@ export function useConversations() {
       return false;
     } finally {
       finish('refresh', job);
+    }
+  }
+
+  async function loadClarifications() {
+    const id = conversation.value?.id;
+    if (!id || id !== selectedId.value) return;
+    const job = start('clarifications');
+    try {
+      const response = await request(
+        `/api/conversations/${id}/clarifications`,
+        clarificationListResponseSchema,
+        job,
+      );
+      if (!current('clarifications', job)) return;
+      clarifications.value = response.data;
+      clarificationError.value = '';
+    } catch (cause) {
+      if (!current('clarifications', job)) return;
+      if (cause instanceof ChatRequestError && cause.status === 401) clearIdentity();
+      else clarificationError.value = '暂时无法读取可选项，请重新读取。';
+    } finally {
+      finish('clarifications', job);
+    }
+  }
+
+  function discardChoice({ runId, taskId, version }: Clarification) {
+    cancel('clarifications');
+    clarifications.value = clarifications.value.filter(
+      (c) => c.runId !== runId || c.taskId !== taskId || c.version !== version,
+    );
+  }
+
+  async function choose(item: Clarification, choiceId: string) {
+    const id = conversation.value?.id;
+    if (
+      !id ||
+      id !== selectedId.value ||
+      choosing.value ||
+      clarificationError.value ||
+      sending.value ||
+      consultation.submitting.value ||
+      workflow.busyForChanges.value ||
+      workflow.cancelling.value ||
+      !clarifications.value.includes(item) ||
+      !item.choices.some((candidate) => candidate.id === choiceId)
+    )
+      return;
+    if (Date.parse(item.expiresAt) <= Date.now()) {
+      choiceError.value = '本次选择已过期，请重新提问。';
+      discardChoice(item);
+      void loadClarifications();
+      return;
+    }
+    const { runId, taskId, version } = item;
+    const body = clarificationChoiceRequestSchema.parse({ runId, taskId, version, choiceId });
+    const submittedAt = Date.now();
+    const job = start('choice');
+    choosing.value = body;
+    choiceError.value = '';
+    workflow.beginAction();
+    try {
+      const result = await request(
+        `/api/conversations/${id}/clarifications`,
+        clarificationChoiceResponseSchema,
+        job,
+        body,
+      );
+      if (!current('choice', job)) return;
+      if (result.runId !== runId) throw new Error('Unexpected clarification target');
+      discardChoice(item);
+      await workflow.followClarification(runId, submittedAt);
+      if (current('choice', job) && !workflow.active.value) void refreshHistory(runId);
+    } catch (cause) {
+      if (!current('choice', job)) return;
+      if (cause instanceof ChatRequestError && cause.status === 401) return clearIdentity();
+      if (cause instanceof ChatRequestError && cause.code === 'RUN_ACTIVE') {
+        choiceError.value = cause.message;
+      } else {
+        const stale = cause instanceof ChatRequestError && [404, 409, 410].includes(cause.status);
+        if (stale) discardChoice(item);
+        choiceError.value = stale
+          ? '本次选择已更新或过期，请核对当前回答。'
+          : '暂时无法确认选择结果，请核对当前回答后再试。';
+        // A lost response or a second tab may already have consumed this version.
+        void refreshHistory(runId);
+      }
+    } finally {
+      if (current('choice', job)) choosing.value = null;
+      finish('choice', job);
     }
   }
 
@@ -451,6 +571,7 @@ export function useConversations() {
       !ready.value ||
       !conversation.value ||
       sending.value ||
+      choosing.value ||
       consultation.submitting.value ||
       detailLoading.value ||
       workflow.busy.value
@@ -468,6 +589,7 @@ export function useConversations() {
     const submittedAt = (entry.submittedAt ??= Date.now());
     const job = start('send');
     sending.value = true;
+    choiceError.value = '';
     workflow.beginAction();
     sendError.value = '';
     savedNotice.value = '';
@@ -514,6 +636,11 @@ export function useConversations() {
     } catch (cause) {
       if (current('send', job)) {
         clearAnswerTiming(job.timedOut ? 'response_wait_timeout' : undefined);
+        if (cause instanceof ChatRequestError && cause.code === 'CHOICE_TARGET_REQUIRED') {
+          choiceError.value = cause.message;
+          void loadClarifications();
+          return;
+        }
         sendError.value = errorMessage(cause, job);
         if (
           cause instanceof ChatRequestError &&
@@ -573,6 +700,12 @@ export function useConversations() {
     sendError,
     savedNotice,
     historyRefreshError,
+    clarifications,
+    choosing,
+    clarificationError,
+    choiceError,
+    loadClarifications,
+    choose,
     loadList,
     establishIdentity,
     createConversation,

@@ -81,10 +81,16 @@ describe('conversation event lifecycle', () => {
         });
       }),
     );
-    const state = setup();
+    const refreshChoices = vi.fn();
+    const state = useWorkflow({
+      onUnauthorized: vi.fn(),
+      onTerminal: vi.fn(async () => {}),
+      onWaitingPreview: refreshChoices,
+    });
     await state.load(conversationA);
     stream.send(frame(runId, 'answer.preview', 8, 51, '请继续填写；参拍材料查询暂不可用。') + idle);
     await vi.waitFor(() => expect(state.waitingPreviews.value[runId]).toContain('参拍材料'));
+    expect(refreshChoices).toHaveBeenCalledOnce();
     expect(state.run.value?.id).toBe(nextRunId);
     expect(state.partialAnswer.value).toBe('');
     expect(state.runs.value.find((item) => item.id === runId)?.retryableTasks?.[0]?.taskId).toBe(

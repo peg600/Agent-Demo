@@ -2,8 +2,10 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import {
+  conditionalQuestion,
   dispatchExamples,
   dispatchQuestion,
+  scopedQuestion,
   formDispatchQuestion,
 } from './support/business-provider.mjs';
 import { isolatedDatabase } from './support/isolated-database.mjs';
@@ -91,6 +93,96 @@ function expectAnswersInOrder(text: string, answers: string[]) {
     expect(text.lastIndexOf(answer)).toBe(position);
     previous = position;
   }
+}
+
+test('binds the catalogue session before retrieval and excludes a higher scoring unrelated fee', async ({
+  page,
+}) => {
+  const { runId, conversation } = await start(page, scopedQuestion);
+  await expect
+    .poll(async () => (await assistantMessages(page, conversation, runId))[0]?.content)
+    .toContain('2300元');
+  const [message] = await assistantMessages(page, conversation, runId);
+  expect(message!.content).toContain('墨韵清赏');
+  expect(message!.content).not.toMatch(/9999|sessionScopes|schemaVersion/);
+  const rows = await withDatabase(
+    async (db) =>
+      (
+        await db.query(
+          'SELECT plan,result FROM app.workflow_tasks WHERE run_id=$1 ORDER BY display_order',
+          [runId],
+        )
+      ).rows,
+  );
+  expect(rows[1].plan.bindings).toEqual([{ fromTask: 'A', select: 'sessionScopes', as: 'scope' }]);
+  expect(rows[1].result.data.coverage[0].scope.sessionId).toBe('demo-session-autumn-ink');
+  expect(rows[1].result.sources.map((s: { id: string }) => s.id)).toEqual(['ink']);
+});
+
+for (const [title, expected] of [
+  ['墨韵清赏', 'answered'],
+  ['玉色流光', 'insufficient_evidence'],
+  ['未收录场次', 'no_match'],
+] as const) {
+  test('conditional consultation and private catalogue step — ' + expected, async ({ page }) => {
+    const { runId, conversation } = await start(page, conditionalQuestion(title));
+    const card = page.getByRole('region', { name: '参拍咨询预约' });
+    const state = () =>
+      withDatabase(
+        async (db) =>
+          (
+            await db.query(
+              'SELECT task_id,status,attempts,result,plan FROM app.workflow_tasks WHERE run_id=$1 ORDER BY display_order',
+              [runId],
+            )
+          ).rows,
+      );
+    const missing = expected === 'insufficient_evidence';
+    await expect
+      .poll(async () => (await state()).map((t) => t.status), { timeout: 13000 })
+      .toEqual(['succeeded', 'succeeded', missing ? 'waiting_input' : 'skipped']);
+    const [a, b, c] = await state();
+    expect(a.result.data.kind).toBe('session_list');
+    expect(b.result.outcome).toBe(expected);
+    expect(c.plan.runWhen).toEqual({ task: 'B', outcomes: ['insufficient_evidence'] });
+    if (missing) {
+      await expect(card).toBeVisible();
+      const form = await (await page.request.get('/api/runs/' + runId + '/form')).json();
+      expect(form.data.fields.auctionSessionId).toBe('demo-session-autumn-jade');
+      expect(form.data.fields.consent).not.toBe(true);
+      await page.reload();
+      await expect(card).toBeVisible();
+      await expect(page.getByRole('list', { name: '消息历史' })).toContainText('未能确认');
+    } else {
+      expect(c.attempts).toBe(0);
+      await expect(card).not.toBeVisible();
+      await expect
+        .poll(async () => (await assistantMessages(page, conversation, runId)).length)
+        .toEqual(1);
+      const [message] = await assistantMessages(page, conversation, runId);
+      expect(message!.content).toContain(expected === 'answered' ? '2300元' : '未定位');
+      expect(message!.content).not.toMatch(
+        /内部定位步骤|预约核对保证金|演示 A 厅|session_detail|condition_not_met/,
+      );
+    }
+    const previews = await withDatabase(
+      async (db) =>
+        (
+          await db.query(
+            "SELECT task_id,message FROM app.run_events WHERE run_id=$1 AND type LIKE 'answer.preview%' ORDER BY seq",
+            [runId],
+          )
+        ).rows,
+    );
+    expect(previews.map((p) => p.task_id)).not.toContain('A');
+    expect(JSON.stringify(previews)).not.toMatch(/内部定位步骤|演示 A 厅|演示 B 厅/);
+    expect(
+      await withDatabase(
+        async (db) =>
+          (await db.query('SELECT id FROM app.form_drafts WHERE run_id=$1', [runId])).rowCount,
+      ),
+    ).toBe(missing ? 1 : 0);
+  });
 }
 
 for (const failB of [false, true]) {
