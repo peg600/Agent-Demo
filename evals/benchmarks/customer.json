@@ -1,0 +1,25 @@
+[
+  {
+    "id": "painting-and-pickup",
+    "question": "请列出中国嘉德2026年秋季拍卖会北京的书画专场。另外，一般委托他人代领拍品要准备什么材料？",
+    "routes": ["auction", "knowledge"],
+    "dependencies": [],
+    "listPainting": true,
+    "evidence": ["提货授权书", "代理人证件"]
+  },
+  {
+    "id": "unpublished-deposit",
+    "question": "中国嘉德2026年秋季拍卖会的“中国当代书画”专场，竞买保证金是多少？",
+    "routes": ["auction", "knowledge"],
+    "dependencies": ["auction>knowledge"],
+    "sessionId": "gd-2026-cn006-008-031",
+    "shouldAbstain": true
+  },
+  {
+    "id": "ambiguous-hall",
+    "question": "请查中国嘉德2026年秋拍的“大观”专场详情，在哪个拍卖厅？",
+    "routes": ["auction"],
+    "dependencies": [],
+    "choose": "大观——中国书画珍品之夜•古代"
+  }
+]

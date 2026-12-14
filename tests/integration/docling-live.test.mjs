@@ -30,7 +30,7 @@ async function fixtures() {
       '--memory=1g',
       '--cpus=2',
       '-i',
-      'gard-docling:031',
+      'gard-docling:035',
       'python',
       '-',
     ],
@@ -47,6 +47,50 @@ test(
       await import('../../apps/ingestion/dist/ragflow-stage.js');
     const { createKnowledgeRetriever } = await import('../../apps/api/dist/adapters/ragflow.js');
     const [pdf, word, blank] = await fixtures();
+    assert.ok(word.blocks[0].chapter);
+    assert.equal(word.blocks[0].chapter, word.blocks[1].chapter);
+    const { byStructure } = await import('../../apps/ingestion/dist/document-agent.js');
+    const structured = byStructure(word.blocks);
+    assert.equal(structured[0].chapter, structured[1].chapter);
+    assert.match(structured[0].text, /联调演示/u);
+    assert.doesNotMatch(structured[1].text, /联调演示/u);
+    if (process.env.GARD_LIVE_INGESTION_AGENT === '1') {
+      const { prepareDocument } = await import('../../apps/ingestion/dist/document-agent.js');
+      const { ingestionModel } = await import('../../apps/ingestion/dist/model.js');
+      const operations = [];
+      const model = ingestionModel(process.env);
+      const prepared = await prepareDocument(
+        {
+          claim: { jobId: 'isolated', itemId: 'mixed-word' },
+          deadline: Date.now() + 55000,
+          signal: AbortSignal.timeout(55000),
+          journal: {
+            model,
+            async perform(_, name, __, schema, run) {
+              operations.push(name);
+              return schema.parse(await run());
+            },
+            async note(name) {
+              operations.push(name);
+            },
+          },
+        },
+        inspectDocling(word),
+        async () => {
+          throw Error('Do not OCR a Word table');
+        },
+        {
+          template: 'mixed',
+          scope: { kind: 'session', sessionId: 'gd-2026-cn006-008-029', eventId: 'gd-2026-cn006' },
+        },
+      );
+      t.diagnostic('mixed DOCX ' + JSON.stringify(operations));
+      assert.ok(operations.includes('use_tables'));
+      assert.equal(prepared.quality.issues.length, 0);
+      assert.ok(
+        prepared.blocks.some((b) => b.text.includes('办理事项') && b.text.includes('提货单')),
+      );
+    }
     assert.deepEqual(
       pdf.blocks.map((b) => b.location),
       ['page:1', 'page:2'],
@@ -157,5 +201,147 @@ test(
       assert.deepEqual(await query(0), []);
       assert.equal(await retriever.current([citations[1]], signal, sources[1].scope), true);
     }, signal);
+  },
+);
+
+// Historical source. Never add this test manifest to the daily source registry.
+test(
+  'official contemporary catalogue page 9 supports only the scoped APP question',
+  { skip: process.env.GARD_LIVE_CATALOGUE_TERMS !== '1' },
+  async (t) => {
+    const { chromium } = await import('@playwright/test');
+    const { withTestDataset } = await import('../../apps/ingestion/dist/ragflow-stage.js');
+    const { createKnowledgeRetriever } = await import('../../apps/api/dist/adapters/ragflow.js');
+    const url = 'https://www.cguardian.com/images/GD-2026-CN006/pdfbooks/GD-2026-CN006-008-031.pdf';
+    const browser = await chromium.launch({ headless: true });
+    let bytes;
+    try {
+      const ctx = await browser.newContext();
+      const response = await ctx.request.get(url, { maxRedirects: 0, timeout: 120000 });
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()['content-type'], 'application/pdf');
+      assert.ok(Number(response.headers()['content-length']) <= 40000000);
+      bytes = await response.body();
+    } finally {
+      await browser.close();
+    }
+    const code = `
+from docling_parse.pdf_parser import DoclingPdfParser
+from hashlib import sha256
+from io import BytesIO
+import sys,json
+b=sys.stdin.buffer.read(40000001)
+assert b.startswith(b'%PDF-') and len(b)<=40000000
+p=DoclingPdfParser(loglevel="fatal").load(path_or_stream=BytesIO(b))
+try:
+    assert p.number_of_pages()==161
+    page=p.get_page(page_no=9)
+    text=''.join(''.join(x.text.split()) for x in page.textline_cells)
+    assert 'APP使用指南' in text
+    start=text.index('本场拍卖会保证金')
+    print(json.dumps(dict(digest=sha256(b).hexdigest(),quote=text[start:text.index('。',start)+1]),ensure_ascii=False))
+finally: p.unload()
+`;
+    const endpoint = execFileSync(
+      'docker',
+      ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+      { encoding: 'utf8', windowsHide: true },
+    ).trim();
+    assert.ok(!process.env.DOCKER_HOST && /^(npipe|unix):\/\//u.test(endpoint));
+    const { digest, quote } = JSON.parse(
+      execFileSync(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--network=none',
+          '--read-only',
+          '--tmpfs',
+          '/tmp:size=64m',
+          '--memory=1800m',
+          '--cpus=2',
+          '--cap-drop=ALL',
+          '--pull=never',
+          '-i',
+          'gard-docling:031',
+          'python',
+          '-c',
+          code,
+        ],
+        { input: bytes, encoding: 'utf8', windowsHide: true, timeout: 90000 },
+      ),
+    );
+    assert.equal(quote, '本场拍卖会保证金5000元起，拍卖会的竞买额度比例为1：5。');
+    const signal = AbortSignal.timeout(150000);
+    const dir = await mkdtemp(join(tmpdir(), 'gard-scope-'));
+    const file = join(dir, 'sources.json');
+    const env = { ...process.env };
+    try {
+      await withTestDataset(async (sink) => {
+        // The upload is a one-page extract. Its link and label point to physical PDF page 9.
+        const c = await sink.stage({
+          format: 'pdf',
+          digest,
+          blocks: [
+            { location: 'page:1', text: '中国当代书画图录第9页 APP使用指南 3.保证金\n' + quote },
+          ],
+        });
+        const scope = {
+          kind: 'session',
+          eventId: 'gd-2026-cn006',
+          sessionId: 'gd-2026-cn006-008-031',
+          channel: 'online',
+        };
+        const source = {
+          datasetId: c.datasetId,
+          documentId: c.documentId,
+          version: digest,
+          title: '2026秋拍中国当代书画图录 第9页 APP使用指南',
+          scope,
+          approved: true,
+          url: url + '#page=9',
+          effectiveAt: new Date(Date.now() - 60000).toISOString(),
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+        };
+        await writeFile(file, JSON.stringify({ sources: [source] }));
+        process.env.KNOWLEDGE_SOURCES_PATH = file;
+        process.env.RAGFLOW_DATASET_IDS = c.datasetId;
+        const retriever = createKnowledgeRetriever(process.env);
+        const query =
+          '中国嘉德2026年秋季拍卖会的“中国当代书画”专场，图录 APP 使用指南中线上竞买保证金多少元起？';
+        assert.deepEqual(
+          await retriever.retrieve(query, signal, { ...scope, channel: 'onsite' }),
+          [],
+        );
+        assert.deepEqual(
+          await retriever.retrieve(query, signal, { ...scope, sessionId: 'gd-2026-cn006-008-030' }),
+          [],
+        );
+        await withLiveAgent(async (app, db) => {
+          const { message, tasks } = await ask(app, db, query);
+          const policy = tasks.find((task) => task.plan.type === 'knowledge');
+          const cited = policy?.result?.sources.find((s) => s.id === c.locations[0].chunkId);
+          t.diagnostic(
+            JSON.stringify({
+              digest,
+              matched: !!cited,
+              outcomes: tasks.map((a) => a.result?.outcome),
+              answer: message.content.slice(0, 160),
+            }),
+          );
+          assert.ok(cited?.excerpt.includes(quote));
+          assert.match(message.content, /5,?000\s*元起/u);
+        });
+      }, signal);
+    } finally {
+      for (const key of ['KNOWLEDGE_SOURCES_PATH', 'RAGFLOW_DATASET_IDS']) {
+        if (env[key] === undefined) delete process.env[key];
+        else process.env[key] = env[key];
+      }
+      await unlink(file).catch((e) => {
+        if (e.code !== 'ENOENT') throw e;
+      });
+      await rmdir(dir);
+    }
   },
 );

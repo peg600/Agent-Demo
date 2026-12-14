@@ -275,13 +275,13 @@ test(
         );
         const auctions = createAuctionRepository(() => target);
         const { signal } = t;
-        const ask = (lot) =>
+        const ask = (lot, question = '齐白石《有余图》') =>
           executeReadTask(
             { lots, auctions },
             {
               taskId: 'lookup',
               type: 'auction',
-              question: '齐白石《有余图》',
+              question,
               schemaVersion: 2,
               dependsOn: [],
               arguments: {
@@ -299,7 +299,19 @@ test(
             { signal },
           );
         try {
-          const staged = await run('stage', 'sample');
+          const { daemonState } = await import('../../apps/ingestion/dist/daemon.js');
+          const state = daemonState(target);
+          await state.setPause(true);
+          const queued = await run('stage', 'sample');
+          assert.equal(queued.counts.queued, 5);
+          assert.equal(queued.actions.length, 0);
+          assert.equal((await run('status', queued.jobId)).counts.staged, 0);
+          await state.setPause(false);
+          const staged = await run('resume', queued.jobId, 'sample');
+          assert.equal(staged.jobId, queued.jobId);
+          assert.equal(staged.metrics.processed, 5);
+          assert.equal(staged.metrics.failedRate, 0);
+          t.diagnostic(JSON.stringify({ paused: 5, resumed: 5, metrics: staged.metrics }));
           assert.deepEqual(
             staged.results.map((r) => r.status),
             Array(5).fill('staged'),
@@ -316,8 +328,20 @@ test(
           assert.match(found.answer, /上款“定国同志”即孙定国/u);
           assert.equal(found.data.lots[0].itemCode, 2608);
           assert.equal(found.data.sessions[0].sessionId, found.data.lots[0].sessionId);
+          const fish = await ask(query, '齐白石《有余图》画了几条鱼？');
+          assert.match(fish.answer, /游鱼四尾/u);
+          assert.match(fish.answer, /不画一笔水/u);
+          const provenance = await ask(query, '齐白石《有余图》来自谁家属？');
+          assert.match(provenance.answer, /直接征集自孙定国先生家属/u);
           const similar = await ask({ ...query, mode: 'similar' });
           assert.equal(similar.data.lots.length, 4);
+          const omit = similar.data.lots[0].itemCode;
+          const filtered = await ask(
+            { ...query, mode: 'similar', similarityText: '水墨写意风格', excludeItemCodes: [omit] },
+            '找笔墨风格相似的，排除图录号' + omit,
+          );
+          assert.equal(filtered.data.lots.length, 3);
+          assert.ok(filtered.data.lots.every((l) => l.itemCode !== omit && l.itemCode !== 2608));
           const recommended = await ask({ mode: 'recommend', semanticText: '游鱼四尾' });
           assert.equal(recommended.data.lots[0].itemCode, 2608);
           const again = await run('stage', 'sample');

@@ -166,3 +166,103 @@ test('cancellation rejects late work and lease recovery is bounded', async () =>
     'cancelled',
   );
 });
+
+test('file daemon releases no paused work, restarts after process loss and reclaims an expired file lease', async () => {
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { daemonState } = await import('../../apps/ingestion/dist/daemon.js');
+  const { actionJournal } = await import('../../apps/ingestion/dist/action-journal.js');
+  const { withHeartbeat } = await import('../../apps/ingestion/dist/queue-worker.js');
+  const state = daemonState(url);
+  const queue = openQueue(url, 6, { allowLocal: false });
+  const child = () =>
+    spawn(process.execPath, ['apps/ingestion/dist/release.js', 'serve'], {
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        PATH: process.env.PATH,
+        GARD_E2E_DATABASE_URL: url,
+        INGESTION_POLL_MS: '300',
+      },
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  const ready = async (p) => {
+    for (let i = 0; i < 100; i++) {
+      assert.equal(p.exitCode, null);
+      if ((await state.health().catch(() => null))?.pid === p.pid) return;
+      await delay(150);
+    }
+    throw Error('daemon not ready');
+  };
+  const terminate = async (p) => {
+    if (p && p.exitCode === null && p.signalCode === null) {
+      const closed = once(p, 'exit');
+      p.kill('SIGKILL');
+      await closed;
+    }
+  };
+  let current;
+  try {
+    await state.setPause(true);
+    const i = { sourceKey: 'file:private', documentIndex: 0, contentHash: digest('placeholder') };
+    const job = await queue.enqueue({ items: [i], inputHash: i.contentHash }, randomUUID(), [{}]);
+    current = child();
+    await ready(current);
+    assert.equal((await state.health()).paused, true);
+    assert.equal((await queue.status(job)).queued, 1);
+    await terminate(current);
+    await assert.rejects(state.health());
+    const c = await queue.claim(job);
+    current = child();
+    await ready(current);
+    await withHeartbeat(queue, c, async (signal) => {
+      const result = await actionJournal(queue, c, signal).perform(
+        'tool',
+        'parse_document',
+        { probe: true },
+        requireApi('zod').z.literal(true),
+        async () => {
+          await delay(15500, undefined, { signal });
+          return true;
+        },
+      );
+      assert.equal(result, true);
+    });
+    assert.equal((await queue.actions(job))[0].result, 'ok');
+    assert.equal((await queue.status(job)).processing, 1);
+    await expire(c);
+    await state.setPause(false);
+    for (let n = 0; n < 50 && !(await queue.status(job)).failed; n++) await delay(150);
+    // The deliberately invalid manifest must be quarantined, without a model or external write.
+    assert.equal((await queue.status(job)).failed, 1);
+    assert.equal((await queue.issues(job))[0].attempts, 2);
+    assert.equal(await queue.renew(c), false);
+  } finally {
+    await terminate(current);
+    await queue.close();
+  }
+});
+
+test('legacy Docling work blocks the new migration before changing the schema', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sqlGuard = (
+    await readFile(
+      new URL('../../apps/api/drizzle/0014_ingestion_feedback.sql', import.meta.url),
+      'utf8',
+    )
+  ).split('--> statement-breakpoint')[0];
+  const job = randomUUID(),
+    item = randomUUID();
+  await sql.query(
+    "INSERT INTO app.ingestion_jobs (id,request_key,input_hash,strategy) VALUES ($1,$2,'old','docling-text-2.158.0+parse-7.29.1-v1')",
+    [job, randomUUID()],
+  );
+  await sql.query(
+    "INSERT INTO app.ingestion_items (id,job_id,source_key,document_index,content_hash) VALUES ($1,$2,'file:old',0,'old')",
+    [item, job],
+  );
+  await assert.rejects(sql.query(sqlGuard), /Drain or resolve legacy/);
+  await sql.query("UPDATE app.ingestion_items SET status='staged' WHERE id=$1", [item]);
+  await sql.query(sqlGuard);
+});

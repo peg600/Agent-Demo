@@ -35,5 +35,33 @@ blank.showPage()
 blank.save()
 
 parse = runpy.run_path("/opt/gard/parse.py")["parse"]
+
+# Preflight limits must reject the input before document conversion.
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+
+def expect_invalid(data, reason):
+    try:
+        parse(data)
+    except ValueError as error:
+        assert reason in str(error)
+        return
+    raise AssertionError("unexpectedly accepted " + reason)
+
+expect_invalid(b"not a word file", "unsupported format")
+expect_invalid(b"%PDF-" + b"x" * (8 * 1024 * 1024), "input size")
+pages = BytesIO()
+long_pdf = Canvas(pages, invariant=1)
+for _ in range(101):
+    long_pdf.showPage()
+long_pdf.save()
+expect_invalid(pages.getvalue(), "page limit")
+for entries, size in [(2000, 1), (0, 32 * 1024 * 1024 + 1)]:
+    source = BytesIO()
+    with ZipFile(source, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", b"x" * size)
+        for number in range(entries):
+            archive.writestr("word/%s.xml" % number, b"")
+    expect_invalid(source.getvalue(), "invalid Word package")
 print(json.dumps([parse((out / name).read_bytes()) for name in
                   ("terms.pdf", "terms.docx", "empty.pdf")]))

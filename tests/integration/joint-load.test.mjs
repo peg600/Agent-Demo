@@ -1,12 +1,11 @@
 // Opt in with GARD_LIVE_JOINT=1 after pnpm build. Local Docker services only.
 // The metric covers a real retrieval + rerank, excluding planning, generation and UI.
-import { execFile } from 'node:child_process';
+import { runLotLifecycle } from './benchmark-load.mjs';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -14,43 +13,6 @@ const probes = [
   ['委托他人代领拍品需要准备什么材料？', '委托他人代领拍品需要准备提货授权书和代理人证件。'],
   ['拍卖预展的参观时间是什么时候？', '拍卖预展的参观时间是每天上午九点到下午五点。'],
 ];
-
-function runLotLifecycle() {
-  // Reuse the fully asserted scratch-only test (including its guarded finally
-  // blocks). Never kill this child on a retrieval error: let it finish cleanup.
-  const { NODE_TEST_CONTEXT: parentContext, ...env } = process.env;
-  void parentContext;
-  const start = performance.now();
-  return new Promise((resolve, reject) => {
-    execFile(
-      process.execPath,
-      ['--test', '--test-reporter=tap', 'tests/integration/lot-live.test.mjs'],
-      {
-        cwd: fileURLToPath(new URL('../../', import.meta.url)),
-        env: {
-          ...env,
-          GARD_LIVE_LOT_RELEASES: '1',
-          GARD_LIVE_LOTS: '0',
-          GARD_RELEASE_LOCAL: '0',
-        },
-        windowsHide: true,
-      },
-      (error, stdout) => {
-        if (
-          error ||
-          !stdout.includes('5 published, 5 idempotent restages') ||
-          !stdout.includes('# pass 1')
-        )
-          reject(
-            new Error(
-              'Isolated lot lifecycle failed or was skipped. Run its dedicated test for details.',
-            ),
-          );
-        else resolve(Math.round(performance.now() - start));
-      },
-    );
-  });
-}
 
 async function compare(t, ask) {
   // Serial client, fixed think time. Warm both queries before recording.

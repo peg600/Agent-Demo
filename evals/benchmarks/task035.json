@@ -1,0 +1,544 @@
+{
+  "task": "TASK-035 r1",
+  "base": "6c19484 + TASK-035 workspace build",
+  "questions": "customer.json",
+  "order": ["painting-and-pickup", "unpublished-deposit", "ambiguous-hall"],
+  "rounds": 2,
+  "columns": [
+    "firstMs",
+    "elapsedMs",
+    "models",
+    "tools",
+    "duplicates",
+    "inputTokens",
+    "outputTokens",
+    "cpuMs"
+  ],
+  "notes": [
+    "同一组公开问题各重复两次，每个方案独立进程，串行发送。运行时使用已迁移的隔离 PostgreSQL、相同拍场种子、文件知识清单、DeepSeek、RAGFlow 与 TEI。各组分别测量，未控制缓存及其他本地进程负载。",
+    "legacy 通过 Git 固定旧 API 源码，保留当前共享包、种子与数据库迁移。single 是测试专用串行模型工具实现，无子任务图及结构化选项恢复。任务路由、依赖和字段绑定无记录的分母为零，不能视为通过。supervisor 采用本轮工作区构建。",
+    "首答计时从提交用户消息到观测到持久化的预览事件或完成状态。按 50 ms 轮询，等待澄清的预览只计首答。自动选择指定项，省略用户思考时间。Fastify 注入与同进程 Worker 并发 2，不含浏览器或外部 HTTP 传输耗时。elapsedMs 包含失败与等待，completeMs 仅统计已完成状态，目标是否达成另计。小样本 P95 取最大值。",
+    "tools 为 RAGFlow、TEI 请求及拍场列表与详情 SQL 读取次数，不含分页总数。duplicates 按单轮内上述读取与模型请求内容哈希判重，包含必要的重复读取。Token 来自实际响应，没有提供计价参数时金额为 null。peakRssMiB 为测试进程峰值，含启动及旧源码转译。cpuMs 为该进程本轮累计 CPU 时间。",
+    "质量按固定拍场种子、人工指定条款关键词、澄清选项与无资料题的拒答规则核对，非通用语义评审。quality 为对应指标的适用例数 n 和其中命中例数 yes，contamination、unsupported 为负面指标。failures 的 round 从 0 起。",
+    "concurrent 在共享 ES 隔离索引运行 5 件拍品真实发布、重复暂存、检索、版本调整、撤回及清理。recovery 在真实 PostgreSQL 故障恢复用例中模拟 ES 回执丢失，在线业务为真实服务。overlap 统计在后台测试进程运行期间开始且结束的在线用例，不能证明逐条重叠 ES 写入。ES 采样来自本地 es01 容器。数据仅描述该工作负载，不推算服务容量上限。",
+    "单 Agent 保证金第 2 轮的终态为 RUN_FAILED，无证据区分模型、网络或运行时错误。该轮不计为拒答或无依据作答。单 Agent 第 1 轮的无依据作答为规则命中，未保存原答供二次语义复核。超时为明确的 TIMEOUT 错误码或未恢复澄清且耗时达到 15 s 的请求。"
+  ],
+  "retrievalOnly": {
+    "source": "tests/integration/joint-load.test.mjs",
+    "baseline": {
+      "requests": 30,
+      "failures": 0,
+      "p50ms": 51.6,
+      "p95ms": 53.3
+    },
+    "concurrent": {
+      "requests": 237,
+      "failures": 0,
+      "p50ms": 51.5,
+      "p95ms": 65.9
+    },
+    "lotLifecycleMs": 36732
+  },
+  "runs": [
+    {
+      "summary": {
+        "mode": "legacy",
+        "revision": "c4c3ac88b4b32a3820f5cd9b978dee2297f52405",
+        "rates": null,
+        "requests": 6,
+        "finished": 4,
+        "firstMs": {
+          "n": 6,
+          "p50": 4134,
+          "p95": 6926
+        },
+        "completeMs": {
+          "n": 4,
+          "p50": 2537,
+          "p95": 6926
+        },
+        "attemptMs": {
+          "n": 6,
+          "p50": 5538,
+          "p95": 6926
+        },
+        "models": 10,
+        "tools": 7,
+        "duplicates": 0,
+        "duplicateRate": 0,
+        "timeoutRate": 0,
+        "estimatedCost": null,
+        "timeouts": 0,
+        "inputTokens": 14377,
+        "outputTokens": 4818,
+        "measuredResponses": 10,
+        "peakRssMiB": 375,
+        "cpuMs": 1217,
+        "quality": {
+          "routeCorrect": {
+            "n": 6,
+            "yes": 3
+          },
+          "edgesCorrect": {
+            "n": 6,
+            "yes": 4
+          },
+          "bound": {
+            "n": 2,
+            "yes": 0
+          },
+          "contamination": {
+            "n": 4,
+            "yes": 0
+          },
+          "supported": {
+            "n": 2,
+            "yes": 1
+          },
+          "unsupported": {
+            "n": 2,
+            "yes": 0
+          },
+          "recovered": {
+            "n": 2,
+            "yes": 0
+          },
+          "answerOk": {
+            "n": 6,
+            "yes": 0
+          }
+        }
+      },
+      "measurements": [
+        [4134, 6774, 2, 3, 0, 2614, 942, 297],
+        [4961, 5538, 2, 1, 0, 2297, 928, 421],
+        [2176, 2176, 1, 1, 0, 1788, 373, 0],
+        [6926, 6926, 2, 0, 0, 3600, 1162, 156],
+        [5210, 5675, 2, 1, 0, 2290, 1027, 234],
+        [2537, 2537, 1, 1, 0, 1788, 386, 109]
+      ],
+      "failures": [
+        {
+          "id": "painting-and-pickup",
+          "round": 0,
+          "status": "completed",
+          "error": null,
+          "observations": ["missing-answer-terms"]
+        },
+        {
+          "id": "unpublished-deposit",
+          "round": 0,
+          "status": "waiting_input",
+          "error": null,
+          "observations": ["incomplete", "route", "dependency", "scope"]
+        },
+        {
+          "id": "ambiguous-hall",
+          "round": 0,
+          "status": "completed",
+          "error": null,
+          "observations": ["no-structured-resume"]
+        },
+        {
+          "id": "painting-and-pickup",
+          "round": 1,
+          "status": "completed",
+          "error": null,
+          "observations": ["route", "missing-citations"]
+        },
+        {
+          "id": "unpublished-deposit",
+          "round": 1,
+          "status": "waiting_input",
+          "error": null,
+          "observations": ["incomplete", "route", "dependency", "scope"]
+        },
+        {
+          "id": "ambiguous-hall",
+          "round": 1,
+          "status": "completed",
+          "error": null,
+          "observations": ["no-structured-resume"]
+        }
+      ]
+    },
+    {
+      "summary": {
+        "mode": "single",
+        "revision": "workspace",
+        "rates": null,
+        "requests": 6,
+        "finished": 5,
+        "firstMs": {
+          "n": 5,
+          "p50": 3434,
+          "p95": 13674
+        },
+        "completeMs": {
+          "n": 5,
+          "p50": 3434,
+          "p95": 13674
+        },
+        "attemptMs": {
+          "n": 6,
+          "p50": 3434,
+          "p95": 13674
+        },
+        "models": 18,
+        "tools": 13,
+        "duplicates": 0,
+        "duplicateRate": 0,
+        "timeoutRate": 0,
+        "estimatedCost": null,
+        "timeouts": 0,
+        "inputTokens": 15523,
+        "outputTokens": 1107,
+        "measuredResponses": 18,
+        "peakRssMiB": 344,
+        "cpuMs": 1221,
+        "quality": {
+          "routeCorrect": {
+            "n": 0,
+            "yes": 0
+          },
+          "edgesCorrect": {
+            "n": 0,
+            "yes": 0
+          },
+          "bound": {
+            "n": 0,
+            "yes": 0
+          },
+          "contamination": {
+            "n": 4,
+            "yes": 0
+          },
+          "supported": {
+            "n": 2,
+            "yes": 1
+          },
+          "unsupported": {
+            "n": 1,
+            "yes": 1
+          },
+          "recovered": {
+            "n": 2,
+            "yes": 0
+          },
+          "answerOk": {
+            "n": 6,
+            "yes": 1
+          }
+        }
+      },
+      "measurements": [
+        [6780, 6780, 4, 4, 0, 3675, 295, 374],
+        [3434, 3434, 3, 1, 0, 2374, 162, 157],
+        [2310, 2310, 2, 1, 0, 1574, 137, 63],
+        [13674, 13674, 3, 3, 0, 2830, 247, 500],
+        [null, 5155, 4, 3, 0, 3496, 148, 63],
+        [2720, 2720, 2, 1, 0, 1574, 118, 64]
+      ],
+      "failures": [
+        {
+          "id": "unpublished-deposit",
+          "round": 0,
+          "status": "completed",
+          "error": null,
+          "observations": ["unsupported-deposit"]
+        },
+        {
+          "id": "ambiguous-hall",
+          "round": 0,
+          "status": "completed",
+          "error": null,
+          "observations": ["no-structured-resume"]
+        },
+        {
+          "id": "painting-and-pickup",
+          "round": 1,
+          "status": "completed",
+          "error": null,
+          "observations": ["missing-citations"]
+        },
+        {
+          "id": "unpublished-deposit",
+          "round": 1,
+          "status": "failed",
+          "error": "RUN_FAILED",
+          "observations": ["incomplete"]
+        },
+        {
+          "id": "ambiguous-hall",
+          "round": 1,
+          "status": "completed",
+          "error": null,
+          "observations": ["no-structured-resume"]
+        }
+      ]
+    },
+    {
+      "summary": {
+        "mode": "supervisor",
+        "revision": "workspace",
+        "rates": null,
+        "requests": 6,
+        "finished": 6,
+        "firstMs": {
+          "n": 6,
+          "p50": 773,
+          "p95": 908
+        },
+        "completeMs": {
+          "n": 6,
+          "p50": 773,
+          "p95": 1375
+        },
+        "attemptMs": {
+          "n": 6,
+          "p50": 773,
+          "p95": 1375
+        },
+        "models": 6,
+        "tools": 28,
+        "duplicates": 4,
+        "duplicateRate": 0.11764705882352941,
+        "timeoutRate": 0,
+        "estimatedCost": null,
+        "timeouts": 0,
+        "inputTokens": 2900,
+        "outputTokens": 158,
+        "measuredResponses": 6,
+        "peakRssMiB": 344,
+        "cpuMs": 517,
+        "quality": {
+          "routeCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "edgesCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "bound": {
+            "n": 2,
+            "yes": 2
+          },
+          "contamination": {
+            "n": 6,
+            "yes": 0
+          },
+          "supported": {
+            "n": 2,
+            "yes": 2
+          },
+          "unsupported": {
+            "n": 2,
+            "yes": 0
+          },
+          "recovered": {
+            "n": 2,
+            "yes": 2
+          },
+          "answerOk": {
+            "n": 6,
+            "yes": 6
+          }
+        }
+      },
+      "measurements": [
+        [805, 1222, 2, 4, 0, 1068, 52, 203],
+        [904, 904, 1, 4, 0, 382, 30, 48],
+        [382, 751, 0, 6, 2, 0, 0, 78],
+        [908, 1375, 2, 4, 0, 1068, 46, 62],
+        [773, 773, 1, 4, 0, 382, 30, 63],
+        [353, 620, 0, 6, 2, 0, 0, 63]
+      ],
+      "failures": []
+    },
+    {
+      "summary": {
+        "mode": "concurrent",
+        "revision": "workspace",
+        "rates": null,
+        "requests": 6,
+        "finished": 6,
+        "firstMs": {
+          "n": 6,
+          "p50": 631,
+          "p95": 2093
+        },
+        "completeMs": {
+          "n": 6,
+          "p50": 948,
+          "p95": 2603
+        },
+        "attemptMs": {
+          "n": 6,
+          "p50": 948,
+          "p95": 2603
+        },
+        "models": 6,
+        "tools": 28,
+        "duplicates": 4,
+        "duplicateRate": 0.11764705882352941,
+        "timeoutRate": 0,
+        "estimatedCost": null,
+        "timeouts": 0,
+        "inputTokens": 2900,
+        "outputTokens": 152,
+        "measuredResponses": 6,
+        "peakRssMiB": 345,
+        "cpuMs": 858,
+        "quality": {
+          "routeCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "edgesCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "bound": {
+            "n": 2,
+            "yes": 2
+          },
+          "contamination": {
+            "n": 6,
+            "yes": 0
+          },
+          "supported": {
+            "n": 2,
+            "yes": 2
+          },
+          "unsupported": {
+            "n": 2,
+            "yes": 0
+          },
+          "recovered": {
+            "n": 2,
+            "yes": 2
+          },
+          "answerOk": {
+            "n": 6,
+            "yes": 6
+          }
+        }
+      },
+      "measurements": [
+        [2093, 2603, 2, 4, 0, 1068, 46, 265],
+        [943, 943, 1, 4, 0, 382, 30, 187],
+        [445, 830, 0, 6, 2, 0, 0, 63],
+        [631, 1233, 2, 4, 0, 1068, 46, 203],
+        [1293, 1293, 1, 4, 0, 382, 30, 94],
+        [619, 948, 0, 6, 2, 0, 0, 46]
+      ],
+      "failures": [],
+      "load": {
+        "mode": "concurrent",
+        "baseline": {
+          "memMiB": 1742,
+          "cpu": 0.21
+        },
+        "esSamples": 5,
+        "esPeakMiB": 1746,
+        "esPeakCpuPct": 8.86,
+        "batchesMs": [40129],
+        "recoveryUsesFakeEs": false
+      },
+      "overlap": 6
+    },
+    {
+      "summary": {
+        "mode": "recovery",
+        "revision": "workspace",
+        "rates": null,
+        "requests": 6,
+        "finished": 6,
+        "firstMs": {
+          "n": 6,
+          "p50": 959,
+          "p95": 2188
+        },
+        "completeMs": {
+          "n": 6,
+          "p50": 1272,
+          "p95": 3034
+        },
+        "attemptMs": {
+          "n": 6,
+          "p50": 1272,
+          "p95": 3034
+        },
+        "models": 6,
+        "tools": 28,
+        "duplicates": 4,
+        "duplicateRate": 0.11764705882352941,
+        "timeoutRate": 0,
+        "estimatedCost": null,
+        "timeouts": 0,
+        "inputTokens": 2900,
+        "outputTokens": 152,
+        "measuredResponses": 6,
+        "peakRssMiB": 344,
+        "cpuMs": 1171,
+        "quality": {
+          "routeCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "edgesCorrect": {
+            "n": 6,
+            "yes": 6
+          },
+          "bound": {
+            "n": 2,
+            "yes": 2
+          },
+          "contamination": {
+            "n": 6,
+            "yes": 0
+          },
+          "supported": {
+            "n": 2,
+            "yes": 2
+          },
+          "unsupported": {
+            "n": 2,
+            "yes": 0
+          },
+          "recovered": {
+            "n": 2,
+            "yes": 2
+          },
+          "answerOk": {
+            "n": 6,
+            "yes": 6
+          }
+        }
+      },
+      "load": {
+        "mode": "recovery",
+        "baseline": {
+          "memMiB": 1744,
+          "cpu": 0.23
+        },
+        "esSamples": 4,
+        "esPeakMiB": 1744,
+        "esPeakCpuPct": 0.33,
+        "batchesMs": [16252],
+        "recoveryUsesFakeEs": true
+      },
+      "measurements": [
+        [2188, 3034, 2, 4, 0, 1068, 46, 391],
+        [1272, 1272, 1, 4, 0, 382, 30, 171],
+        [470, 912, 0, 6, 2, 0, 0, 234],
+        [959, 1604, 2, 4, 0, 1068, 46, 234],
+        [1405, 1405, 1, 4, 0, 382, 30, 47],
+        [509, 911, 0, 6, 2, 0, 0, 94]
+      ],
+      "failures": [],
+      "overlap": 6
+    }
+  ]
+}
