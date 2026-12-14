@@ -51,12 +51,20 @@ def word_blocks(data):
             if item.label.value in {"title", "section_header"}:
                 level = getattr(item, "level", 0)
                 headings = {k: v for k, v in headings.items() if k < level}
-                headings[level] = item.text
+                headings[level] = (item.self_ref, item.text.strip())
                 continue
             text = item.text
         else:
             continue
-        yield {"location": item.self_ref, "text": "\n".join([*headings.values(), text]).strip()}
+        # Preserve the actual hierarchy even when a title has no numbered
+        # prefix. Identically named sibling sections have distinct node IDs.
+        parents = [(ref, title) for ref, title in headings.values() if title]
+        prefix = "\n".join(title for _, title in parents)
+        block = {"location": item.self_ref, "text": "\n".join([prefix, text]).strip()}
+        if prefix:
+            block["chapter"] = "/".join(ref for ref, _ in parents)
+            block["headingLines"] = len(prefix.split("\n"))
+        yield block
 
 
 def parse(data):

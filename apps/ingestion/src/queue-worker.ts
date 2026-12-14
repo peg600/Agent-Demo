@@ -122,7 +122,25 @@ export async function withHeartbeat(
   );
   try {
     await work(abort.signal);
-  } catch {
+  } catch (error) {
+    if (process.env.GARD_INGESTION_DIAGNOSTICS === '1')
+      console.error(
+        'Ingestion step failed',
+        error instanceof Error ? error.name : 'unknown',
+        error instanceof Error &&
+          'code' in error &&
+          typeof error.code === 'string' &&
+          /^[A-Z_0-9]+$/.test(error.code)
+          ? error.code
+          : 'unclassified',
+        error instanceof Error
+          ? error.stack
+              ?.split('\n')
+              .filter((line) => line.trim().startsWith('at '))
+              .slice(0, 3)
+              .map((line) => line.match(/([\w.-]+\.js:\d+:\d+)/u)?.[1])
+          : [],
+      );
     // An unavailable heartbeat or a killed process leaves the lease to recovery.
     if (!abort.signal.aborted) await queue.fail(c, 'PROCESSING_FAILED');
   } finally {

@@ -19,11 +19,18 @@ import type { Release, Releases } from './releases.js';
 type Api = ReturnType<typeof localRagflow>;
 type Ref = Pick<Candidate, 'documentId' | 'datasetId'>;
 type Indexed = z.infer<typeof chunkSchema>;
-const strategy = 'docling-text-2.158.0+parse-7.29.1-v1';
+const strategy = 'docling-2.158.0-graph-v2';
 export const fileStrategy = strategy;
 const embedding = 'Qwen/Qwen3-Embedding-0.6B@Builtin';
 const locations = z
-  .array(z.strictObject({ chunkId: id, location: z.string(), hash: z.string() }))
+  .array(
+    z.strictObject({
+      chunkId: id,
+      location: z.string(),
+      hash: z.string(),
+      chapter: z.string().min(1).max(300).optional(),
+    }),
+  )
   .min(1)
   .max(100);
 function path(ref: Ref) {
@@ -65,6 +72,18 @@ async function findDataset(api: Api, itemId: string) {
   return datasets[0];
 }
 
+export async function recoverDataset(itemId: string, env: NodeJS.ProcessEnv = process.env) {
+  const api = localRagflow(AbortSignal.timeout(35000), env);
+  const owned = await findDataset(api, itemId);
+  if (!owned) return null;
+  const contents = z.object({ total: z.literal(0), docs: z.array(documentSchema).length(0) });
+  // No document is created until the dataset receipt has been durably stored.
+  contents.parse(await api('GET', '/' + owned.id + '/documents?page_size=2'));
+  if (env.RAGFLOW_DATASET_IDS?.split(',').some((x) => x.trim() === owned.id))
+    throw new Error('Unconfirmed dataset owner');
+  return owned.id;
+}
+
 // Names are deterministic for one persisted queue item. On timeout, reconcile
 // the dataset, document and already indexed blocks before writing anything.
 export async function indexDocument(
@@ -73,12 +92,21 @@ export async function indexDocument(
   recorded: string | null,
   save: (id: string) => Promise<boolean>,
   signal: AbortSignal,
+  reservation: { confirmed: boolean; reserve: () => Promise<void> },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Candidate> {
   if (doc.quality.issues.length) throw new Error('Review required');
   const api = localRagflow(signal, env);
   const name = ownedDatasetName(itemId);
   const prior = await findDataset(api, itemId);
+  if (
+    prior &&
+    !recorded &&
+    (!reservation.confirmed || (await recoverDataset(itemId, env)) !== prior.id)
+  )
+    throw new Error('Unknown dataset owner');
+  if (!prior && !recorded) await reservation.reserve();
+  signal.throwIfAborted();
   if (recorded && prior?.id !== recorded) throw new Error('Dataset changed');
   const dataset =
     prior ??
@@ -128,7 +156,12 @@ export async function indexDocument(
       chunk.content.trim() !== block.text
     )
       throw new Error('Wrong block');
-    indexed.push({ chunkId: chunk.id, location: block.location, hash: digest(block.text) });
+    indexed.push({
+      chunkId: chunk.id,
+      location: block.location,
+      hash: digest(block.text),
+      ...(block.chapter && { chapter: block.chapter }),
+    });
   }
   compare(indexed, await readChunks(api, ref));
   return { ...ref, locations: indexed, digest: doc.digest };
@@ -145,13 +178,24 @@ export async function verifyDocument(
   const api = localRagflow(signal, env);
   const actual = await readChunks(api, ref);
   compare(expected, actual);
+  await verifySamples({ ...ref, locations: expected }, actual, signal, env);
+}
+
+type Target = Ref & Pick<Candidate, 'locations'>;
+export async function lookup(
+  target: Target,
+  question: string,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const api = localRagflow(signal, env);
   const { chunks } = z
     .object({ chunks: z.array(chunkSchema.extend({ similarity: z.number().finite() })) })
     .parse(
       await api('POST', '/retrieval', {
-        question: actual[0]!.content.slice(0, 180),
-        dataset_ids: [ref.datasetId],
-        document_ids: [ref.documentId],
+        question,
+        dataset_ids: [target.datasetId],
+        document_ids: [target.documentId],
         page: 1,
         page_size: 10,
         similarity_threshold: 0.2,
@@ -161,16 +205,65 @@ export async function verifyDocument(
       }),
     );
   if (
-    !chunks.length ||
-    !chunks.every(
+    chunks.some(
       (c) =>
-        c.document_id === ref.documentId &&
-        c.dataset_id === ref.datasetId &&
-        expected.some((l) => l.chunkId === c.id && l.hash === digest(c.content.trim())),
-    ) ||
-    !chunks.some((c) => c.similarity >= 0.2 && c.id === actual[0]!.id)
+        c.document_id !== target.documentId ||
+        c.dataset_id !== target.datasetId ||
+        !target.locations.some((l) => l.chunkId === c.id && l.hash === digest(c.content.trim())),
+    )
   )
-    throw new Error('Retrieval probe failed');
+    throw new Error('Retrieval outside candidate');
+  return chunks
+    .filter((c) => c.similarity >= 0.2)
+    .map((c) => ({ id: c.id, text: c.content.trim() }));
+}
+
+export async function verifySamples(
+  target: Target,
+  actual: { id: string; content: string }[],
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (!actual.length) throw new Error('Empty index');
+  const ordered = target.locations.map((l) => actual.find((c) => c.id === l.chunkId)!);
+  const probes = new Set([ordered[0]!, ordered[Math.floor(ordered.length / 2)]!, ordered.at(-1)!]);
+  for (const c of ordered.filter((b) => /除外|但|前款|例外/u.test(b.content)).slice(0, 3))
+    probes.add(c);
+  for (const probe of probes) {
+    const hits = await lookup(target, probe.content.slice(0, 180), signal, env);
+    if (!hits.some((hit) => hit.id === probe.id)) throw new Error('Retrieval probe failed');
+  }
+}
+
+// Only retire superseded chunks in an unpublished, job-owned scratch dataset.
+// The caller holds the item lease and supplies the exact previous references.
+export async function removeReplaced(
+  itemId: string,
+  prior: Candidate,
+  removed: string[],
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  signal.throwIfAborted();
+  const api = localRagflow(signal, env);
+  const owned = await findDataset(api, itemId);
+  if (
+    owned?.id !== prior.datasetId ||
+    env.RAGFLOW_DATASET_IDS?.split(',').includes(owned.id) ||
+    removed.length !== 2 ||
+    !removed.every((x) => prior.locations.some((l) => l.chunkId === x))
+  )
+    throw new Error('Unowned chunks');
+  const current = await readChunks(api, prior);
+  for (const c of current.filter((c) => removed.includes(c.id))) {
+    if (!prior.locations.some((l) => l.chunkId === c.id && l.hash === digest(c.content.trim())))
+      throw new Error('Changed target');
+  }
+  const ids = current.filter((c) => removed.includes(c.id)).map((c) => c.id);
+  if (ids.length) {
+    signal.throwIfAborted();
+    await api('DELETE', path(prior), { chunk_ids: ids });
+  }
 }
 
 export async function verifyCandidate(

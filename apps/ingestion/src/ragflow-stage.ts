@@ -5,8 +5,10 @@ import { digest, evaluate, segment } from './queue-snapshot.js';
 const block = z.strictObject({
   location: z.string().regex(/^(?:page:[1-9]\d*|#\/(?:texts|tables)\/\d+)$/),
   text: z.string().max(100_000),
+  chapter: z.string().min(1).max(300).optional(),
+  headingLines: z.int().min(1).max(100).optional(),
 });
-const parsedDocument = z.strictObject({
+export const parsedDocument = z.strictObject({
   format: z.enum(['pdf', 'docx']),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   blocks: z.array(block).min(1).max(100),
@@ -44,7 +46,7 @@ export type Candidate = {
   datasetId: string;
   documentId: string;
   digest: string;
-  locations: { chunkId: string; location: string; hash: string }[];
+  locations: { chunkId: string; location: string; hash: string; chapter?: string | undefined }[];
 };
 type Sink = { stage(value: unknown): Promise<Candidate> };
 

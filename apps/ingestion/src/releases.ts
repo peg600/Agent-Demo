@@ -139,6 +139,50 @@ export async function stageDocument(
   });
 }
 
+export function stageLotCandidate(
+  db: PoolClient,
+  reference: LotReference,
+  catalogue?: { sessionId: string; itemCode: number },
+  effectiveAt = '1970-01-01T00:00:00Z',
+  expiresAt = '9999-12-31T00:00:00Z',
+) {
+  const ref = lotRefSchema.parse(reference);
+  const catalogueKey = catalogue ? `${catalogue.sessionId}:${catalogue.itemCode}` : null;
+  return stage(db, {
+    kind: 'lot',
+    sourceKey: 'lot:' + ref.lotId,
+    ref,
+    metadata: {},
+    catalogueKey,
+    effectiveAt: asTime(effectiveAt),
+    expiresAt: asTime(expiresAt),
+  });
+}
+
+// Serialize registration of a durable PUT intent with both cleanup paths.
+// A writer commits the intent before contacting ES. An already registered
+// writer is protected by its live item lease until the release is committed.
+export async function lockLotSource(db: PoolClient, reference: LotReference) {
+  const key = 'lot:' + lotRefSchema.parse(reference).lotId;
+  await db.query('INSERT INTO app.release_heads(source_key) VALUES($1) ON CONFLICT DO NOTHING', [
+    key,
+  ]);
+  await lock(db, key);
+  return key;
+}
+
+async function lotWriting(db: PoolClient, reference: unknown) {
+  const ref = lotRefSchema.parse(reference);
+  const active = await db.query(
+    `SELECT 1 FROM app.ingestion_items i JOIN app.ingestion_steps s ON s.item_id=i.id
+     WHERE i.source_key=$1 AND s.stage='lot_stage' AND s.input_hash=$2
+       AND i.attempts=s.attempt AND i.status='processing'
+       AND s.status='running' AND i.lease_until>clock_timestamp() LIMIT 1`,
+    ['lot:' + ref.lotId, ref.recordVersion],
+  );
+  return Boolean(active.rowCount);
+}
+
 async function switchHead(db: PoolClient, row: Release) {
   const result = await db.query(
     `UPDATE app.release_heads SET current_id=$1,revision=revision+1
@@ -196,19 +240,7 @@ export function openReleases(connectionString: string | undefined, allowLocal = 
     expiresAt = '9999-12-31T00:00:00Z',
     catalogue?: { sessionId: string; itemCode: number },
   ) {
-    const ref = lotRefSchema.parse(reference);
-    const catalogueKey = catalogue ? `${catalogue.sessionId}:${catalogue.itemCode}` : null;
-    return transaction((db) =>
-      stage(db, {
-        kind: 'lot',
-        sourceKey: 'lot:' + ref.lotId,
-        ref,
-        metadata: {},
-        catalogueKey,
-        effectiveAt: asTime(effectiveAt),
-        expiresAt: asTime(expiresAt),
-      }),
-    );
+    return transaction((db) => stageLotCandidate(db, reference, catalogue, effectiveAt, expiresAt));
   }
 
   const get = (id: string) => transaction((db) => read(db, id));
@@ -293,13 +325,48 @@ export function openReleases(connectionString: string | undefined, allowLocal = 
           (status='published' OR (revision=$3 AND status IN ('verified','approved'))) AND ref=$4::jsonb`,
           [row.sourceKey, id, head.revision, JSON.stringify(row.ref)],
         );
-        if (!shared.rowCount) await remove(row);
+        if (!shared.rowCount) {
+          if (kind === 'lot' && (await lotWriting(db, row.ref))) return false;
+          await remove(row);
+        }
         await db.query('UPDATE app.release_versions SET cleanup_at=clock_timestamp() WHERE id=$1', [
           id,
         ]);
         return true;
       });
       if (done) count++;
+    }
+    return count;
+  }
+
+  // A cancelled or timed-out PUT may become visible after a negative GET.
+  // Keep these intents replayable. Never enumerate arbitrary ES documents.
+  async function cleanupLotOrphans(remove: (ref: LotReference) => Promise<boolean>) {
+    const { rows } = await pool.query<{ lotId: string; recordVersion: string }>(
+      `SELECT DISTINCT substr(i.source_key,5) AS "lotId",s.input_hash AS "recordVersion"
+         FROM app.ingestion_steps s JOIN app.ingestion_items i ON i.id=s.item_id
+         JOIN app.ingestion_jobs j ON j.id=i.job_id
+         WHERE j.strategy='lot-batch-v1' AND i.source_key ~ '^lot:[1-9][0-9]{0,29}$'
+           AND s.stage='lot_stage' AND s.input_hash ~ '^[a-f0-9]{64}$'
+           AND (s.status IN ('interrupted','cancelled','failed')
+             OR (s.status='running' AND i.lease_until<=clock_timestamp())
+             OR (s.status='completed' AND i.status='needs_review' AND s.output ? 'reason'))`,
+    );
+    let count = 0;
+    for (const row of rows) {
+      const ref = lotRefSchema.parse(row);
+      const removed = await transaction(async (db) => {
+        const source = await lockLotSource(db, ref);
+        const owned = await db.query(
+          `SELECT 1 FROM app.release_versions v JOIN app.release_heads h ON v.source_key=h.source_key
+           WHERE v.kind='lot' AND v.source_key=$1 AND v.ref=$2::jsonb
+             AND (h.current_id=v.id OR v.status='published' OR v.cleanup_at IS NULL) LIMIT 1`,
+          [source, JSON.stringify(ref)],
+        );
+        if (owned.rowCount || (await lotWriting(db, ref))) return false;
+        return remove(ref);
+      });
+      if (removed) count++;
     }
     return count;
   }
@@ -352,6 +419,7 @@ export function openReleases(connectionString: string | undefined, allowLocal = 
     withdraw,
     get,
     cleanup,
+    cleanupLotOrphans,
     bootstrap,
     listDocuments,
     close: () => pool.end(),

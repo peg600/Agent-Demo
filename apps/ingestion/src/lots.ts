@@ -9,6 +9,7 @@ import {
   lotVectorSchema,
   type LotDocument,
   type LotEmbedding,
+  type LotExtraction,
   type LotReference,
 } from '@gard/contracts';
 import { z } from 'zod';
@@ -31,6 +32,7 @@ export function lotCandidateMapping(dimensions: number) {
         creationYear: { type: 'integer' },
         sourceUrl: { type: 'keyword', index: false },
         passages: { type: 'object', enabled: false },
+        extraction: { type: 'object', enabled: false },
         catalogueText: { type: 'text' },
         contentHash: terms,
         recordVersion: terms,
@@ -61,7 +63,7 @@ export interface LotCandidateStore {
   ): Promise<number[] | null>;
 }
 
-type Report =
+export type LotReport =
   | {
       row: number;
       status: 'staged' | 'unchanged' | 'duplicate';
@@ -77,14 +79,12 @@ function sha256(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-export async function stageLots(
+export function checkLotBatch(
   rows: readonly unknown[],
   sessions: ReadonlyMap<string, string>,
-  store: LotCandidateStore,
-  signal: AbortSignal,
-  embedding?: LotEmbedding,
-): Promise<Report[]> {
-  signal.throwIfAborted();
+  embedding?: Pick<LotEmbedding, 'model' | 'dimensions'>,
+  extractions?: ReadonlyMap<string, LotExtraction>,
+) {
   if (rows.length > 1000) throw new Error('Split lots into smaller batches');
   if (embedding) {
     z.int().min(2).max(2048).parse(embedding.dimensions);
@@ -97,7 +97,8 @@ export async function stageLots(
     const row = i + 1;
     const parsed = lotRowSchema.safeParse(raw);
     if (!parsed.success) return { row, reason: 'shape' } as const;
-    const data = parsed.data;
+    const extraction = extractions?.get(parsed.data.lotId);
+    const data = extraction ? { ...parsed.data, extraction } : parsed.data;
     if (sessions.get(data.sessionId) !== data.eventId)
       return { row, reason: 'association' } as const;
     const keys = [data.lotId, data.sessionId + '#' + data.itemCode];
@@ -110,7 +111,25 @@ export async function stageLots(
     }
     return { row, data, keys, ref, ...prepared };
   });
-  const report: Report[] = [];
+  return batch.map((entry) => {
+    if ('reason' in entry) return entry;
+    if (entry.keys.some((key) => versions.get(key)!.size > 1))
+      return { row: entry.row, reason: 'conflict' } as const;
+    return entry;
+  });
+}
+
+export async function stageLots(
+  rows: readonly unknown[],
+  sessions: ReadonlyMap<string, string>,
+  store: LotCandidateStore,
+  signal: AbortSignal,
+  embedding?: LotEmbedding,
+  extractions?: ReadonlyMap<string, LotExtraction>,
+): Promise<LotReport[]> {
+  signal.throwIfAborted();
+  const batch = checkLotBatch(rows, sessions, embedding, extractions);
+  const report: LotReport[] = [];
   const seen = new Set<string>();
   const vectors = new Map<string, number[]>();
   for (const entry of batch) {
@@ -118,10 +137,6 @@ export async function stageLots(
     const { row } = entry;
     if ('reason' in entry) {
       report.push({ row, status: 'invalid', reason: entry.reason });
-      continue;
-    }
-    if (entry.keys.some((key) => versions.get(key)!.size > 1)) {
-      report.push({ row, status: 'invalid', reason: 'conflict' });
       continue;
     }
     const { data, ref, contentHash, catalogueText, artwork, embeddingKey } = entry;

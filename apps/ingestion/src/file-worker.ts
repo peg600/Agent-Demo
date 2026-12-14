@@ -6,8 +6,19 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeScopeSchema, sourceManifestSchema } from '@gard/contracts';
 import { z } from 'zod';
 import { digest, segment, segmentsSchema, qualitySchema, evaluate } from './queue-snapshot.js';
-import { inspectDocling } from './ragflow-stage.js';
-import { fileStrategy, indexDocument } from './document-index.js';
+import { RuntimeError } from '@gard/agent-runtime';
+import { actionJournal } from './action-journal.js';
+import { scopeEvidence } from './scope-evidence.js';
+import { prepareDocument, ocrOutput } from './document-agent.js';
+import { feedback, baseline, type IndexPort } from './feedback.js';
+import { inspectDocling, parsedDocument, id, type Candidate } from './ragflow-stage.js';
+import {
+  fileStrategy,
+  indexDocument,
+  lookup,
+  removeReplaced,
+  verifySamples,
+} from './document-index.js';
 import type { Claim, IngestionQueue } from './queue-store.js';
 import { runStep, withHeartbeat } from './queue-worker.js';
 
@@ -30,7 +41,10 @@ const input = z
       .url({ protocol: /^https:$/u })
       .refine((s) => !new URL(s).username && !new URL(s).password)
       .nullable(),
-    scope: knowledgeScopeSchema.refine((s) => s.kind === 'general' || s.kind === 'session'),
+    scope: knowledgeScopeSchema.refine((s) => s.kind !== 'unknown'),
+    template: z.enum(['rules', 'notice', 'auto', 'mixed']).optional(),
+    blankPages: z.array(z.int().min(1).max(100)).max(100).optional(),
+    gold: baseline.optional(),
     effectiveAt: z.iso.datetime({ offset: true }),
     expiresAt: z.iso.datetime({ offset: true }),
   })
@@ -41,6 +55,14 @@ export const batchSchema = z
   .min(1)
   .max(100)
   .refine((xs) => new Set(xs.map((x) => x.key)).size === xs.length);
+function sourceDigest(file: z.infer<typeof input>, bytes: Buffer) {
+  return digest([
+    fileStrategy,
+    process.env.DEEPSEEK_CHAT_MODEL?.trim() || 'deepseek-flash',
+    file,
+    sha(bytes),
+  ]);
+}
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
 async function fileBytes(inbox: string, name: string, max: number) {
@@ -66,6 +88,7 @@ export async function enqueueFiles(
   manifest: string,
   requestId?: string,
   inbox = defaultInbox,
+  supersedes?: string,
 ) {
   if (!manifest.endsWith('.json')) throw new Error('Expected JSON manifest');
   const files = batchSchema.parse(
@@ -77,10 +100,14 @@ export async function enqueueFiles(
     items.push({
       documentIndex,
       sourceKey: 'file:' + file.key,
-      contentHash: digest([fileStrategy, file, sha(bytes)]),
+      contentHash: sourceDigest(file, bytes),
     });
   }
-  return queue.enqueue({ items, inputHash: digest([fileStrategy, items]) }, requestId, files);
+  const inputHash = digest([fileStrategy, items]);
+  const key = supersedes
+    ? 'file_revision:' + z.uuid().parse(supersedes) + ':' + inputHash
+    : requestId;
+  return queue.enqueue({ items, inputHash }, key, files, supersedes);
 }
 
 function docker(args: string[], signal: AbortSignal, input?: Buffer) {
@@ -121,7 +148,7 @@ export async function parseFile(bytes: Buffer, signal: AbortSignal) {
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges',
       '-i',
-      'gard-docling:031',
+      'gard-docling:035',
     ],
     signal,
     bytes,
@@ -131,22 +158,194 @@ export async function parseFile(bytes: Buffer, signal: AbortSignal) {
   return doc;
 }
 
+export async function ocrPage(
+  bytes: Buffer,
+  page: number,
+  layout: 'paragraph' | 'table',
+  signal: AbortSignal,
+) {
+  if (
+    process.env.DOCKER_HOST ||
+    !/^(npipe|unix):\/\//u.test(
+      await docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], signal),
+    )
+  )
+    throw new Error('Local Docker required');
+  const output = await docker(
+    [
+      'run',
+      '--rm',
+      '--pull=never',
+      '--network=none',
+      '--read-only',
+      '--tmpfs',
+      '/tmp:size=64m',
+      '--memory=1g',
+      '--cpus=2',
+      '--pids-limit=128',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '-i',
+      'gard-docling-ocr:035',
+      String(z.int().min(1).max(100).parse(page)),
+      layout,
+    ],
+    signal,
+    bytes,
+  );
+  return ocrOutput.parse(JSON.parse(output));
+}
+
+const indexed = z.strictObject({
+  datasetId: id,
+  documentId: id,
+  digest: z.string(),
+  locations: z
+    .array(
+      z.strictObject({
+        chunkId: id,
+        location: z.string(),
+        hash: z.string(),
+        chapter: z.string().optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
 export async function processFile(queue: IngestionQueue, c: Claim, inbox = defaultInbox) {
-  return withHeartbeat(queue, c, async (signal) => {
+  return withHeartbeat(queue, c, async (live) => {
+    const deadline =
+      Date.now() +
+      z.coerce
+        .number()
+        .int()
+        .min(30000)
+        .max(3600000)
+        .parse(process.env.INGESTION_DEADLINE_MS ?? 600000);
+    const signal = AbortSignal.any([live, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]);
     const file = await queue.file(c);
     if (!file) return;
     const source = input.parse(file.input);
     const bytes = await fileBytes(inbox, source.file, 8 * 1024 * 1024);
-    if (
-      c.sourceKey !== 'file:' + source.key ||
-      c.contentHash !== digest([fileStrategy, source, sha(bytes)])
-    ) {
+    if (c.sourceKey !== 'file:' + source.key || c.contentHash !== sourceDigest(source, bytes)) {
       await queue.fail(c, 'SOURCE_CHANGED');
       return;
     }
-    const doc = await parseFile(bytes, signal);
-    if (extname(source.file).toLowerCase() !== '.' + doc.format)
+    const journal = actionJournal(queue, c, signal);
+    const host = { journal, claim: c, signal, deadline, decisions: [] };
+    const parsed = inspectDocling(
+      await journal.perform('tool', 'parse_document', sha(bytes), parsedDocument, async () => {
+        const { blocks, format, digest } = await parseFile(bytes, signal);
+        return { blocks, format, digest };
+      }),
+    );
+    if (parsed.digest !== sha(bytes) || extname(source.file).toLowerCase() !== '.' + parsed.format)
       throw new Error('Mismatched format');
+    let doc = await prepareDocument(
+      host,
+      parsed,
+      (page, layout, active) => ocrPage(bytes, page, layout, active),
+      source,
+    );
+    let candidate: Candidate | undefined;
+    let reports: Awaited<ReturnType<typeof feedback>>['reports'] = [];
+    const port: IndexPort = {
+      async index(current) {
+        const input = current.blocks.map((b) => [b.location, digest(b.text)]);
+        return journal.perform('tool', 'stage_candidate', input, indexed, async () => {
+          const currentFile = await queue.file(c);
+          if (!currentFile) throw new Error('Lease lost');
+          return indexDocument(
+            current,
+            c.itemId,
+            currentFile.datasetId,
+            (id) => queue.remember(c, id),
+            signal,
+            {
+              confirmed: (await queue.actions(c.jobId)).some(
+                (a) =>
+                  a.itemId === c.itemId &&
+                  a.operation === 'create_empty_dataset' &&
+                  a.result === 'ok',
+              ),
+              reserve: () => journal.note('create_empty_dataset', c.itemId),
+            },
+          );
+        });
+      },
+      async replace(target, removed) {
+        await journal.perform(
+          'tool',
+          'replace_adjacent',
+          [target, removed],
+          z.literal(true),
+          async () => {
+            const f = await queue.file(c);
+            if (!f || f.datasetId !== target.datasetId) throw new Error('Stale candidate');
+            await removeReplaced(c.itemId, target, removed, signal);
+            return true as const;
+          },
+        );
+      },
+      search(target, query) {
+        return journal.perform(
+          'tool',
+          'candidate_search',
+          [target.locations.map((l) => l.hash), query],
+          z.array(z.object({ id, text: z.string() })),
+          () => lookup(target, query, signal),
+        );
+      },
+    };
+    if (!doc.quality.issues.length) {
+      try {
+        const requiresFeedback =
+          source.gold ||
+          source.template === 'auto' ||
+          source.template === 'mixed' ||
+          (await queue.actions(c.jobId)).some((a) => a.itemId === c.itemId && a.kind === 'model');
+        if (requiresFeedback && !source.gold?.length) {
+          doc.quality.issues.push({ index: 0, chunk: 0, start: 0, end: 0, code: 'no_baseline' });
+        } else {
+          candidate = await port.index(doc);
+          if (requiresFeedback) {
+            const result = await feedback(host, doc, candidate, source.gold ?? [], port);
+            doc = result.doc;
+            candidate = result.candidate;
+            reports = result.reports;
+            if (result.review)
+              doc.quality.issues.push({
+                index: 0,
+                chunk: 0,
+                start: 0,
+                end: 0,
+                code: result.review,
+              });
+          }
+          if (!doc.quality.issues.length) {
+            const target = candidate;
+            const parts = doc.blocks.map((block, i) => ({
+              id: target.locations[i]!.chunkId,
+              content: block.text,
+            }));
+            await journal.perform(
+              'tool',
+              'index_checks',
+              target,
+              z.literal(true),
+              async () => {
+                await verifySamples(target, parts, signal);
+                return true as const;
+              },
+              false,
+            );
+          }
+        }
+      } catch (e) {
+        if (!(e instanceof RuntimeError) || e.code !== 'BUDGET_EXHAUSTED') throw e;
+        doc.quality.issues.push({ index: 0, chunk: 0, start: 0, end: 0, code: 'budget_exhausted' });
+      }
+    }
     const blocks = doc.blocks.map((b) => b.text);
     const hash = digest([fileStrategy, 'segment', c.contentHash, doc.blocks]);
     const cached = await queue.findSegments(c, hash);
@@ -163,23 +362,16 @@ export async function processFile(queue: IngestionQueue, c: Claim, inbox = defau
         () => segment(blocks, 'schedule'),
         fileStrategy,
       ));
-    // Keep the item lease through index readback. The release row, quality
-    // result and staged state commit together, never after cancellation.
+    evaluate(blocks, segments);
     const finish: IngestionQueue['finish'] = async (claim, stage, quality) => {
       if (Array.isArray(quality) || quality.issues.length)
         return queue.finish(claim, stage, quality);
-      const indexed = await indexDocument(
-        doc,
-        c.itemId,
-        file.datasetId,
-        (id) => queue.remember(c, id),
-        signal,
-      );
+      if (!candidate || candidate.digest !== doc.digest) throw new Error('Missing candidate');
       const ref = sourceManifestSchema.parse({
         sources: [
           {
-            datasetId: indexed.datasetId,
-            documentId: indexed.documentId,
+            datasetId: candidate.datasetId,
+            documentId: candidate.documentId,
             title: source.title,
             url: source.url,
             effectiveAt: source.effectiveAt,
@@ -190,14 +382,22 @@ export async function processFile(queue: IngestionQueue, c: Claim, inbox = defau
           },
         ],
       }).sources[0]!;
-      const metadata = {
-        digest: doc.digest,
-        locations: indexed.locations,
-        itemId: c.itemId,
-        strategy: fileStrategy,
-      };
-      return queue.finish(claim, stage, quality, { ref, metadata });
+      return queue.finish(claim, stage, quality, {
+        ref,
+        metadata: {
+          digest: doc.digest,
+          locations: candidate.locations,
+          scopeEvidence: scopeEvidence(doc.blocks),
+          itemId: c.itemId,
+          strategy: fileStrategy,
+          reports,
+        },
+      });
     };
+    await journal.note(doc.quality.issues.length ? 'request_review' : 'ready_for_verification', {
+      issues: doc.quality.issues.map((i) => i.code),
+      reports,
+    });
     await runStep(
       { ...queue, finish },
       c,
@@ -205,14 +405,19 @@ export async function processFile(queue: IngestionQueue, c: Claim, inbox = defau
       digest([fileStrategy, 'quality', hash, segments]),
       signal,
       qualitySchema,
-      () => evaluate(blocks, segments),
+      () => ({ ...doc.quality, decisions: host.decisions, reports }),
       fileStrategy,
     );
   });
 }
-export async function drainFiles(queue: IngestionQueue, jobId?: string, inbox = defaultInbox) {
+export async function drainFiles(
+  queue: IngestionQueue,
+  jobId?: string,
+  inbox = defaultInbox,
+  paused = async () => false,
+) {
   let claimed = 0;
-  for (;;) {
+  while (!(await paused())) {
     const c = await queue.claim(jobId);
     if (!c) break;
     claimed++;

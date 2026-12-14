@@ -1,0 +1,12 @@
+# Add local OCR to the pinned Docling base. No runtime downloads or remote OCR.
+FROM gard-docling:031
+USER root
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-chi-tra \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/*
+RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: pypdfium2==4.30.0
+COPY ocr.py /opt/gard/ocr.py
+USER 65534:65534
+ENTRYPOINT ["python","/opt/gard/ocr.py"]

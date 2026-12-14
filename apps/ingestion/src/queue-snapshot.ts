@@ -57,8 +57,76 @@ export const segmentsSchema = z
   .min(1)
   .max(5000);
 export type Segments = z.infer<typeof segmentsSchema>;
-const issueCode = z.enum(['empty', 'damaged', 'duplicate', 'oversize']);
+const issueCode = z.enum([
+  'empty',
+  'damaged',
+  'duplicate',
+  'oversize',
+  'scope_conflict',
+  'no_improvement',
+  'unresolved_reference',
+  'needs_classification',
+  'unsafe_instruction',
+  'budget_exhausted',
+  'retrieval_regression',
+  'unsupported_evidence',
+  'no_baseline',
+  'ambiguous_layout',
+  'model_help',
+  'missing_header',
+]);
+const evaluationCounts = z.strictObject({
+  total: offset,
+  answerable: offset,
+  hits: offset,
+  wrongCitations: offset,
+  unsupported: offset,
+  passed: offset,
+});
+const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+export const comparisonSchema = z.strictObject({
+  human: evaluationCounts,
+  generated: evaluationCounts,
+  setHash: hash,
+  target: hash,
+  items: z
+    .array(
+      z.strictObject({
+        origin: z.enum(['human', 'generated']),
+        kind: z.enum(['paraphrase', 'exception', 'cross_reference', 'negation', 'unanswerable']),
+        queryHash: hash,
+        answerHash: hash,
+        locations: z
+          .array(z.strictObject({ location: z.string().max(512), start: offset, end: offset }))
+          .max(3),
+        passed: z.boolean(),
+        reason: z.enum([
+          'passed',
+          'retrieval_gap',
+          'wrong_citation',
+          'unsupported',
+          'answer_mismatch',
+        ]),
+      }),
+    )
+    .max(100),
+});
+export type Comparison = z.infer<typeof comparisonSchema>;
+const actionName = z.string().regex(/^[a-z0-9_]{1,80}$/u);
 export const qualitySchema = z.strictObject({
+  decisions: z
+    .array(
+      z.strictObject({
+        version: z.string().max(60),
+        allowed: z.array(actionName).max(8),
+        selected: actionName,
+        result: actionName,
+        locations: z.array(z.string().max(512)).max(3),
+      }),
+    )
+    .max(130)
+    .optional(),
+  reports: z.array(comparisonSchema).max(3).optional(),
   clauses: z.int().positive(),
   issues: z
     .array(

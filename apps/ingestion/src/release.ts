@@ -1,7 +1,10 @@
+import { fileReport } from './file-report.js';
+import { daemonState } from './daemon.js';
 import { z } from 'zod';
 import {
   bootstrapKnowledge,
   disposeDataset,
+  recoverDataset,
   disposeDocument,
   verifyCandidate,
 } from './document-index.js';
@@ -11,10 +14,13 @@ import { openReleases } from './releases.js';
 
 const releaseId = z.string().regex(/^[a-f0-9]{64}$/u);
 const command = z.union([
-  z.tuple([z.enum(['bootstrap', 'list', 'worker', 'cleanup'])]),
+  z.tuple([
+    z.enum(['bootstrap', 'list', 'worker', 'cleanup', 'serve', 'health', 'pause', 'resume']),
+  ]),
   z.tuple([z.literal('enqueue'), z.string()]),
   z.tuple([z.literal('enqueue'), z.string(), z.uuid()]),
   z.tuple([z.enum(['worker', 'status', 'cancel']), z.uuid()]),
+  z.tuple([z.literal('revise'), z.uuid(), z.string()]),
   z.tuple([z.literal('retry'), z.uuid(), z.uuid()]),
   z.tuple([z.enum(['show', 'approve', 'publish', 'withdraw']), releaseId]),
 ]);
@@ -25,8 +31,30 @@ async function run([action, id, request]: z.infer<typeof command>) {
   const url = allowLocal ? process.env.DATABASE_URL : process.env.GARD_E2E_DATABASE_URL;
   const queue = openQueue(url, Number(process.env.INGESTION_LEASE_SECONDS ?? 60), { allowLocal });
   const releases = openReleases(url, allowLocal);
+  const state = daemonState(url!);
+  const cleanup = async () => ({
+    retired: await releases.cleanup('document', disposeDocument),
+    cancelled: await queue.disposeCancelled(disposeDataset, recoverDataset),
+  });
   try {
     switch (action) {
+      case 'revise':
+        return { jobId: await enqueueFiles(queue, request, undefined, undefined, id) };
+      case 'health':
+        await queue.health();
+        return await state.health();
+      case 'pause':
+      case 'resume':
+        return await state.setPause(action === 'pause');
+      case 'serve': {
+        const stop = new AbortController();
+        process.once('SIGINT', () => stop.abort());
+        process.once('SIGTERM', () => stop.abort());
+        await state.serve(queue, stop.signal, async () => {
+          await cleanup();
+        });
+        return { stopped: true };
+      }
       case 'bootstrap':
         return await bootstrapKnowledge(releases);
       case 'list':
@@ -34,22 +62,15 @@ async function run([action, id, request]: z.infer<typeof command>) {
       case 'enqueue':
         return { jobId: await enqueueFiles(queue, id, request) };
       case 'worker':
-        return await drainFiles(queue, id);
+        return await drainFiles(queue, id, undefined, state.paused);
       case 'status':
-        return {
-          ...(await queue.status(id)),
-          files: await queue.files(id),
-          issues: await queue.issues(id),
-        };
+        return await fileReport(queue, id);
       case 'retry':
         return { changed: await queue.retry(id, request) };
       case 'cancel':
         return { changed: await queue.cancel(id) };
       case 'cleanup':
-        return {
-          retired: await releases.cleanup('document', disposeDocument),
-          cancelled: await queue.disposeCancelled(disposeDataset),
-        };
+        return await cleanup();
     }
     const row = await releases.get(id);
     if (row.kind !== 'document') throw new Error('Wrong kind');
@@ -71,7 +92,7 @@ async function run([action, id, request]: z.infer<typeof command>) {
 const parsed = command.safeParse(process.argv.slice(2));
 if (!parsed.success) {
   console.error(
-    'release bootstrap | list | enqueue <inbox.json> [requestUUID] | worker [jobUUID] | status|cancel <jobUUID> | retry <jobUUID> <itemUUID> | show|approve|publish|withdraw <releaseId> | cleanup',
+    'release bootstrap | list | enqueue <inbox.json> [requestUUID] | revise <priorItem> <new.json> | serve | health | pause | resume | worker [jobUUID] | status|cancel <jobUUID> | retry <jobUUID> <itemUUID> | show|approve|publish|withdraw <releaseId> | cleanup',
   );
   process.exitCode = 1;
 } else {
