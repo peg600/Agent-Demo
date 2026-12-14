@@ -12,7 +12,9 @@ const config = {
 };
 
 function pool() {
-  const query = vi.fn<(sql: string) => Promise<void>>().mockResolvedValue(undefined);
+  const query = vi
+    .fn<(sql: string) => Promise<{ rows: { supports_skip: boolean }[] }>>()
+    .mockResolvedValue({ rows: [{ supports_skip: true }] });
   const release = vi.fn<(discard: boolean) => void>();
   const connect = vi.fn().mockResolvedValue({ query, release });
   const close = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
@@ -66,6 +68,21 @@ describe('GET /health/ready', () => {
     );
     expect(check.business.release).toHaveBeenCalledWith(false);
     expect(check.checkpoints.release).toHaveBeenCalledWith(false);
+  });
+
+  it('rejects a pre-0012 workflow schema even when all online columns exist', async () => {
+    const check = fixture();
+    app = check.app;
+    check.business.query.mockResolvedValueOnce({ rows: [{ supports_skip: false }] });
+    const response = await check.ready();
+    expect(response.statusCode).toBe(503);
+    expect(response.json().checks).toMatchObject({ database: 'ok', databaseSchema: 'missing' });
+    expect(check.business.query).toHaveBeenCalledWith(
+      expect.stringContaining('workflow_tasks_status'),
+    );
+    expect(check.business.query).not.toHaveBeenCalledWith(
+      expect.stringContaining('app.ingestion_'),
+    );
   });
 
   it('reports missing settings without touching an unconfigured database', async () => {

@@ -16,6 +16,7 @@ import {
 
 // Business tables belong here; LangGraph checkpoint tables are managed separately.
 export const appSchema = pgSchema('app');
+export * from './ingestion-schema.js';
 
 export const visitors = appSchema.table('visitors', {
   id: uuid('id').primaryKey(),
@@ -112,6 +113,8 @@ export const workflowRuns = appSchema.table(
     responseDeadlineAt: timestamp('response_deadline_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
     taskToolCalls: integer('task_tool_calls').notNull().default(0),
+    runtimeModelCalls: integer('runtime_model_calls').notNull().default(0),
+    runtimeToolCalls: integer('runtime_tool_calls').notNull().default(0),
     nextEventSequence: integer('next_event_sequence').notNull().default(1),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
@@ -135,6 +138,10 @@ export const workflowRuns = appSchema.table(
       sql`${t.status} in ('queued', 'running', 'waiting_input', 'completed', 'failed', 'cancelled')`,
     ),
     check('workflow_runs_counts', sql`${t.attempts} >= 0 AND ${t.nextEventSequence} > 0`),
+    check(
+      'workflow_runtime_counts',
+      sql`${t.runtimeModelCalls} >= 0 AND ${t.runtimeToolCalls} >= 0`,
+    ),
     check('workflow_runs_execution_mode', sql`${t.executionMode} in ('standard', 'read_only')`),
     check('workflow_runs_retired_graph', sql`${t.graphVersion} <> 'qa-v1'`),
   ],
@@ -156,6 +163,8 @@ export const workflowTasks = appSchema.table(
     leaseToken: uuid('lease_token'),
     leaseUntil: timestamp('lease_until', { withTimezone: true }),
     result: jsonb('result'),
+    clarification: jsonb('clarification'),
+    choiceVersion: integer('choice_version').notNull().default(0),
     published: boolean('published').notNull().default(false),
   },
   (t) => [
@@ -166,7 +175,7 @@ export const workflowTasks = appSchema.table(
       .where(sql`${t.status} in ('queued','running')`),
     check(
       'workflow_tasks_status',
-      sql`${t.status} in ('queued','running','waiting_input','succeeded','failed','blocked','cancelled')`,
+      sql`${t.status} in ('queued','running','waiting_input','succeeded','failed','blocked','skipped','cancelled')`,
     ),
     check('workflow_tasks_order', sql`${t.displayOrder} >= 0 AND ${t.displayOrder} < 5`),
   ],
@@ -332,4 +341,53 @@ export const auctions = appSchema.table(
     index('auctions_event_start_idx').on(t.eventId, t.startsAt),
     index('auctions_category_start_idx').on(t.category, t.startsAt),
   ],
+);
+
+// Shadow inventory only. No row in this first migration can become a live source.
+export const knowledgeSources = appSchema.table(
+  'knowledge_sources',
+  {
+    sourceKey: text('source_key').primaryKey(),
+    currentVersionId: text('current_version_id'),
+  },
+  (t) => [check('knowledge_shadow_only', sql`${t.currentVersionId} IS NULL`)],
+);
+
+export const knowledgeVersions = appSchema.table(
+  'knowledge_versions',
+  {
+    versionId: text('version_id').primaryKey(),
+    sourceKey: text('source_key')
+      .notNull()
+      .references(() => knowledgeSources.sourceKey),
+    version: text('version').notNull(),
+    title: text('title').notNull(),
+    url: text('url'),
+    sourceRef: text('source_ref').notNull(),
+    contentHash: text('content_hash').notNull(),
+    strategyVersion: text('strategy_version').notNull(),
+    modelVersion: text('model_version').notNull(),
+    scope: jsonb('scope').notNull(),
+    approved: boolean('approved').notNull(),
+    effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    status: text('status').notNull().default('shadow'),
+  },
+  (t) => [
+    uniqueIndex('knowledge_source_version_idx').on(t.sourceKey, t.versionId),
+    check('knowledge_version_period', sql`${t.effectiveAt}<${t.expiresAt}`),
+    check('knowledge_version_status', sql`${t.status}='shadow'`),
+  ],
+);
+
+export const knowledgeIndexRefs = appSchema.table(
+  'knowledge_index_refs',
+  {
+    versionId: text('version_id')
+      .notNull()
+      .references(() => knowledgeVersions.versionId),
+    datasetId: text('dataset_id').notNull(),
+    documentId: text('document_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.versionId, t.datasetId, t.documentId] })],
 );
