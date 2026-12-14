@@ -5,6 +5,10 @@ An AI Customer Support Agent Demo
 
 技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 OpenAI Node SDK 调用 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [拍场与预约验收](docs/history/TASK-020/r1-01-result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
 
+## 多 Agent 阅读入口
+
+建议从 [《荷塘双凫》如何入库、检索和关联专场规则](docs/code-tour.md) 开始，跟随一次查询阅读 Supervisor、拍卖和规则 Agent、工具与数据存储。当前本机已发布 35 件秋拍书画样本，5 个专场各 7 件。[拍品增量清单](tests/fixtures/guardian-autumn-2026/painting-30.json) 仅包含识别信息、官网链接与内容摘要。
+
 ## 开发入口
 
 - [前后端开发环境](docs/development-toolchain.md)：依赖、启动、构建、检查和测试命令。
@@ -17,9 +21,9 @@ An AI Customer Support Agent Demo
 - [分阶段实施与验收](docs/implementation-plan.md)：从环境到完整演示的任务和验证标准。
 - [官方资料](docs/sources.md)：固定版本及关键机制依据。
 
-数据库和 RAGFlow 在 Docker Desktop，前后端在宿主机热更新。根 `compose.yaml` 管理启动配置，RAGFlow 的 TEI 向量服务在本机 NVIDIA GPU 上运行 Qwen3-Embedding-0.6B。运行数据和首次自动下载的权重缓存绑定到项目 `data/`，该目录由 Git 忽略。[本地向量模型配置](docs/local-development.md#ragflow-本地向量模型)
+日常环境的 PostgreSQL、RAGFlow、API 和两个 Worker 运行在 Docker Desktop，Vue 前端由宿主机 Vite 提供。[本机启动步骤](docs/local-development.md#task-032-版本发布与在线检索)说明了已启用环境的重启方式。根 `compose.yaml` 管理启动配置，RAGFlow 的 TEI 向量服务在本机 NVIDIA GPU 上运行 Qwen3-Embedding-0.6B。运行数据和首次自动下载的权重缓存绑定到项目 `data/`，该目录由 Git 忽略。[本地向量模型配置](docs/local-development.md#ragflow-本地向量模型)
 
-基础前后端可以独立于 Docker 启动：在项目根目录执行 `pnpm dev`，访问 `http://127.0.0.1:5173/setup` 检查连接。浏览器打开 `http://localhost:5173/` 或 `http://127.0.0.1:5173/` 即可开始咨询。聊天使用的拍场目录来自业务 PostgreSQL。首次运行 `pnpm db:migrate` 和 `pnpm db:sync-guardian` 即可导入嘉德 2026 秋拍两个阶段的 44 个专场。实际验证结果见 [真实目录验收](docs/history/TASK-020/r1-01-result.md)。
+如需在宿主机热更新前后端，先确认 Docker 版 API 与 Worker 已停止，再在项目根目录执行 `pnpm dev`，访问 `http://127.0.0.1:5173/setup` 检查连接。浏览器打开 `http://localhost:5173/` 或 `http://127.0.0.1:5173/` 即可开始咨询。聊天使用的拍场目录来自业务 PostgreSQL。首次运行 `pnpm db:migrate` 和 `pnpm db:sync-guardian` 即可导入嘉德 2026 秋拍两个阶段的 44 个专场。实际验证结果见 [真实目录验收](docs/history/TASK-020/r1-01-result.md)。
 
 ## 项目目录
 
@@ -28,7 +32,10 @@ API 和 worker 支持独立运行。使用 `docker compose --profile app up -d -
 | 路径 | 用途 |
 | --- | --- |
 | `apps/web/` | 客服对话页面 |
-| `apps/api/` | 服务端接口、工作流和业务工具 |
+| `apps/api/` | 服务端接口、Supervisor、拍卖与规则 Agent、预约及 Worker |
+| `apps/ingestion/` | Docling 文件队列、RAGFlow 知识和 ES 拍品发布命令 |
+| `packages/agent-runtime/` | 工具定义、调用约束、执行预算和取消 |
+| `packages/contracts/` | 前后端和入库应用共用的数据契约 |
 | `apps/api/src/db/` | 业务表定义和数据库访问代码 |
 | `apps/api/drizzle/` | 拍卖目录及会话消息的数据库迁移 |
 | `knowledge/` | 可公开的演示须知和知识库素材 |
@@ -37,6 +44,6 @@ API 和 worker 支持独立运行。使用 `docker compose --profile app up -d -
 
 ## 本地开发
 
-演示计划使用虚构场次或脱敏数据。可复用的配置、表结构、迁移和示例资料随代码管理。开发机上的密钥放在本地环境变量或 `.env` 文件，容器数据和数据库备份保存在版本控制之外。
+演示使用官网公开目录和脱敏或合成的咨询用例。可复用的配置、表结构、迁移和示例资料随代码管理。开发机上的密钥放在本地环境变量或 `.env` 文件，容器数据和数据库备份保存在版本控制之外。
 
 项目决策见 [决策记录](docs/decisions.md)，实现进度见 [当前任务](docs/task.md) 和 [实施结果](docs/result.md)。

@@ -1,6 +1,6 @@
 # 嘉德客服本地开发与启动手册
 
-本手册从项目根目录 `G:\Agent-Demo` 使用 PowerShell 7。隔离 PostgreSQL 与 Chromium 的预约流程已验证，RAGFlow 的本地向量与中文检索已在临时数据集通过。正式演示数据集与 Agent 真实 DeepSeek 调用仍待联调。前后端依赖见 [开发环境](development-toolchain.md)，工作流配置及初始化见 [知识问答模块](knowledge-workflow.md)。
+本手册从项目根目录 `G:\Agent-Demo` 使用 PowerShell 7。隔离 PostgreSQL 与 Chromium 的预约流程已验证，RAGFlow 的本地向量与中文检索已在临时数据集通过。本机日常环境已通过真实 DeepSeek、RAGFlow 与拍品 ES 联调。当前启动和发布步骤见 [TASK-032](#task-032-版本发布与在线检索)。早期阶段的机器状态按当时记录保留。前后端依赖见 [开发环境](development-toolchain.md)，工作流配置及初始化见 [知识问答模块](knowledge-workflow.md)。
 
 ## 机器与资源安排
 
@@ -162,7 +162,7 @@ Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 
 使用 frozen-lockfile 安装依赖。Vite 已代理 `/api`，对话页面通过 SSE 接收运行进度。
 
-宿主进程通过 `127.0.0.1` 的 `5433`、`8080`、`8082` 和 `3000` 端口访问本机容器。将来 API 容器化时，通过 Compose 服务名或已配置的容器网络访问各服务。
+宿主进程通过 `127.0.0.1` 的 `5433`、`8080`、`8082` 和 `3000` 端口访问本机容器。当前日常 API 与 Worker 通过 Compose 服务名和容器网络访问各服务。
 
 ## 排障与保存数据
 
@@ -179,3 +179,159 @@ Invoke-RestMethod http://127.0.0.1:3000/api/public/health
 PG/RAGFlow 日常使用根目录 `docker compose stop`；`docker compose down` 删除容器和网络但保留 data/。Langfuse 仍使用独立配置和 named volumes，不要把 `down -v` 当普通重启步骤。备份业务 PG 使用 pg_dump 的自定义格式和输出文件参数，恢复测试另建空数据库；RAGFlow 的原始演示知识文件和来源清单也随项目保留。备份、真实 `.env`、上游下载缓存及容器数据均不提交 Git。
 
 迁移 0010 增加子任务队列。升级时先让旧 worker 结束在途任务并退出，执行 `pnpm db:migrate`，再启动同一版本的 API 和 worker。两个单槽副本即可并行处理同一计划内的两个独立任务。单槽单副本仍可运行，任务会顺序领取。已有表单从原检查点恢复。
+
+## TASK-029 的升级与影子比对
+
+0011 新增工作流调用计数及知识影子表。更新依赖后运行 `pnpm build:shared`。升级时先暂停受理、结束在途工作并停止旧 Worker，再对目标业务库应用 `pnpm db:migrate`，同步更新 API 和所有 Worker。新代码可读取旧任务。已有 v2 计划时，回退需先排空或保留兼容 Worker 处理在途任务和可重试任务，旧 Worker 无法识别新增字段。
+
+`pnpm ingestion:shadow` 只比对本地私有清单和已收录快照，输出数量。需要验证写入时使用已经迁移到 0011 的空测试库，单独设置 `GARD_E2E_DATABASE_URL`，主机仅限回环地址，库名以 `gard_e2e_` 开头。执行 `pnpm ingestion:shadow --apply` 两次核对第二次新增为零。不会写 RAGFlow、切换在线版本或读取客服对话。
+
+## TASK-030 的升级和离线验证
+
+0012 为 `workflow_tasks` 增加 `skipped` 状态，并创建 `ingestion_jobs`、`ingestion_items`、`ingestion_steps`。升级顺序沿用 0011，旧进程退出后执行迁移，再一起启用同版 API 与 Worker。旧版本无法识别条件计划和跳过状态，不要混跑。Compose 中挂载的知识目录应包含原始 `guardian-2026-12-06.json`，以便核对相邻条款的版本与摘要。
+
+离线验证使用单独的 PowerShell 会话。将 `GARD_E2E_DATABASE_URL` 指向本机空测试库，库名匹配 `gard_e2e_[a-z0-9_]+`，连接串不带查询参数或片段。`pnpm db:migrate` 读取 `DATABASE_URL`，须先确认它也指向这个测试库。不要用日常库。下列命令从仓库根目录执行。
+
+```powershell
+pnpm build:shared
+pnpm db:migrate
+pnpm ingestion:queue health
+pnpm ingestion:queue enqueue
+```
+
+后续命令中的 `<jobId>` 和 `<itemId>` 使用上一步输出的 UUID。作业只能读取固定快照。默认用输入摘要去重，也可以给 `enqueue` 传入请求 UUID。同一请求重复运行会返回同一个作业。
+
+| 命令 | 检查内容 |
+| --- | --- |
+| `pnpm ingestion:queue worker <jobId>` | 逐项分段与质检，当前没有可领取项时退出。省略作业 ID 时处理所有可领取项 |
+| `pnpm ingestion:queue status <jobId>` | 查看各状态数量。原始快照有 21 项，完成后再次运行应返回 `claimed: 0` |
+| `pnpm ingestion:queue issues <jobId>` | 查看失败条目与需复核的位置。位置为原片段内从零开始的 UTF-16 偏移，末端不含在内 |
+| `pnpm ingestion:queue retry <jobId> <itemId>` | 仅将失败项重新排队，随后再次运行 Worker。待复核项不会被自动批准 |
+| `pnpm ingestion:queue cancel <jobId>` | 停止待处理和正在处理的项，保留已有结果，拒绝过期执行者写回 |
+| `pnpm lots:sample` | 只在内存中检查 5 件书画拍品的首次写入和重复导入，不需要数据库或 ES |
+
+租期由 `INGESTION_LEASE_SECONDS` 指定，取值 3～3600 秒，默认 60 秒。中断后在租约到期时重新运行 Worker 可接管。该快照命令仅做分段和质检。文件入库和发布使用下文的 `ingestion:release`。要跑 `node --test tests/integration/ingestion-queue.test.mjs`，先 `pnpm build`，为该测试另备未迁移的空库，由测试初始化表。
+
+## TASK-031 本机联调
+
+在仓库根目录用独立 PowerShell 会话运行。使用本机 Docker Desktop、现有 `gard-local` 项目和本机开发用 `.env`。需要已初始化的 RAGFlow、TEI 和 PostgreSQL。若仅 RAGFlow 容器处于退出状态，用 `docker compose start ragflow-cpu` 启动已有容器，等健康检查通过。以下脚本使用工作区构建结果，不替换正在运行的 API 和 Worker。
+
+```powershell
+pnpm build
+docker compose ps ragflow-cpu es01 tei tei-rerank postgres
+docker build --tag gard-docling:031 apps/ingestion/docling
+```
+
+以下两项使用本机真实存储，分别创建独立临时索引和数据集，正常结束或断言失败时均执行清理。先确认未在 shell 或 `.env` 中启用 `GARD_LIVE_AGENT`。镜像构建阶段需要联网，解析时容器禁网且根文件系统只读。输入由测试脚本合成，无需指定本机文件。
+
+```powershell
+$env:GARD_LIVE_LOTS='1'
+node --test tests/integration/lot-live.test.mjs
+$env:GARD_LIVE_DOCLING='1'
+node --env-file=.env --test tests/integration/docling-live.test.mjs
+```
+
+下面一组会调用真实 DeepSeek 账户并产生用量。默认关闭。测试通过 Fastify 注入消息，在 `127.0.0.1:5433` 上为每次运行新建随机命名的 `gard_e2e_live_*` 库，执行迁移、种子与检查点初始化，结束后删除。需本地开发数据库账户具备建库能力。一个问题使用现有通用条款，另一个使用临时数据集里的合成专场规则。执行完关闭该 PowerShell 会话，避免后续命令继承这些开关。
+
+```powershell
+$env:GARD_LIVE_DOCLING='1'
+$env:GARD_LIVE_AGENT='1'
+node --env-file=.env --test --test-concurrency=1 tests/integration/agent-live.test.mjs tests/integration/docling-live.test.mjs
+```
+
+强制终止进程可能中断清理。若发生异常，先核对本次创建的数据库、`gard_e2e_lots_` 索引和 `gard-e2e-docling-` 数据集的确切标识。不要按前缀批量删除。
+
+## TASK-032 版本发布与在线检索
+
+### 本机已启用环境
+
+前端由 Windows 宿主机上的 Vite 提供，后端采用同一镜像的 API 和两个 Worker。当前数据库已迁移到 0013。重启已配置好的本机环境时，从项目根目录执行以下命令。Vite 已启动时请跳过最后一行。不要同时启动另一套占用 3001 的宿主机 API。
+
+```powershell
+docker compose up -d --wait
+docker compose --profile app up -d --no-deps --no-build --pull never --scale worker=2 --wait api worker
+Invoke-RestMethod http://127.0.0.1:3001/health/ready
+pnpm --filter @gard/web dev
+```
+
+打开 [本机客服](http://127.0.0.1:5173/)，首次访问点击“开始咨询”。试问“查一下齐白石《有余图》的拍品详情”，应返回图录号 2608、专场和官网链接。查询有同名候选时，点选对应问题下的按钮，预约继续保留已填内容。按钮 30 分钟过期，超时请重问。
+
+### 初始化和回退边界
+
+- 新工作区先按前文准备 PostgreSQL、官方目录、RAGFlow 资料及清单、TEI 与模型，再构建 `pnpm build`、`docker build --tag gard-docling:031 apps/ingestion/docling` 以及匹配的应用镜像。容器构建需要网络，Docling 解析过程禁网。
+- 升级前检查排队、运行和等待输入的会话，安排无活跃作业的窗口。保留旧镜像、业务库的自定义格式完整备份和表结构，校验归档目录及数据流。先停 API，复核无新增运行后再停 Worker。使用同版本 `app-init` 执行迁移及检查点初始化。核对原有消息、运行、预约和正式拍场记录数，确认迁移完成后再引导知识和拍品。
+- 新建环境的 Compose 默认读文件清单并关闭拍品。先执行下节的 `bootstrap`，核实发布状态。配置 ES 时执行 `node infra/app/setup-lot-reader.mjs`，生成只授予 `auction_lots_read` 读取能力的服务账号及本机 `.local/lot-reader.env`。请勿提交该文件或将 ES 管理凭证传给 Worker。完成拍品发布后，在本机根 `.env` 配置 `COMPOSE_KNOWLEDGE_RELEASES=database` 和 `COMPOSE_LOT_SEARCH_ENABLED=true`，再重建应用容器。宿主机的单独开发进程不会自动继承这两个 Compose 设置。
+- 若升级失败，先核实迁移位置与已有会话的可读性。此次升级保留 `gard-agent:before-task032`。新容器未替换时可恢复镜像标签并启动旧容器，否则需切回兼容镜像与配置并重建 API 和 Worker。检查就绪接口、两个进程及实际检索。应用回退会丢失新版功能，文件清单无法反映之后的撤回记录，切回前须核对可见范围。回退镜像不会撤销 SQL 迁移。数据库恢复需单独确认恢复点及覆盖影响。
+
+### 选择目标
+
+在独立 PowerShell 会话运行。默认使用显式指定的 `GARD_E2E_DATABASE_URL`，需本机已迁移且已同步目录的 `gard_e2e_*` 测试库。仅在需要操作本机日常库时设置下列开关，勿与测试库变量共用，也不要写入 `.env`。
+
+```powershell
+$env:GARD_RELEASE_LOCAL='1'
+pnpm ingestion:release list
+```
+
+`pnpm ingestion:release bootstrap` 仅用于将既有清单映射至发布库，会逐条核对快照和 RAGFlow 实际切片。相同内容可重复执行，过期条款不会变为有效。不要将演练条款或合成金额发布到日常环境。
+
+### 文件入库
+
+把文件和清单放在 `.local/ingestion-inbox/` 下，使用同目录的普通文件名。每批 1～100 项，单个文件最多 8 MiB，支持文字层 PDF 和 DOCX。键在批次内唯一，同一来源的新版沿用同一个键。以下为 UTF-8 清单 `batch.json` 的字段示例，仅供隔离库演练。
+
+```json
+[
+  {
+    "file": "rules.pdf",
+    "key": "annual-guide",
+    "title": "演练用提货说明",
+    "url": null,
+    "scope": { "kind": "general" },
+    "effectiveAt": "2026-12-01T00:00:00Z",
+    "expiresAt": "2027-01-01T00:00:00Z"
+  }
+]
+```
+
+具体专场用 `{"kind":"session","eventId":"拍卖会ID","sessionId":"拍场ID"}`，填入实际目录标识。文件在作业结束前保持原样。以下命令按返回值替换占位符，审核后再分步发布。
+
+| 操作 | 在 `pnpm ingestion:release` 后追加 |
+| --- | --- |
+| 入队及幂等重放 | `enqueue batch.json [请求UUID]` |
+| 处理到无可领取项 | `worker [作业UUID]` |
+| 查看文件状态与质检，失败项目重试 | `status 作业UUID`、`retry 作业UUID 项目UUID` |
+| 取消未完成作业 | `cancel 作业UUID` |
+| 查看版本、审核、发布 | `show 版本ID`、`approve 版本ID`、`publish 版本ID` |
+| 撤回、清理失效资源 | `withdraw 版本ID`、`cleanup` |
+
+清理前先核对目标。撤回即时阻止新答复继续使用该版本，历史消息保留。清理只处理本流程记录的失效资源，不清除原清单对应的知识库。容器在远端创建资源后若完全未收到或保存标识，需要人工核对该次作业，切勿批量按名称删除。
+
+### 拍品与真实服务回归
+
+`pnpm lots:release stage sample` 暂存 5 件公开样本。也可将 `sample` 换成 UTF-8 CSV 或 JSON 数组路径。每批 1～1000 行，文件上限 16 MiB。CSV 必填列为 `eventId,sessionId,lotId,itemCode,artistName,title,sourceUrl`，可增 `creationYear,catalogue`。JSON 结构见 [lotRowSchema](../packages/contracts/src/lots.ts)。逐行检查结果后，以返回的 `release.id` 执行 `pnpm lots:release approve 版本ID` 和 `pnpm lots:release publish 版本ID`，可追加多个 ID。撤回用 `withdraw 版本ID`，清理用 `cleanup`。各版本单独提交，批次中途失败先核对已成功项目。
+
+关闭操作会话后，在新的 PowerShell 中运行下列隔离测试。它们访问本机真实服务，默认关闭，不使用日常发布目标。
+
+```powershell
+pnpm build
+$env:GARD_LIVE_RELEASES='1'
+$env:GARD_LIVE_LOT_RELEASES='1'
+$env:GARD_LIVE_JOINT='1'
+node --env-file=.env --test --test-concurrency=1 tests/integration/release-live.test.mjs tests/integration/lot-live.test.mjs tests/integration/joint-load.test.mjs
+```
+
+旧拍品往返测试仍需另开 `GARD_LIVE_LOTS`。真实 DeepSeek 问答和 Docling 的开关见 [TASK-031](#task-031-本机联调)。
+
+## TASK-033 秋拍增量批次
+
+本机已经发布 5 件初始样本和 30 件增量样本，无须再次导入。试问“查一下齐白石《荷塘双凫》的拍品详情”，核对图录号 2609 和“大观——中国书画珍品之夜•近现代”。[代码导读](code-tour.md)解释了各个阶段。
+
+[初始 5 件](../tests/fixtures/guardian-autumn-2026/lots.json) 继续用于 `stage sample` 和原有集成测试。[新增 30 件](../tests/fixtures/guardian-autumn-2026/painting-30.json) 是核验清单，完整入库批次需包含正文。在本机可直接核验已采集的详情，无需再访问官网。
+
+```powershell
+pnpm build:shared
+node scripts/guardian-painting-batch.mjs --offline
+```
+
+离线模式依赖本机 Git 已忽略的 `.local/task033-detail-图录号.json`，每件一份。没有本地缓存时，去掉 `--offline` 即按清单用无头浏览器访问官网公开详情。若遇 HTTP 403 或内容摘要变化，停止并核对来源。脚本只在全部核验成功后写入带时间戳的本地 JSON，不调用发布接口。
+
+如需在另一个已初始化的本机隔离库复现，在上一节选择好目标，先执行 `pnpm lots:release stage .local/guardian-painting-时间戳.json`，将路径换成实际输出。核对身份、摘要与逐项状态后，再用本批返回的版本 ID 分别执行 `approve`、`publish`。拍品的 `lotId`、图录号和发布版本 ID 各有用途，不能混用。

@@ -1,10 +1,20 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 30，更新于 2026-12-08。关联 DEC-001 至 DEC-027、TASK-028 r2。
+文档版本 35，更新于 2026-12-14。关联 DEC-001 至 DEC-030、TASK-033 r1。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 
 ## 当前实现与设计边界
+
+按 [DEC-028](decisions.md#dec-028-在线多-agent-与独立入库工作流)，TASK-029 r1 接入共享执行组件、两种模式共用的 Supervisor 规划、拍场到专场规则的绑定和知识影子比对。TASK-030 r1 将目录查询与规则核验接入两个只读子图，支持内部定位步骤和条件预约。离线端新增独立作业与条款质检，拍品读写适配器已在受控样本上验证。该阶段的迁移 0011、0012 在隔离测试库验证。
+
+按 [DEC-029](decisions.md#dec-029-联调选型与学习边界)，TASK-031 r1 在本地隔离环境联调了 Docling、RAGFlow 外部切片、拍品专用 ES 索引和两条真实模型问答。联调运行工作区构建的 Fastify 和 Worker，另建临时数据库。该次联调保留原版日常容器和知识清单。[复现方式](local-development.md#task-031-本机联调)
+
+按 [DEC-030](decisions.md#dec-030-查询澄清与预约并存)，TASK-032 r1 完成普通澄清与预约并存、按需补拍场依赖、文件入库、规则和拍品发布与撤回、在线拍品检索。本机 `gard-local` 已迁移至 0013，API 和两个 Worker 使用同一新版镜像。知识从 21 个原来源映射到版本库，启用时有效 19 个，已过期 2 个。首次发布 5 件公开样本。见[设计稿 v3.2](../MULTI_AGENT_DESIGN.md)和[本机操作](local-development.md#task-032-版本发布与在线检索)。
+
+TASK-033 r1 沿用上述架构，另从同一秋拍 5 个书画专场各采集并发布 6 件，本机现有 35 件拍品。拍品增量清单与重建脚本分开保存，图录正文仅在本机。详见[代码导读](code-tour.md)与[本轮结果](result.md)。
+
+管理后台的身份认证和人员权限划分超出本项目学习范围。真实专场规则、扫描件 OCR、全量拍品覆盖和大规模性能仍未验证。
 
 已有协作文档、环境模板、Docker 基础设施、拍卖目录、匿名会话与消息历史。TASK-008 增加知识检索、结构化模型适配器、LangGraph 只读任务工作流、PostgresSaver 检查点、持久化运行与事件、SSE、前端运行状态和引用。TASK-009 增加对话式咨询表单、显式同意与确认、幂等提交和中断恢复。TASK-010 增加 [Langfuse 追踪](observability.md) 和 [离线评估集](evaluation.md)。TASK-011 将文本续填合入聊天入口，增加混合消息的串行交接。对模型、数据库和知识检索的实际验证状态见 [实施结果](result.md)。
 
@@ -21,18 +31,40 @@ flowchart LR
   A -->|入队与读取事件| P[(业务 PostgreSQL)]
   W[独立 worker 副本] -->|领取与写入事件| P
   W --> G[LangGraph 工作流]
+  G --> RT[共享 Runtime]
+  RT --> K
+  RT --> T
+  M[知识快照与本地清单] --> I[离线比对 CLI]
+  I -. 仅显式写入 .-> S[(隔离测试库影子表)]
+  M --> Q[离线入库 CLI]
+  Q --> D[(PostgreSQL 作业与发布表)]
+  D --> IW[入库 Worker]
+  IW --> RTI[独立 Runtime 实例]
+  RTI -->|记录位置与质检结果| D
   G -->|候选评分| CE[GPU TEI cross-encoder]
   G -->|规划 回答和低置信重排| O[DeepSeek Responses API]
   G --> K[知识检索适配器]
   K --> R[Docker RAGFlow]
   R --> E[本地 GPU TEI 与 Qwen3-Embedding-0.6B]
+  R --> ES[(共享 es01)]
+  F[PDF 与 DOCX 清单] --> Q
+  IW --> DC[无网络 Docling 容器]
+  IW -->|校验外部切片| R
+  LT[离线拍品 CLI] -->|独立版本索引| ES
+  LT --> E
+  LT --> D
+  K -->|审核范围与版本| D
+  G --> LC[拍品工具]
+  LC -->|只读别名| ES
+  LC --> E
+  LC -->|当前版本| D
   G --> T[拍场查询和表单工具]
   T --> P
   G -->|PostgresSaver| P
   A -->|脱敏追踪（可选）| L[Docker Langfuse]
 ```
 
-前端和 API 在 Windows 宿主机热更新，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，两者使用独立网络及数据库。PG/RAGFlow 镜像按本机下载摘要固定，运行数据和向量模型缓存绑定到 `G:/Agent-Demo/data` 并被 Git 忽略（DEC-006）。RAGFlow 的基础依赖及 TEI 仅在内部网络开放。Langfuse 使用独立 Compose 项目。应用容器使用同一镜像的两个入口，Compose 的 app profile 支持多个 worker。开发模式也使用两个独立进程。
+前端在 Windows 宿主机运行 Vite，日常 API 和两个 Worker 使用 Compose 的 app profile，Docker Desktop 使用 WSL2 Linux containers。根 Compose 项目 gard-local 组合业务 PostgreSQL 19.0 和 RAGFlow v1.0.0，两者使用独立网络及数据库。PG/RAGFlow 镜像按本机下载摘要固定，运行数据和向量模型缓存绑定到 `G:/Agent-Demo/data` 并被 Git 忽略（DEC-006）。RAGFlow 的基础依赖及 TEI 仅在内部网络开放。Langfuse 使用独立 Compose 项目。应用容器使用同一镜像的两个入口，Compose 的 app profile 支持多个 worker。开发模式也使用两个独立进程。
 
 | 服务 | 宿主地址 | 职责 |
 | --- | --- | --- |
@@ -58,7 +90,9 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 
 ## 代码模块
 
-| 目录 | 计划职责 |
+pnpm 工作区同时包含 `apps/*` 和 `packages/*`。应用按启动入口划分，可复用的接口与运行组件放入共享包。
+
+| 目录 | 职责 |
 | --- | --- |
 | `apps/web/src/` | 会话页、SSE 客户端、引用与表单组件 |
 | `apps/api/src/routes/` | 会话、消息、事件、恢复及健康接口 |
@@ -66,13 +100,24 @@ RAGFlow 内置 DeepDoc 使用 CPU 运行 OCR、版面分析与表格识别。RAG
 | `apps/api/src/tools/` | 知识检索、拍场查询、咨询提交 |
 | `apps/api/src/adapters/` | DeepSeek、RAGFlow、Langfuse、业务接口 |
 | `apps/api/src/db/` 和 `drizzle/` | 业务 schema、仓储、迁移与种子 |
-| `packages/contracts/` | API、SSE、工具与状态共享 schema |
+| `packages/contracts/` | API、SSE、工具、知识清单、范围与拍品版本共享 schema |
+| `packages/agent-runtime/` | 模型与工具接口、角色授权、校验、取消、预算预留和有限决策循环 |
+| `apps/ingestion/` | 快照比对、文件作业队列、Docling 容器、RAGFlow 外部切片、批量拍品、版本发布、撤回与对账 |
 | `knowledge/`、`evals/` | 演示文档、来源清单、固定问题及结果 |
 | `infra/`、`scripts/` | 配置、上游版本及准备脚本 |
 
-未创建的目录在对应实施阶段建立，目录规划不表示代码已经存在。
-
 ## Agent 工作流
+
+沿用 `agent-v2` 图与 `workflow_tasks` 队列。模型提出有向无环计划，程序为每行写 `schemaVersion: 2`，根据规则项的拍场直接前驱编译 `sessionScopes → scope`。无版本任务和旧检查点保留兼容路径。两个只读子图按任务执行，关闭嵌套检查点，技术失败沿用任务重试。公开消息和 SSE 继续使用原有答复与来源格式。明确的作品详情、具名专场条款和专场列表加代领材料可先使用短路径抽取筛选条件，校验不匹配则回到通用规划。
+
+- `auction` 根据意图查拍卖会、查专场或读详情。先确定拍卖会时，后续列表保留该 ID 和原筛选约束。详情必须唯一定位，核对场次与父级，多个候选会提示用户明确场次。拍品分支支持文字检索、详情、推荐和相似作品，核对所属专场后返回官网图录链接。
+- `knowledge` 按直接前驱顺序去重，逐场验证拍卖会与拍场 ID，最多覆盖 5 场。先做首轮检索，余额允许且剩余时间超过 4 秒时，按缺口最多再取两次相邻段落或补检。总工具调用仍限 5 次。按来源类型核对本地须知快照，或读取发布时记录的相邻切片并比对摘要。保留逐场引用，标明截断和冲突，结果写入前再次校验前驱范围。
+- 标准模式中，用户明确要求缺少证据时再预约，服务端才能为末端预约生成 `runWhen`。依赖规则任务成功返回 `insufficient_evidence` 且范围未截断才创建草稿。无匹配、歧义、部分覆盖和已答都跳过。技术失败标记受阻，可随前驱重试。唯一且一致的详情可预填，仍需用户同意联系并确认。只读模式不能创建草稿。
+- 规则任务缺少拍场范围时可发出 `NeedsSessionScope`。调度器在父运行锁内校验当前租约、依赖、上限和期限，复用匹配任务或插入内部定位步骤。通用跨领域动态派单仍为设计目标。
+- `GET/POST /api/conversations/:id/clarifications` 读取或选择原答复下的拍卖会、拍场和拍品候选。30 分钟有效，校验访客、会话、运行、任务、版本和随机候选 ID。刷新可恢复，选择后仅重算相关查询及必要的只读后继，旧租约失效。预约草稿和确认独立保留。单说“第二个”会提示点选。
+- 内部定位步骤、未触发的预约不占答复位置。已有可见答案按 DEC-027 保持首次发布顺序。
+
+共享组件按角色检查工具、入参与输出。生产 Worker 在规划及只读任务调用前用父运行锁验证相应租约、期限并扣减计数。本阶段同一 run 的受管模型请求上限 16 次，受管工具调用上限 24 次，单任务执行最多 5 次工具调用。模型重试另计，手动重试不清零。保留原领取次数限制。FAQ、独立知识短路径、表单字段抽取和 TEI 没有纳入新计数。
 
 输入鉴权之后，审核 FAQ 可直接返回明确答案。少数独立的图录导航与定义问题可走知识短路径。聊天中的拍场查询和推荐均由 DeepSeek 提取结构化参数，再执行预定义 SQL（DEC-022）。其余输入使用结构化拆解、依赖 DAG 校验、工具调用或表单追问，然后汇总回答与引用。
 
@@ -94,14 +139,18 @@ agent-v2 是唯一执行图。服务端在创建 run 的事务中记录 executio
 | `conversations`（已定义） | `id`、`visitor_id`归属、标题、时间、消息数量、下一消息序号；同访客client_conversation_id唯一 |
 | `messages`（已定义） | 会话、角色、内容、序号、run_id、sources、output_key；同会话client_message_id及sequence唯一，每run/output_key的assistant消息唯一 |
 | `workflow_runs`（已定义） | 归属会话、原消息、输入和历史快照、状态、图版本、答复截止时间、租约令牌和期限、重试次数、错误和恢复信息 |
-| `workflow_tasks` | run_id、task_id 唯一，display_order 在同 run 内唯一。保存计划、状态、结果、发布标记、任务租约、截止时间与检查点标识 |
+| `workflow_tasks` | run_id、task_id 唯一，display_order 在同 run 内唯一。保存计划、状态、结果、发布标记、任务租约、截止时间与检查点标识。0012 增加条件未满足时的 `skipped` 状态，0013 持久化候选和选择版本 |
+| `knowledge_sources`、`knowledge_versions`、`knowledge_index_refs` | 稳定来源键、摘要与范围、索引映射。0011 约束版本只能为 shadow，生效指针只能为空 |
+| `ingestion_jobs`、`ingestion_items`、`ingestion_steps` | 0012 新增请求键与输入摘要、逐来源状态与租约、按尝试次数保存的分段和质检步骤。文件命令支持隔离库或显式选择的日常库 |
+| `ingestion_files` | 文件元数据、请求对应的内容摘要和解析暂存信息，队列按文件领取 |
+| `release_versions`、`release_heads` | 来源修订号、版本摘要、范围、有效期、审核与发布状态、当前指针。发布和撤回受事务与版本检查保护 |
 | `run_events`、`conversation_event_cursors` | 每个事件保留 run 内序号，并在提交事务中分配会话序号。两个维度分别有唯一索引 |
 | `form_drafts`（已定义） | 归属、结构化字段、版本、确认版本、状态；缺项根据字段计算 |
 | `consultations`（已定义） | `draft_id` 唯一、字段快照、回执、提交时间 |
 | `idempotency_requests`（已定义） | 访客/run/操作/requestId唯一、请求摘要、完整结果 |
 | `auction_events`（已定义） | 拍卖会、城市、场馆、地址、可选预展时间、拍卖起止时间、来源说明 |
 | `auctions`（已定义） | 拍场、event_id 外键、目录类别、多值细分题材、可选厅名、起止时间、可选拍品数；状态按查询时间计算 |
-| `knowledge_sources`（规划） | 当前以knowledge/sources.local.json承载同类来源映射，含dataset/document ID、URL、标题、版本、有效期和审核状态；数据库管理阶段再迁移 |
+| 知识清单（文件） | `knowledge/sources.local.json` 用于引导映射和独立文件模式。数据库模式只认当前版本，查不到时不会退回旧清单 |
 
 时间存 UTC、显示 Asia/Shanghai；“下周”先转换成明确日期范围，不足则追问。
 
@@ -135,6 +184,8 @@ agent-v2 是唯一执行图。服务端在创建 run 的事务中记录 executio
 | `GET /api/conversations/:id/messages` | 分页读取自己的历史 |
 | `POST /api/conversations/:id/messages` | 保存消息与运行返回202/runId；幂等重试返回200，同会话已有活动运行则409；旧存档不自动补跑 |
 | `GET /api/conversations/:id/runs` | 一致快照包含最近 20 个运行、会话游标和可恢复的当前尝试预览 |
+| `GET /api/conversations/:id/clarifications` | 获取仍有效且归属于当前访客的候选 |
+| `POST /api/conversations/:id/clarifications` | 提交 runId、taskId、version 和 choiceId，返回 202 和原 runId |
 | `GET /api/conversations/:id/events` | 聊天页会话流，使用会话内游标和 runId 分发 |
 | `GET /api/runs/:id/events` | 兼容旧客户端的运行流，仍使用 run 内游标 |
 | `GET /api/runs/:id` | 状态、固定错误文案、最后事件序号、interruptId和formDraftId |
@@ -150,6 +201,18 @@ Vite 代理 `/api`，cookie/SSE 同源。cookie 由服务端签发，HttpOnly、
 当前事件含id、runId、seq、type、message、taskId、时间，类型包含run.started、plan.ready、task.started/completed、answer.delta、source、form.updated、run.waiting_input及completed/failed/cancelled。答案验证完成后，助手消息和answer.delta/source/终态事件一次事务保存；answer.delta不是逐token流。前端按会话游标去重，从同一连接读取表单与后续问答的事件，通过 runId 分发。API 每进程共享一个 PostgreSQL LISTEN 连接，通知后按已提交的顺序读事件。约 15 秒心跳只写网络。无活动 run 两分钟关闭连接，下次发送或操作表单时恢复；长时间填写的草稿仍在服务端（DEC-023）。
 
 ## RAGFlow 检索与重排
+
+日常在线配置 `KNOWLEDGE_RELEASES=database`，按 `release_heads` 和 `release_versions` 读取审核通过且生效的版本。检索工具校验来源和摘要。新交付及累计预览在事务内再核对证据，撤回后不能作为新答复依据，已交付的历史记录保留。有范围的查询只接受拍卖会和拍场 ID 同时匹配的 session 来源。通用问题可使用 general、unknown 或未标范围的历史资料。先按审核状态、有效期、数据集和范围计算文档白名单，空集直接返回。请求携带 `document_ids` 和 `dataset_ids`，响应再核验。每个规则任务按前驱顺序去重，最多核对 5 个专场，超出范围说明未核对项。旧资料无法证明具体专场金额。
+
+离线运行 `pnpm ingestion:shadow` 默认只读。来源键基于固定快照的类型、网址和标题，版本摘要绑定内容、策略、模型和适用元数据。仅允许显式写入本机独立测试库，事务内核对映射后提交。该影子命令不操作在线版本。
+
+`pnpm ingestion:queue` 在独立进程内处理 2026-12-06 文本快照。每个来源独立领取，按数据库时间校验租约，成功的分段可按摘要复用。步骤只记录位置、摘要及质量问题，异常项标记待复核。命令执行到无可领取项后退出。离线执行组件只注册分段和质检工具，不读取对话。
+
+[文件 Worker](../apps/ingestion/src/file-worker.ts) 重新核验收件目录文件摘要，通过[禁网 Docling 容器](../apps/ingestion/docling/parse.py)提取 PDF 文字层、DOCX 段落和表格，保留页号或节点。质检通过后写入独立 RAGFlow 候选数据集，读回检查切片、位置和摘要。审批与发布分开。撤回先取消生效指针，清理命令只处理本流程拥有的失效资源，原清单对应的数据集保留。
+
+[拍品命令](../apps/ingestion/src/lot-cli.ts) 按拍卖会、拍场、拍品 ID 和图录号核验归属与冲突，按内容和向量配置生成版本。复用 RAGFlow 的 es01 和 TEI。离线写入独立索引 `auction_lots_stage_v1`，Worker 通过 `auction_lots_read` 只读别名检索，前后核对当前生效版本。线上最多读取 5000 个生效引用，每次展示最多 5 件。测试使用独立库、别名和索引。
+
+对按原句引用的规则，只有在候选片段至少两条且剩余时间不少于 4 秒时，才请求模型整理原句，最多等 3.5 秒。时间不足时沿用提取式回答，保留证据缺口检查和子图的来源复核。交互总时限不变。
 
 保证金、退款和佣金的多来源证据由模型选择原句并区分互补条款与不同适用范围，程序按审核来源组织、引用。条件不确定时分来源列示并澄清；模型超时或选择无效时尽量保留可核对原文（DEC-021）。一般性解释继续进入生成路径。详见[条款回答](knowledge-workflow.md)。
 
