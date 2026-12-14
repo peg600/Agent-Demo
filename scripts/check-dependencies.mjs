@@ -3,6 +3,11 @@ import { pathToFileURL } from 'node:url';
 
 const workspaces = [
   {
+    manifest: new URL('../packages/agent-runtime/package.json', import.meta.url),
+    packages: ['zod'],
+  },
+  { manifest: new URL('../apps/ingestion/package.json', import.meta.url), packages: ['zod', 'pg'] },
+  {
     manifest: new URL('../apps/api/package.json', import.meta.url),
     packages: [
       'fastify',

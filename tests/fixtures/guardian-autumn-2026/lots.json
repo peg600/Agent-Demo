@@ -1,0 +1,54 @@
+{
+  "checkedOn": "2026-12-14",
+  "eventId": "gd-2026-cn006",
+  "source": "https://www.cguardian.com/auctions/auction-result",
+  "lots": [
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060272",
+      "itemCode": 2608,
+      "artistName": "齐白石",
+      "title": "有余图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2608",
+      "evidence": {
+        "dedicatee": "上款“定国同志”即孙定国",
+        "provenance": "本幅直接征集自孙定国先生家属",
+        "fish": "绘游鱼四尾",
+        "negation": "不画一笔水",
+        "age": "九十五岁"
+      }
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126060565",
+      "itemCode": 2694,
+      "artistName": "何绍基",
+      "title": "行书十一言长联",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2694"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126060841",
+      "itemCode": 3316,
+      "artistName": "陈半丁",
+      "title": "秋山独步图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3316"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126060713",
+      "itemCode": 3751,
+      "artistName": "陈介祺、吴大澂",
+      "title": "致徐会沣书札",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3751"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126062432",
+      "itemCode": 4151,
+      "artistName": "朱新建",
+      "title": "富贵闲人图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4151"
+    }
+  ]
+}
