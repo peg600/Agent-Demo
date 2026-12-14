@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { isSimpleKnowledgeQuestion, matchReviewedFaq } from './reviewed-faq.js';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as releases from '../adapters/knowledge-releases.js';
+import {
+  createReviewedFaqLookup,
+  isSimpleKnowledgeQuestion,
+  matchReviewedFaq,
+} from './reviewed-faq.js';
 
 const now = new Date('2026-12-06T12:00:00Z');
 const entry = {
@@ -45,6 +53,49 @@ describe('reviewed FAQ and independent question scope', () => {
     }
   });
 
+  it('rechecks the published source and audience on FAQ replay and cannot fall back on a database failure', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'gard-faq-'));
+    const file = join(folder, 'faq.json');
+    const active = {
+      ...entry,
+      effectiveAt: '2020-01-01T00:00:00Z',
+      expiresAt: '2100-01-01T00:00:00Z',
+    };
+    const doc = {
+      documentId: entry.source.documentId,
+      datasetId: 'd',
+      title: entry.source.title,
+      version: entry.source.version,
+      url: entry.source.url,
+      approved: true,
+      effectiveAt: active.effectiveAt,
+      expiresAt: active.expiresAt,
+    };
+    const db = vi.spyOn(releases, 'publishedDocuments');
+    try {
+      await writeFile(file, JSON.stringify({ entries: [active] }));
+      const find = createReviewedFaqLookup({
+        KNOWLEDGE_FAQ_PATH: file,
+        KNOWLEDGE_RELEASES: 'database',
+      });
+      const ask = () => find(entry.questions[0]!, new AbortController().signal);
+      db.mockResolvedValueOnce({ sources: [doc] })
+        .mockResolvedValueOnce({ sources: [] })
+        .mockResolvedValueOnce({ sources: [{ ...doc, version: 'other' }] })
+        .mockResolvedValueOnce({ sources: [{ ...doc, scope: { kind: 'general', role: 'buyer' } }] })
+        .mockRejectedValueOnce(new Error('Database offline'));
+      await expect(ask()).resolves.toMatchObject({ answer: entry.answer });
+      await expect(ask()).resolves.toBeNull();
+      await expect(ask()).resolves.toBeNull();
+      await expect(ask()).resolves.toBeNull();
+      await expect(ask()).rejects.toThrow('Database offline');
+      expect(db).toHaveBeenCalledTimes(5);
+    } finally {
+      db.mockRestore();
+      await unlink(file);
+      await rmdir(folder);
+    }
+  });
   it('recognizes only self-contained, low-risk navigation and definition phrases', () => {
     expect(isSimpleKnowledgeQuestion('请问在哪里查看拍卖图录？')).toBe(true);
     expect(isSimpleKnowledgeQuestion('拍卖预展是什么意思？')).toBe(true);

@@ -9,7 +9,10 @@ import { createWorkflowWorker } from '../agent/worker.js';
 import { registerConversationRoutes } from '../routes/conversations.js';
 import { notFound, type ConversationRepository } from '../repositories/conversation-repository.js';
 import { createStructuredModel } from './deepseek.js';
-import { flushTracing, shutdownTracing, traceRun } from './tracing.js';
+import { answerFastKnowledge } from '../tools/knowledge.js';
+import { meteredTool, onlineRuntime, supervisorModel } from '../agent/online-runtime.js';
+import { defineTool } from '@gard/agent-runtime';
+import { flushTracing, shutdownTracing, traceRun, runTraceId } from './tracing.js';
 
 const exporter = new InMemorySpanExporter();
 let processorOptions: LangfuseSpanProcessorParams | undefined;
@@ -173,6 +176,145 @@ describe('Langfuse exporter payload', () => {
     }
   });
 
+  it('links task attempts across leases and attributes retries, tool counts and token usage to the correct root', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ error: { message: marker } }, { status: 503 }))
+        .mockResolvedValueOnce(response(JSON.stringify({ answer: 'ok' }))),
+    );
+    const model = createStructuredModel({
+      DEEPSEEK_API_KEY: 'test-model-key-only',
+      DEEPSEEK_BASE_URL: 'http://127.0.0.1:3102',
+    });
+    const signal = new AbortController().signal;
+    const reserve = vi.fn(async () => true);
+    const owner = { kind: 'chat' as const, runId: root.runId, taskId: 'B' };
+    const task = { ...root, taskId: 'B', parentTaskIds: ['A', marker], role: 'policy', attempt: 2 };
+    await traceRun('agent.run', root, async () => {});
+    await traceRun('agent.task', task, async () => {
+      const tool = defineTool({
+        name: 'get_policy_context',
+        roles: ['policy'],
+        inputSchema: z.string(),
+        outputSchema: z.number(),
+        execute: async () => 0,
+      });
+      const runtime = onlineRuntime(
+        'policy',
+        { signal, runtime: { owner, reserve } },
+        owner,
+        z.unknown(),
+        [tool],
+      );
+      await runtime.call('get_policy_context', marker);
+      return runtime
+        .wrapModel(model)
+        .generate('example', z.object({ answer: z.string() }), marker, {}, signal);
+    });
+    await flushTracing();
+    const spans = exporter.getFinishedSpans();
+    expect(new Set(spans.map((s) => s.spanContext().traceId))).toEqual(
+      new Set([runTraceId(root.sessionId, root.runId)]),
+    );
+    const parent = spans.find((s) => s.name === 'agent.task')!;
+    const metadata = JSON.stringify(parent.attributes);
+    expect(metadata).toContain('parentTaskIds');
+    expect(metadata).toContain('policy');
+    for (const [field, value] of Object.entries({
+      toolCalls: 1,
+      modelCalls: 2,
+      retries: 1,
+      errors: 1,
+      inputTokens: 5,
+      outputTokens: 3,
+      totalTokens: 8,
+    })) {
+      const key = Object.keys(parent.attributes).find((k) => k.endsWith('.' + field));
+      expect(key, metadata).toBeDefined();
+      expect(String(parent.attributes[key!])).toBe(String(value));
+    }
+    expect(spans.filter((s) => s.name === 'runtime.policy.example')).toHaveLength(2);
+    expect(JSON.stringify(spans.map((s) => s.attributes))).not.toContain(marker);
+    expect(reserve.mock.calls).toEqual([['tool'], ['model'], ['model']]);
+  });
+  it('reserves fast retrieval, reranking and generation independently under the parent lease', async () => {
+    const signal = new AbortController().signal;
+    const reserve = vi.fn(async () => true);
+    const options = {
+      signal,
+      runtime: { owner: { kind: 'planning' as const, runId: root.runId }, reserve },
+    };
+    const model = supervisorModel(
+      {
+        async generate(_name, schema) {
+          return schema.parse({ answer: '预展是供查看拍品的活动。', citationIds: ['1'] });
+        },
+      },
+      options,
+    );
+    const retriever = {
+      retrieve: vi.fn(async () => [
+        {
+          id: '1',
+          documentId: '1',
+          url: null,
+          title: '预展',
+          version: '1',
+          text: '预展是供查看拍品的活动。',
+          excerpt: '预展是供查看拍品的活动。',
+          score: 1,
+        },
+      ]),
+    };
+    const reranker = { rank: vi.fn(async () => [{ index: 0, score: 1 }]) };
+    const answer = await answerFastKnowledge('什么是拍卖预展？', model, retriever, signal, {
+      runtimeOptions: options,
+      reranker,
+    });
+    expect(answer.sources).toHaveLength(1);
+    expect(reserve.mock.calls).toEqual([['tool'], ['tool'], ['model']]);
+    reserve.mockResolvedValueOnce(false);
+    await expect(
+      answerFastKnowledge('什么是拍卖预展？', model, retriever, signal, {
+        runtimeOptions: options,
+        reranker,
+      }),
+    ).resolves.toMatchObject({ feedback: 'feedback' });
+    expect(retriever.retrieve).toHaveBeenCalledOnce();
+    expect(reranker.rank).toHaveBeenCalledOnce();
+  });
+  it('does not start a delayed host tool or an unreserved form model after cancellation or budget denial', async () => {
+    const controller = new AbortController();
+    const options = {
+      signal: controller.signal,
+      runtime: {
+        owner: { kind: 'planning' as const, runId: root.runId },
+        reserve: vi.fn(async () => false),
+      },
+    };
+    const generate = vi.fn();
+    await expect(
+      supervisorModel({ generate }, options).generate(
+        'consultation_fields',
+        z.unknown(),
+        '',
+        {},
+        options.signal,
+      ),
+    ).rejects.toMatchObject({ code: 'TOOL_BUDGET' });
+    expect(generate).not.toHaveBeenCalled();
+    const run = vi.fn(async () => true);
+    options.runtime.reserve.mockImplementationOnce(async () => {
+      controller.abort();
+      return true;
+    });
+    await expect(meteredTool(options, 'reviewed_faq', options.signal, run)).rejects.toMatchObject({
+      code: 'RUN_CANCELLED',
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
   it.each(['invalid JSON', JSON.stringify({ wrong: marker })])(
     'records exactly one failed generation when output cannot be parsed or validated',
     async (content) => {

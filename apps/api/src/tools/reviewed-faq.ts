@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { answerSourceSchema, type AnswerSource } from '@gard/contracts';
 import { checkAbort } from '../agent/errors.js';
 import { recordOperation } from '../adapters/tracing.js';
+import { appliesTo } from '../adapters/ragflow.js';
+import { policyAudience } from './knowledge.js';
 import {
   fromDatabase,
   matchesRelease,
@@ -111,7 +113,7 @@ export function createReviewedFaqLookup(env: NodeJS.ProcessEnv = process.env): R
         !sources.some(
           (s) =>
             matchesRelease(match.source, s) &&
-            (!s.scope || s.scope.kind === 'unknown' || s.scope.kind === 'general'),
+            appliesTo(s.scope, undefined, policyAudience(question)),
         )
       )
         return null;

@@ -1,5 +1,5 @@
-import { lotSummarySchema } from './lot-schemas.js';
-import { answerSourceSchema, auctionIdSchema, lotRefSchema } from '@gard/contracts';
+import { lotSummarySchema, type LotSummary } from './lot-schemas.js';
+import { answerSourceSchema, auctionIdSchema, lotIdSchema, lotRefSchema } from '@gard/contracts';
 import { z } from 'zod';
 import { AgentError } from './errors.js';
 
@@ -98,6 +98,18 @@ export const policyDataSchema = z.strictObject({
     .array(
       z.strictObject({
         scope: sessionRefSchema,
+        lotIds: z.array(lotIdSchema).max(5).optional(),
+        missingLotIds: z.array(lotIdSchema).min(1).max(5).optional(),
+        lotSources: z
+          .array(
+            z.strictObject({
+              lotId: lotIdSchema,
+              eligibilityChannel: z.enum(['online', 'phone']).optional(),
+              sourceIds: z.array(z.string().min(1).max(200)).max(10),
+            }),
+          )
+          .max(5)
+          .optional(),
         sourceIds: z.array(z.string().min(1).max(200)).max(10),
       }),
     )
@@ -142,7 +154,17 @@ export const domainAnswerSchema = publicAnswerSchema
       ids.size !== sources.length ||
       (data.selection === 'truncated' && !data.coverage.length) ||
       new Set(data.coverage.map((c) => c.scope.sessionId)).size !== data.coverage.length ||
-      data.coverage.some((c) => c.sourceIds.some((id) => !ids.has(id))) ||
+      data.coverage.some(
+        (c) =>
+          c.sourceIds.some((id) => !ids.has(id)) ||
+          c.missingLotIds?.some((id) => !c.lotIds?.includes(id)) ||
+          new Set(c.missingLotIds).size !== (c.missingLotIds?.length ?? 0) ||
+          new Set(c.lotSources?.map((v) => v.lotId)).size !== (c.lotSources?.length ?? 0) ||
+          c.lotSources?.some(
+            (v) =>
+              !c.lotIds?.includes(v.lotId) || v.sourceIds.some((id) => !c.sourceIds.includes(id)),
+          ),
+      ) ||
       outcome !== policyOutcome(data, sources.length)
     )
       invalid();
@@ -172,7 +194,7 @@ export function policyOutcome(data: PolicyData, sourceCount: number) {
   if (!sourceCount) return 'insufficient_evidence';
   return data.conflict ||
     data.selection === 'truncated' ||
-    data.coverage.some((c) => !c.sourceIds.length)
+    data.coverage.some((c) => !c.sourceIds.length || c.missingLotIds?.length)
     ? 'partial'
     : 'answered';
 }
@@ -202,6 +224,7 @@ function sessionProjection(value: unknown, fromTask: string): SessionProjection 
 type Binding = z.infer<typeof sessionBindingSchema>;
 export function projectSessionScopes(bindings: Binding[], resultFor: (id: string) => unknown) {
   const unique = new Map<string, SessionRef>();
+  const lots = new Map<string, LotSummary>();
   let truncated = false;
   let ambiguous = false;
   for (const { fromTask } of bindings) {
@@ -213,8 +236,14 @@ export function projectSessionScopes(bindings: Binding[], resultFor: (id: string
     if (list.total !== null && list.total > (list.lots?.length ?? list.sessions.length))
       truncated = true;
     for (const session of list.sessions) unique.set(session.sessionId, session);
+    for (const lot of list.lots ?? []) {
+      const prior = lots.get(lot.lotId);
+      if (prior && (prior.recordVersion !== lot.recordVersion || prior.sessionId !== lot.sessionId))
+        throw new AgentError('INVALID_PLAN', '依赖拍品版本或归属冲突。');
+      lots.set(lot.lotId, lot);
+    }
   }
-  return { ambiguous, sessions: [...unique.values()], truncated };
+  return { ambiguous, sessions: [...unique.values()], lots: [...lots.values()], truncated };
 }
 
 export function matchesPolicyScopes(
@@ -224,14 +253,23 @@ export function matchesPolicyScopes(
 ) {
   const { coverage, selection } = data;
   if (!bindings.length) return !selection && !coverage.length;
-  const { ambiguous, sessions, truncated } = projectSessionScopes(bindings, resultFor);
+  const { ambiguous, sessions, lots, truncated } = projectSessionScopes(bindings, resultFor);
   if (ambiguous) return selection === 'ambiguous';
   if (!sessions.length) return selection === 'no_match';
   // A budget or answer-length cut may only remove a suffix, and must be explicit.
   if (truncated || coverage.length < sessions.length) {
     if (selection !== 'truncated') return false;
   } else if (selection) return false;
-  return coverage.every(({ scope }, index) => {
+  return coverage.every(({ scope, lotIds }, index) => {
+    if (lotIds) {
+      const available = lots.filter((l) => l.sessionId === scope.sessionId).map((l) => l.lotId);
+      if (
+        available.length !== lotIds.length ||
+        new Set(lotIds).size !== available.length ||
+        lotIds.some((id) => !available.includes(id))
+      )
+        return false;
+    }
     const expected = sessions[index];
     return (
       expected &&

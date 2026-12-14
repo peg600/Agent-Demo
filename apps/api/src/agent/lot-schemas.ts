@@ -12,6 +12,15 @@ export const lotRequestSchema = z.strictObject({
   creationYear: fields.creationYear.nullish(),
   text: fields.text.nullish().describe('必须出现的图录关键词，不重复作品名和作者'),
   semanticText: fields.semanticText.nullish().describe('仅推荐或列表使用的题材偏好'),
+  similarArtistName: fields.artistName
+    .nullish()
+    .describe('仅在用户明确限制相似作品的作者时填写，参考作品本人的署名不作为结果条件'),
+  similarityText: fields.similarityText
+    .nullish()
+    .describe('只用于相似作品的比较维度，如写意风格，不能代替参考作品'),
+  excludeItemCodes: fields.excludeItemCodes
+    .nullish()
+    .describe('用户明确要求排除的图录号，不能填拍品主键'),
   limit: z.int().min(1).max(5).nullish(),
 });
 

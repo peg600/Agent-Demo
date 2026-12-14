@@ -11,6 +11,7 @@ import {
   type FormRepository,
   type WorkflowRepository,
 } from './ports.js';
+import { NeedsDependency, sessionRequest } from './synthesis.js';
 import { AgentError } from './errors.js';
 import { flushTracing, traceEvent, traceRun } from '../adapters/tracing.js';
 
@@ -130,7 +131,12 @@ export function createWorkflowWorker(
           graphVersion: 'agent-v2',
           executionMode,
           resumed: Boolean(run.resume),
-          ...(task && { taskExecutionId: task.checkpointId }),
+          ...(task && {
+            taskExecutionId: task.checkpointId,
+            taskId: task.task.taskId,
+            parentTaskIds: task.dependencies.map((d) => d.taskId),
+            role: task.task.type === 'knowledge' ? 'policy' : task.task.type,
+          }),
         },
         async () => {
           const remaining =
@@ -180,6 +186,7 @@ export function createWorkflowWorker(
             conversationId: run.conversationId,
             input: run.input,
             history: run.history,
+            ...(run.reference && { reference: run.reference }),
             graphVersion: 'agent-v2' as const,
             executionMode,
             ...(run.checkpointId ? { checkpointId: run.checkpointId } : {}),
@@ -224,10 +231,44 @@ export function createWorkflowWorker(
             try {
               answer = await engine.executeTask(task.task, task.dependencies, execution);
             } catch (error) {
-              if (!(error instanceof NeedsSessionScope) || !repository.requestScope) throw error;
+              const request =
+                error instanceof NeedsSessionScope
+                  ? sessionRequest
+                  : error instanceof NeedsDependency
+                    ? error.request
+                    : undefined;
+              if (
+                !request ||
+                (!repository.requestDependency &&
+                  !(repository.requestScope && error instanceof NeedsSessionScope))
+              )
+                throw error;
               abort.signal.throwIfAborted();
               publishing = true;
-              await repository.requestScope(run.runId, task.task.taskId, run.leaseToken, now());
+              const accepted = repository.requestDependency
+                ? await repository.requestDependency(
+                    run.runId,
+                    task.task.taskId,
+                    run.leaseToken,
+                    request,
+                    now(),
+                  )
+                : await repository.requestScope!(
+                    run.runId,
+                    task.task.taskId,
+                    run.leaseToken,
+                    now(),
+                  );
+              // Rejection may mean a stale lease or a forbidden edge. This
+              // second fenced write is a no-op if ownership already changed.
+              if (!accepted)
+                await repository.failTask!(
+                  run.runId,
+                  task.task.taskId,
+                  run.leaseToken,
+                  false,
+                  now(),
+                );
               wake();
               return;
             }

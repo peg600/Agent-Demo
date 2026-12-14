@@ -23,7 +23,7 @@ import { recordOperation } from '../adapters/tracing.js';
 import { formValidationMessages } from '../repositories/form-validation.js';
 import { formTaskSchema, planFormTasks, type FormTask } from './form-planner.js';
 import { planTasks, conditionMet, consultationPermitted, type PlanOrder } from './planner.js';
-import { onlineRuntime, runtimeFailure } from './online-runtime.js';
+import { supervisorModel, onlineRuntime, runtimeFailure } from './online-runtime.js';
 import { executeReadTask, taskDependencies } from './read-task.js';
 import { extractFormFields } from '../tools/form-fields.js';
 
@@ -218,7 +218,7 @@ export async function executeAgentGraph(
       let fields: ConsultationPatch = {};
       try {
         fields = await extractFormFields(
-          deps.model,
+          supervisorModel(deps.model, options),
           state.input.input,
           {
             task: task.question,
@@ -322,7 +322,7 @@ export async function executeAgentGraph(
       if (resume.text) {
         try {
           candidate = await extractFormFields(
-            deps.model,
+            supervisorModel(deps.model, options),
             resume.text,
             { missing: state.draft?.missing },
             signal,

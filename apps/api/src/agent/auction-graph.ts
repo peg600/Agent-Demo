@@ -151,8 +151,9 @@ export async function executeAuction(
   const graph = new StateGraph(state)
     .addNode('events', async () => {
       const q = args.eventQuery ?? args.q;
+      const number = eventOnly ? (args.page ?? 1) : 1;
       const page = await runtime.call('search_events', {
-        page: 1,
+        page: number,
         pageSize: 5,
         ...(q && { q }),
         ...(args.city && { city: args.city }),
@@ -160,7 +161,7 @@ export async function executeAuction(
       });
       const list = eventListSchema.parse({
         kind: 'event_list',
-        total: page.total,
+        total: page.data.length ? page.total : 0,
         events: page.data.map(({ id, title, city, startsAt, endsAt, sessionCount, sourceUrl }) => ({
           eventId: id,
           title,
@@ -170,7 +171,7 @@ export async function executeAuction(
           sessionCount,
           sourceUrl,
         })),
-        ...(!eventOnly && page.total > 1 && { ambiguous: true }),
+        ...(!eventOnly && page.data.length && page.total > 1 && { ambiguous: true }),
       });
       if (!eventOnly && task.selectedEvent) {
         if (!list.events.some((e) => e.eventId === task.selectedEvent))
@@ -184,9 +185,11 @@ export async function executeAuction(
       );
       const title = page.isDemo ? '本地演示拍卖会' : '中国嘉德收录拍卖会';
       const text = !list.total
-        ? '目录中没有符合条件的拍卖会，请核对城市或名称。'
+        ? page.total
+          ? `共 ${page.total} 场，第 ${number} 页没有结果。请指定第 1 至 ${Math.ceil(page.total / 5)} 页。`
+          : '目录中没有符合条件的拍卖会，请核对城市或名称。'
         : [
-            `${title}（北京时间，共 ${page.total} 场，列出 ${lines.length} 场）`,
+            `${title}（北京时间，共 ${page.total} 场，第 ${number}/${Math.ceil(page.total / 5)} 页，列出 ${lines.length} 场）`,
             ...lines,
             ...(list.ambiguous ? ['请提供拍卖会的完整名称或年份，再核对所属专场。'] : []),
           ].join('\n');

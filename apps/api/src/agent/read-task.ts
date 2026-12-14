@@ -1,9 +1,11 @@
 import type { EngineDependencies } from './engine.js';
 import { AgentError, checkAbort } from './errors.js';
 import type { FormTask } from './form-planner.js';
+import { referencePrompt } from './continuation.js';
+import { superviseSynthesis } from './synthesis.js';
 import { referencesSale, taskSchema } from './planner.js';
 import type { AgentAnswer, RuntimeOptions, TaskDependencyResult } from './ports.js';
-import { runtimeFailure } from './online-runtime.js';
+import { runtimeFailure, supervisorModel } from './online-runtime.js';
 import { executeLot } from './lot-graph.js';
 import { executeAuction } from './auction-graph.js';
 import { executePolicy } from './policy-graph.js';
@@ -33,6 +35,13 @@ export async function executeReadTask(
   if (!parsed.success) throw new AgentError('INVALID_PLAN', '只读处理器收到无效任务。');
   const read = parsed.data;
   const dependencies = taskDependencies(read, results);
+  if (read.type === 'synthesis')
+    return superviseSynthesis(
+      read,
+      dependencies,
+      supervisorModel(deps.model, options),
+      options.signal,
+    );
   if (read.type === 'knowledge' || read.type === 'auction') {
     const startedAt = Date.now();
     const execute =
@@ -46,9 +55,11 @@ export async function executeReadTask(
   }
   return {
     answer:
-      read.schemaVersion && referencesSale(read.question)
-        ? '请提供具体的拍场名称或日期，以便核对该场适用的规定。'
-        : '请说明须知、拍场查询或参拍咨询预约需求。本地演示不办理正式竞买登记、竞价或支付。',
+      read.schemaVersion && read.question === referencePrompt
+        ? read.question
+        : read.schemaVersion && referencesSale(read.question)
+          ? '请提供具体的拍场名称或日期，以便核对该场适用的规定。'
+          : '请说明须知、拍场查询或参拍咨询预约需求。本地演示不办理正式竞买登记、竞价或支付。',
     sources: [],
     feedback: 'feedback',
   };

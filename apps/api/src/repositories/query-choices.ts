@@ -7,7 +7,8 @@ import {
   type LotReference,
 } from '@gard/contracts';
 import { checkDelivery } from '../adapters/knowledge-releases.js';
-import type { FormTask } from '../agent/planner.js';
+import { taskSchema, type FormTask } from '../agent/planner.js';
+import { continuationRequest, type Continuation } from '../agent/continuation.js';
 import { domainAnswerSchema, type AgentAnswer } from '../agent/protocol.js';
 import { ConversationError } from './conversation-repository.js';
 
@@ -34,6 +35,120 @@ type ChoiceRow = {
   plan: FormTask;
   result: unknown;
 };
+
+// The last visible catalogue response, never an older row from a different
+// conversation or an internal candidate. Fail closed on multiple lists, stale
+// evidence, unseen/truncated fields, ambiguous pronouns or changed catalogue IDs.
+export async function previousSelection(
+  client: PoolClient,
+  conversationId: string,
+  runId: string,
+  input: string,
+  now: Date,
+): Promise<Continuation | undefined> {
+  const request = continuationRequest(input);
+  if (!request) return;
+  const { rows } = await client.query<ChoiceRow & { content: string; created_at: Date }>(
+    `WITH prior AS (
+       SELECT m.run_id,m.content,m.created_at FROM app.messages m
+       JOIN app.workflow_runs prior_run ON prior_run.id=m.run_id AND prior_run.conversation_id=m.conversation_id
+       JOIN app.workflow_runs current_run ON current_run.id=$2 AND current_run.conversation_id=m.conversation_id
+       JOIN app.messages question ON question.id=current_run.user_message_id AND question.conversation_id=m.conversation_id
+       WHERE m.conversation_id=$1 AND m.sequence<question.sequence AND m.role='assistant' AND m.output_key='final'
+         AND EXISTS(SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=m.run_id AND t.published AND t.plan->>'type'='auction' AND t.plan->>'visibility' IS DISTINCT FROM 'internal')
+       ORDER BY m.sequence DESC LIMIT 1)
+       SELECT t.*,p.created_at,p.content FROM prior p JOIN app.workflow_tasks t ON t.run_id=p.run_id
+       WHERE t.published AND t.plan->>'type'='auction' AND t.plan->>'visibility' IS DISTINCT FROM 'internal'
+       AND t.status='succeeded' AND t.clarification IS NULL`,
+    [conversationId, runId],
+  );
+  const row = rows[0];
+  if (rows.length !== 1 || !row || +row.created_at + 30 * 60_000 <= +now) return;
+  const task = taskSchema.safeParse(row.plan);
+  const parsed = domainAnswerSchema.safeParse(row.result);
+  if (
+    !task.success ||
+    !parsed.success ||
+    task.data.taskId !== row.task_id ||
+    parsed.data.taskId !== row.task_id ||
+    task.data.schemaVersion !== 2 ||
+    !row.content.includes(parsed.data.answer) ||
+    !(await currentEvidence(client, parsed.data))
+  )
+    return;
+  const { data } = parsed.data;
+  if (data.kind === 'policy' || data.ambiguous) return;
+  if (request.kind === 'page') {
+    if (
+      task.data.dependsOn.length ||
+      task.data.selectedSession ||
+      task.data.selectedLot ||
+      task.data.arguments.recommend ||
+      (data.kind === 'session_list' && data.mode !== 'list')
+    )
+      return;
+    const current = task.data.arguments.page ?? 1;
+    const page =
+      request.page === 'next'
+        ? current + 1
+        : request.page === 'previous'
+          ? current - 1
+          : request.page;
+    if (page < 1 || page > 1000) return;
+    return {
+      args: { ...task.data.arguments, page },
+      ...(task.data.selectedEvent && { eventId: task.data.selectedEvent }),
+    };
+  }
+  if (
+    data.kind !== 'session_list' ||
+    (request.kind === 'lot' && !data.lots?.length) ||
+    (request.kind === 'session' && data.lots?.length)
+  )
+    return;
+  const list = data.lots ?? data.sessions;
+  if (
+    request.index === undefined &&
+    (list.length !== 1 || data.mode === 'recommend' || parsed.data.outcome === 'partial')
+  )
+    return;
+  const index = request.index ?? 0;
+  const lot = data.lots?.[index];
+  if (data.lots && !lot) return;
+  const session = lot
+    ? data.sessions.find((s) => s.sessionId === lot.sessionId)
+    : data.sessions[index];
+  if (!session || (!lot && request.similar)) return;
+  const match = await client.query(
+    'SELECT 1 FROM app.auctions WHERE id=$1 AND event_id=$2 AND title=$3 FOR SHARE',
+    [session.sessionId, session.eventId, session.title],
+  );
+  if (!match.rowCount) return;
+  return {
+    eventId: session.eventId,
+    sessionId: session.sessionId,
+    ...(lot && { lot: { lotId: lot.lotId, recordVersion: lot.recordVersion } }),
+    args: {
+      q: session.title.length <= 100 ? session.title : null,
+      city: null,
+      category: null,
+      status: null,
+      dateFrom: null,
+      dateTo: null,
+      recommend: false,
+      ...(lot
+        ? {
+            lot: {
+              mode: request.similar ? 'similar' : 'detail',
+              itemCode: lot.itemCode,
+              title: lot.title,
+              artistName: lot.artistName,
+            },
+          }
+        : { intent: 'session_detail' }),
+    },
+  };
+}
 
 function candidates(answer: AgentAnswer) {
   if (!('data' in answer) || answer.outcome !== 'need_clarification') return [];
@@ -87,7 +202,7 @@ export function newChoices(
 
 const pending = `FROM app.workflow_tasks t JOIN app.workflow_runs r ON t.run_id=r.id
   WHERE r.conversation_id=$1 AND r.status IN ('completed','waiting_input','failed')
-  AND r.pending_resume IS NULL AND t.status='succeeded' AND t.clarification IS NOT NULL
+  AND r.pending_resume IS NULL AND t.status IN ('succeeded','waiting_input') AND t.clarification IS NOT NULL
   AND (t.clarification->>'expiresAt')::timestamptz>$2`;
 
 export async function pendingChoices(client: PoolClient, conversationId: string, now: Date) {
@@ -153,7 +268,7 @@ export async function applyChoice(
   const {
     rows: [row],
   } = await client.query<ChoiceRow>(
-    "SELECT * FROM app.workflow_tasks WHERE run_id=$1 AND task_id=$2 AND status='succeeded' FOR UPDATE",
+    "SELECT * FROM app.workflow_tasks WHERE run_id=$1 AND task_id=$2 AND status IN ('succeeded','waiting_input') FOR UPDATE",
     [runId, taskId],
   );
   if (!row || row.choice_version !== version || !row.clarification) staleChoice();
@@ -204,12 +319,13 @@ export async function applyChoice(
     `WITH RECURSIVE affected(task_id) AS (
        SELECT $2::text UNION
        SELECT t.task_id FROM app.workflow_tasks t JOIN affected d ON (t.plan->'dependsOn') ? d.task_id
-       WHERE t.run_id=$1 AND t.plan->>'type' IN ('knowledge','auction')
+       WHERE t.run_id=$1 AND (t.plan->>'type' IN ('knowledge','auction','synthesis') OR
+         (t.plan->>'type'='consultation' AND t.status='queued' AND t.attempts=0))
     ) UPDATE app.workflow_tasks SET status='queued',attempts=0,lease_token=NULL,lease_until=NULL,
       result=NULL,published=false,response_deadline_at=$3,clarification=NULL,
       plan=CASE WHEN task_id=$2 THEN $4::jsonb ELSE plan END
       WHERE run_id=$1 AND task_id IN (SELECT task_id FROM affected)
-      AND status IN ('succeeded','failed','blocked','queued','running')`,
+      AND status IN ('succeeded','failed','blocked','queued','running','waiting_input')`,
     [runId, taskId, deadline, JSON.stringify(plan)],
   );
   if (!updated.rowCount) staleChoice();

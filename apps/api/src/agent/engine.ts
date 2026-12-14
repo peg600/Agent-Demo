@@ -15,6 +15,7 @@ import {
 } from '../tools/reviewed-faq.js';
 import { AgentError, bounded, checkAbort, integerSetting } from './errors.js';
 import { TaskPlanDispatched, type AgentAnswer, type AgentEngine } from './ports.js';
+import { meteredTool, supervisorModel } from './online-runtime.js';
 import { executeReadTask } from './read-task.js';
 import { executeAgentGraph } from './form-engine.js';
 import { ConversationError } from '../repositories/conversation-repository.js';
@@ -47,7 +48,11 @@ export function createCheckpointedEngine(deps: EngineDependencies): TaskEngine {
         recursionLimit: 40,
       };
       if (!input.resume && (!input.checkpointId || input.chatFollowUp)) {
-        const faq = await deps.findReviewedFaq?.(input.input, signal);
+        const faq = deps.findReviewedFaq
+          ? await meteredTool(options, 'reviewed_faq', signal, (s) =>
+              deps.findReviewedFaq!(input.input, s),
+            )
+          : null;
         const simpleKnowledge = isSimpleKnowledgeQuestion(input.input);
         if ((faq || simpleKnowledge) && !(await deps.checkpointer.getTuple(config))) {
           checkAbort(signal);
@@ -66,10 +71,17 @@ export function createCheckpointedEngine(deps: EngineDependencies): TaskEngine {
               await emit({ type: 'answer.preview', message: answer, taskId: null });
             result = { answer: details ? `${answer}\n\n${details}` : answer, sources: [source] };
           } else
-            result = await answerFastKnowledge(input.input, deps.model, deps.retriever, signal, {
-              reranker: deps.reranker,
-              deadlineAt: options.responseDeadlineAt,
-            });
+            result = await answerFastKnowledge(
+              input.input,
+              supervisorModel(deps.model, options),
+              deps.retriever,
+              signal,
+              {
+                runtimeOptions: options,
+                reranker: deps.reranker,
+                deadlineAt: options.responseDeadlineAt,
+              },
+            );
           checkAbort(signal);
           if (input.chatFollowUp && result.feedback === 'feedback')
             throw new AgentError('CHAT_QUESTION_FAILED', '这次没有查到结果，可以重试回答。');

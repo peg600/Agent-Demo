@@ -102,6 +102,43 @@ function fixture() {
 }
 
 describe('auction graph', () => {
+  it('keeps event, category and Beijing date constraints on every page and reports out-of-range pages', async () => {
+    const f = fixture();
+    const filters = {
+      intent: 'sessions' as const,
+      q: null,
+      dateFrom: '2026-11-01',
+      dateTo: '2026-12-31',
+      endedBy: '2026-12-31',
+      recommend: true,
+    };
+    const more = catalogue.slice(0, 2).map((s, i) => ({ ...s, id: 'gd-2026-cn006-008-10' + i }));
+    f.list
+      .mockResolvedValueOnce({ data: catalogue, total: 7, isDemo: false })
+      .mockResolvedValueOnce({ data: more, total: 7, isDemo: false })
+      .mockResolvedValueOnce({ data: [], total: 7, isDemo: false });
+    const first = await f.query({ ...filters, page: 1 });
+    const second = await f.query({ ...filters, page: 2 });
+    const past = await f.query({ ...filters, page: 3 });
+    expect(first.answer).toContain('共 7 个匹配专场，第 1/2 页');
+    expect(second.answer).toContain('第 6 至 7 个');
+    expect(past.answer).toContain('第 3 页没有结果');
+    expect(second).toMatchObject({
+      data: { total: 7, sessions: more.map((s) => ({ sessionId: s.id })) },
+    });
+    for (const [i, [q]] of f.list.mock.calls.entries()) {
+      expect(q).toMatchObject({
+        page: i + 1,
+        pageSize: 5,
+        eventId: event.id,
+        category: 'painting',
+        city: '北京',
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+        endedBy: filters.endedBy,
+      });
+    }
+  });
   it('uses three metered catalogue calls, without another model decision, and preserves identifiers', async () => {
     const f = fixture();
     const answer = await f.query();

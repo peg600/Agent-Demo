@@ -6,6 +6,8 @@ import type {
   RunEventType,
   WorkflowRun,
 } from '@gard/contracts';
+import type { Continuation } from './continuation.js';
+import type { DependencyRequest } from './synthesis.js';
 import type { FormTask } from './form-planner.js';
 import type { ExecutionContext } from '@gard/agent-runtime';
 import type { AgentAnswer } from './protocol.js';
@@ -32,6 +34,7 @@ export type RunInput = {
   runId: string;
   conversationId: string;
   input: string;
+  reference?: Continuation;
   history: { role: 'user' | 'assistant'; content: string }[];
   graphVersion?: 'qa-v1' | 'agent-v2';
   executionMode?: 'standard' | 'read_only';
@@ -179,6 +182,13 @@ export interface WorkflowRepository {
   ): Promise<WorkflowRun>;
   claim(now: Date, leaseSeconds: number): Promise<ClaimedRun | null>;
   dispatchTasks?(id: string, token: string, tasks: FormTask[], now: Date): Promise<boolean>;
+  requestDependency?(
+    id: string,
+    taskId: string,
+    token: string,
+    request: DependencyRequest,
+    now: Date,
+  ): Promise<boolean>;
   requestScope?(id: string, taskId: string, token: string, now: Date): Promise<boolean>;
   reserveCall?(
     runId: string,

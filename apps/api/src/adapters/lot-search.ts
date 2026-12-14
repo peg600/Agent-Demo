@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { RuntimeOptions } from '../agent/ports.js';
+import { meteredTool } from '../agent/online-runtime.js';
 import {
   lotDocumentId,
   lotFingerprint,
@@ -37,7 +39,7 @@ export interface LotReadSource {
   active(signal: AbortSignal): Promise<readonly LotReference[]>;
   search(
     alias: typeof lotReadAlias,
-    body: { query: unknown; size: number },
+    body: { query: unknown; size: number; _source?: false; sort?: typeof stableOrder },
     signal: AbortSignal,
   ): Promise<unknown>;
 }
@@ -46,6 +48,7 @@ function allowed(doc: LotDocument, q: LotQuery, visible: ReadonlyMap<string, str
   return (
     visible.get(doc.lotId) === doc.recordVersion &&
     !q.exclude.includes(doc.lotId) &&
+    !q.excludeItemCodes?.includes(doc.itemCode) &&
     exactFields.every((key) => q[key] === undefined || q[key] === doc[key])
   );
 }
@@ -59,7 +62,10 @@ function filters(q: LotQuery, refs: LotReference[], sessionIds?: readonly string
         .filter((k) => q[k] !== undefined)
         .map((key) => ({ term: { [key === 'title' ? 'title.exact' : key]: q[key] } })),
     ],
-    must_not: q.exclude.length ? [{ terms: { lotId: q.exclude } }] : [],
+    must_not: [
+      ...(q.exclude.length ? [{ terms: { lotId: q.exclude } }] : []),
+      ...(q.excludeItemCodes?.length ? [{ terms: { itemCode: q.excludeItemCodes } }] : []),
+    ],
     must: q.text
       ? [{ multi_match: { query: q.text, fields: ['title^3', 'catalogueText'], operator: 'and' } }]
       : [],
@@ -85,23 +91,38 @@ function vectorQuery(base: ReturnType<typeof filters>, model: string, vector: nu
 }
 
 // Reciprocal rank fusion uses the order of each channel, not incomparable raw scores.
-function fuse(channels: LotDocument[][]) {
-  const ranked = new Map<string, { doc: LotDocument; score: number }>();
+function fuse(channels: string[][]) {
+  const scores = new Map<string, number>();
   for (const channel of channels) {
-    const seen = new Set<string>();
-    channel.forEach((doc, i) => {
-      if (seen.has(doc.lotId)) return;
-      seen.add(doc.lotId);
-      const entry = ranked.get(doc.lotId) ?? { doc, score: 0 };
-      entry.score += 1 / (61 + i);
-      ranked.set(doc.lotId, entry);
-    });
+    [...new Set(channel)].forEach((id, i) => scores.set(id, (scores.get(id) ?? 0) + 1 / (61 + i)));
   }
-  return [...ranked.values()]
-    .sort((a, b) => b.score - a.score || a.doc.lotId.localeCompare(b.doc.lotId))
-    .map((entry) => entry.doc);
+  return [...scores].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
 
+function hintScore(doc: LotDocument, semanticText?: string) {
+  if (!semanticText || !doc.extraction) return 0;
+  const text = semanticText.normalize('NFKC').toLowerCase();
+  // Inferred tags may break close ties within the same fixed result window.
+  // No tag can add an item to the allowlist or become catalogue evidence.
+  return doc.extraction.features.some(
+    (f) =>
+      f.basis === 'inference' &&
+      (f.kind === 'theme' || f.kind === 'style') &&
+      text.includes(f.value.normalize('NFKC').toLowerCase()),
+  )
+    ? 0.001
+    : 0;
+}
+
+const idResponseSchema = responseSchema.extend({
+  hits: z.object({ hits: z.array(z.object({ _id: z.string().min(1) })).max(5000) }),
+});
+const stableOrder = ['_score', { lotId: 'asc' }];
+const windowSize = 40;
+type QueryContext = {
+  onCount?: (total: number) => void;
+  runtime?: RuntimeOptions;
+};
 function summary(doc: LotDocument) {
   const {
     eventId,
@@ -144,7 +165,7 @@ export function createLotSearch(source: LotReadSource, embedding?: LotEmbedding)
 
   async function fetchChannel(query: unknown, size: number, signal: AbortSignal) {
     signal.throwIfAborted();
-    const payload = await source.search(lotReadAlias, { query, size }, signal);
+    const payload = await source.search(lotReadAlias, { query, size, sort: stableOrder }, signal);
     signal.throwIfAborted();
     return responseSchema.parse(payload).hits.hits.map(({ _id, _source }) => {
       const model =
@@ -184,6 +205,7 @@ export function createLotSearch(source: LotReadSource, embedding?: LotEmbedding)
     signal: AbortSignal,
     seed?: LotDocument,
     sessionIds?: readonly string[],
+    context?: QueryContext,
   ) {
     if (sessionIds && !sessionIds.length) return [];
     const before = await active(signal);
@@ -191,69 +213,158 @@ export function createLotSearch(source: LotReadSource, embedding?: LotEmbedding)
     const refs = [...before].map(([lotId, recordVersion]) => ({ lotId, recordVersion }));
     if (!refs.length) return [];
     const base = filters(q, refs, sessionIds);
-    const size = Math.min(q.limit * 2, 40);
-    const channels: Promise<LotDocument[]>[] = [];
+    const probes: unknown[] = [];
+    let vectorModel: string | undefined;
+    let dimensions: number | undefined;
     if (q.semanticText || seed) {
       if (!seed && !embedding) throw new Error('Lot embeddings unavailable');
       const model = seed ? seed.embeddingModel : embedding!.model;
       const vector = seed
         ? seed.vector
-        : lotVectorSchema.parse(await embedding!.embed(q.semanticText!, signal));
+        : lotVectorSchema.parse(
+            context?.runtime
+              ? await meteredTool(context.runtime, 'embedding', signal, (active) =>
+                  embedding!.embed(q.semanticText!, active),
+                )
+              : await embedding!.embed(q.semanticText!, signal),
+          );
       if (!model || !vector || (!seed && vector.length !== embedding!.dimensions))
         throw new Error('Missing or incompatible lot embedding');
-      channels.push(
-        fetchChannel(vectorQuery(base, model, vector), size, signal).then((rows) =>
-          rows.filter(
-            (row) => row.embeddingModel === model && row.vector?.length === vector.length,
-          ),
-        ),
-      );
+      vectorModel = model;
+      dimensions = vector.length;
+      probes.push(vectorQuery(base, model, vector));
     }
-    if (!seed) {
-      const must = q.semanticText
-        ? [
-            ...base.must,
-            { multi_match: { query: q.semanticText, fields: ['title^3', 'catalogueText'] } },
-          ]
+    const terms = seed ? q.similarityText : q.semanticText;
+    if (!seed || terms) {
+      const must = terms
+        ? [...base.must, { multi_match: { query: terms, fields: ['title^3', 'catalogueText'] } }]
         : base.must;
-      channels.push(fetchChannel({ bool: { ...base, must } }, size, signal));
+      probes.push({ bool: { ...base, must } });
     }
-    const results = await Promise.all(channels);
+
+    // Retrieve a stable global order using IDs only for larger catalogues.
+    // Hydrate just the fixed 40-row windows intersecting this page. Their
+    // boundaries do not depend on a user's chosen page size.
+    const byId = new Map(refs.map((r) => [lotDocumentId(r), r]));
+    const loaded = new Map<string, LotDocument>();
+    const matches = (doc: LotDocument) =>
+      (!sessionIds || sessionIds.includes(doc.sessionId)) && allowed(doc, q, before);
+    // The enclosing tool reserves its first ES call. For similarity that
+    // reservation was already used by the version-checked seed read.
+    const extraSearch = <T>(fn: (s: AbortSignal) => Promise<T>) =>
+      context?.runtime ? meteredTool(context.runtime, 'lot_search', signal, fn) : fn(signal);
+    const channels = await Promise.all(
+      probes.map((probe, i) => {
+        const fetchRank = async (active: AbortSignal) => {
+          if (refs.length <= windowSize) {
+            const docs = await fetchChannel(probe, windowSize, active);
+            return docs
+              .filter(
+                (doc) =>
+                  matches(doc) &&
+                  (i !== 0 ||
+                    !vectorModel ||
+                    (doc.embeddingModel === vectorModel && doc.vector?.length === dimensions)),
+              )
+              .map((doc) => {
+                const id = lotDocumentId(doc);
+                loaded.set(id, doc);
+                return id;
+              });
+          }
+          active.throwIfAborted();
+          const raw = await source.search(
+            lotReadAlias,
+            { query: probe, size: refs.length, _source: false, sort: stableOrder },
+            active,
+          );
+          active.throwIfAborted();
+          const hits = idResponseSchema.parse(raw).hits.hits;
+          if (hits.some((hit) => !byId.has(hit._id))) throw Error('Unexpected catalogue result');
+          return hits.map((hit) => hit._id);
+        };
+        return seed || i > 0 ? extraSearch(fetchRank) : fetchRank(signal);
+      }),
+    );
+    const ranked = fuse(channels);
+    const start = q.offset ?? 0;
+    const end = Math.min(start + q.limit, ranked.length);
+    const windows: LotDocument[] = [];
+    const first = Math.floor(start / windowSize) * windowSize;
+    for (let at = first; at < end; at += windowSize) {
+      const batch = ranked.slice(at, at + windowSize);
+      if (refs.length > windowSize) {
+        const ids = batch.map(([id]) => id);
+        const docs = await extraSearch((s) =>
+          fetchChannel({ ids: { values: ids } }, ids.length, s),
+        );
+        for (const doc of docs) {
+          if (!matches(doc) || !ids.includes(lotDocumentId(doc)))
+            throw Error('Catalogue filter mismatch');
+          loaded.set(lotDocumentId(doc), doc);
+        }
+      }
+      const rows = batch.map(([id, score]) => {
+        const doc = loaded.get(id);
+        if (!doc) throw Error('Active lot version is unavailable');
+        return { doc, score: score + hintScore(doc, q.semanticText) };
+      });
+      rows.sort((a, b) => b.score - a.score);
+      windows.push(...rows.map(({ doc }) => doc));
+    }
     const after = await active(signal);
     if (seed && after.get(seed.lotId) !== seed.recordVersion) return [];
-    const rows = fuse(
-      results.map((channel) =>
-        channel.filter(
-          (doc) =>
-            (!sessionIds || sessionIds.includes(doc.sessionId)) &&
-            allowed(doc, q, before) &&
-            allowed(doc, q, after),
-        ),
-      ),
+    const visible = windows.filter((doc) => allowed(doc, q, after));
+    context?.onCount?.(
+      ranked.filter(([id]) => {
+        const ref = byId.get(id);
+        return ref && after.get(ref.lotId) === ref.recordVersion;
+      }).length,
     );
-    return rows.slice(0, q.limit).map(summary);
+    return visible.slice(start - first, start - first + q.limit).map(summary);
   }
   return {
-    search(value: unknown, signal: AbortSignal, sessionIds?: readonly string[]) {
-      return query(lotQuerySchema.parse(value), signal, undefined, sessionIds);
+    search(
+      value: unknown,
+      signal: AbortSignal,
+      sessionIds?: readonly string[],
+      context?: QueryContext,
+    ) {
+      const q = lotQuerySchema.parse(value);
+      if (q.similarityText) throw Error('Similarity needs a reference');
+      return query(q, signal, undefined, sessionIds, context);
     },
     async locate(value: unknown, signal: AbortSignal) {
       const q = lotQuerySchema.parse(value);
       if (!q.title && !q.itemCode) throw new Error('Specify a title or item code');
-      if (q.semanticText) throw new Error('Semantic ranking cannot determine lot identity');
+      if (q.semanticText || q.similarityText || q.offset)
+        throw new Error('Semantic ranking cannot determine lot identity');
       const matches = await query({ ...q, limit: Math.max(q.limit, 2) }, signal);
       if (matches.length === 1) return { outcome: 'selected', lot: matches[0]! } as const;
       return { outcome: matches.length ? 'ambiguous' : 'no_match', matches } as const;
     },
     async detail(value: unknown, signal: AbortSignal) {
       const doc = await read(value, signal);
-      return doc ? { ...summary(doc), passages: doc.passages } : null;
+      if (!doc) return null;
+      const facts: LotDocument['passages'] = [];
+      for (const field of doc.extraction?.features ?? []) {
+        if (facts.length >= Math.min(10, 256 - doc.passages.length)) break;
+        if (field.basis !== 'fact' || field.kind === 'theme' || field.kind === 'style') continue;
+        const kind = field.kind === 'quantity' ? 'depiction' : field.kind;
+        if ([...doc.passages, ...facts].some((p) => p.kind === kind && p.quote === field.quote))
+          continue;
+        // The contract checks passage offsets and quotes against the catalogue.
+        // Return exact supporting text only. Never expose the model label.
+        facts.push({ kind, quote: field.quote });
+      }
+      return { ...summary(doc), passages: [...facts, ...doc.passages] };
     },
     async similar(
       ref: unknown,
       value: unknown,
       signal: AbortSignal,
       sessionIds?: readonly string[],
+      context?: QueryContext,
     ) {
       const q = lotQuerySchema.parse(value);
       if (q.semanticText) throw new Error('Choose one similarity reference');
@@ -264,6 +375,7 @@ export function createLotSearch(source: LotReadSource, embedding?: LotEmbedding)
         signal,
         seed,
         sessionIds,
+        context,
       );
     },
   };

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createWorkflowWorker } from './worker.js';
 import {
   AgentExecutionError,
+  NeedsSessionScope,
   type AgentEngine,
   type FormRepository,
   type WorkflowRepository,
@@ -44,6 +45,40 @@ const waitingEngine: AgentEngine['execute'] = async (_input, { signal }) =>
   });
 
 describe('durable workflow worker without external services', () => {
+  it('P8-03 immediately fences a refused dependency request and does not spin on the lease', async () => {
+    const { repository, engine, claim } = fixture();
+    repository.claim = vi.fn().mockResolvedValue(null);
+    repository.claimTask = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...claim,
+        task: { taskId: 'policy', type: 'knowledge', dependsOn: [] },
+        dependencies: [],
+        checkpointId: randomUUID(),
+      })
+      .mockResolvedValue(null);
+    repository.requestDependency = vi.fn().mockResolvedValue(false);
+    repository.failTask = vi.fn().mockResolvedValue(false);
+    engine.executeTask = vi.fn().mockRejectedValue(new NeedsSessionScope());
+    const worker = createWorkflowWorker(repository, engine, { report: vi.fn() });
+    worker.start();
+    try {
+      await vi.waitFor(() =>
+        expect(repository.failTask).toHaveBeenCalledWith(
+          claim.runId,
+          'policy',
+          claim.leaseToken,
+          false,
+          expect.any(Date),
+        ),
+      );
+    } finally {
+      await worker.stop();
+    }
+    expect(repository.requestDependency).toHaveBeenCalledOnce();
+    expect(repository.failTask).toHaveBeenCalledOnce();
+    expect(repository.complete).not.toHaveBeenCalled();
+  });
   it('leaves the lease recoverable if publishing an already checkpointed result fails', async () => {
     const { repository, engine } = fixture();
     vi.mocked(repository.complete).mockRejectedValue(new Error('temporary storage failure'));

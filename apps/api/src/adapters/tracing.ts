@@ -11,6 +11,9 @@
  * - Workflow spans contain operational metadata only. Keep user and provider
  *   content out of input, output and error status, including OTel exceptions.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
+import type { RuntimeObservation } from '@gard/agent-runtime';
 import type { LangfuseAgent, LangfuseSpan } from '@langfuse/tracing';
 
 type TracingModule = typeof import('@langfuse/tracing');
@@ -18,7 +21,14 @@ type TracingModule = typeof import('@langfuse/tracing');
 export type TraceLevel = 'DEBUG' | 'DEFAULT' | 'WARNING' | 'ERROR';
 
 type TraceAttributes = {
-  metadata?: Record<string, number | boolean>;
+  metadata?: Record<
+    string,
+    | number
+    | boolean
+    | RuntimeObservation['kind']
+    | RuntimeObservation['agent']
+    | RuntimeObservation['status']
+  >;
   level?: TraceLevel;
   statusMessage?: 'MODEL_OUTPUT' | 'MODEL_UNAVAILABLE' | 'RUN_CANCELLED' | 'TOOL_TIMEOUT';
   model?: string;
@@ -26,6 +36,34 @@ type TraceAttributes = {
 };
 
 export type OperationKind = 'span' | 'generation' | 'tool' | 'retriever' | 'chain';
+
+const taskId = /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/u;
+const domainRoles = new Set([
+  'supervisor',
+  'auction',
+  'policy',
+  'consultation',
+  'clarify',
+  'synthesis',
+]);
+type Totals = {
+  toolCalls: number;
+  modelCalls: number;
+  retries: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+};
+// Runs can be claimed by independent processes. Stable trace IDs allow each
+// lease to open a distinct root span without inventing a remote parent span.
+const executionContext = new AsyncLocalStorage<{ traceId: string; totals: Totals }>();
+export function runTraceId(sessionId: string, runId: string) {
+  return createHash('sha256')
+    .update(JSON.stringify(['gard.run.v1', sessionId, runId]))
+    .digest('hex')
+    .slice(0, 32);
+}
 
 let moduleRef: TracingModule | undefined;
 let processor: { forceFlush(): Promise<void> } | undefined;
@@ -63,12 +101,15 @@ async function start(): Promise<void> {
     const publicKey = env.LANGFUSE_PUBLIC_KEY;
     const secretKey = env.LANGFUSE_SECRET_KEY;
     if (!publicKey || !secretKey) return;
-    const [{ LangfuseSpanProcessor, isLangfuseSpan }, { NodeTracerProvider }, tracing] =
-      await Promise.all([
-        import('@langfuse/otel'),
-        import('@opentelemetry/sdk-trace-node'),
-        import('@langfuse/tracing'),
-      ]);
+    const [
+      { LangfuseSpanProcessor, isLangfuseSpan },
+      { NodeTracerProvider, RandomIdGenerator },
+      tracing,
+    ] = await Promise.all([
+      import('@langfuse/otel'),
+      import('@opentelemetry/sdk-trace-node'),
+      import('@langfuse/tracing'),
+    ]);
     const spanProcessor = new LangfuseSpanProcessor({
       publicKey,
       secretKey,
@@ -78,7 +119,14 @@ async function start(): Promise<void> {
       shouldExportSpan: ({ otelSpan }) => isLangfuseSpan(otelSpan),
       mask: ({ data }: { data: unknown }) => redact(data),
     });
-    const tracerProvider = new NodeTracerProvider({ spanProcessors: [spanProcessor] });
+    const random = new RandomIdGenerator();
+    const tracerProvider = new NodeTracerProvider({
+      spanProcessors: [spanProcessor],
+      idGenerator: {
+        generateTraceId: () => executionContext.getStore()?.traceId ?? random.generateTraceId(),
+        generateSpanId: () => random.generateSpanId(),
+      },
+    });
     tracerProvider.register();
     processor = spanProcessor;
     provider = tracerProvider;
@@ -102,6 +150,9 @@ export function traceRun<T>(
     sessionId: string;
     runId: string;
     taskExecutionId?: string;
+    taskId?: string;
+    parentTaskIds?: string[];
+    role?: string;
     graphVersion: 'qa-v1' | 'agent-v2';
     executionMode?: 'standard' | 'read_only';
     attempt: number;
@@ -110,18 +161,39 @@ export function traceRun<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   const { sessionId, runId, graphVersion, executionMode, attempt, resumed } = options;
-  return traceExecution(name, sessionId, 'agent', fn, {
-    tags: [graphVersion],
-    metadata: {
-      runId,
-      graphVersion,
-      ...(options.taskExecutionId && { taskExecutionId: options.taskExecutionId }),
-      ...(executionMode && { executionMode }),
-      attempt,
-      resumed,
-    },
-    errorStatus: 'RUN_FAILED',
-  });
+  const traceId = runTraceId(sessionId, runId);
+  const totals: Totals = {
+    toolCalls: 0,
+    modelCalls: 0,
+    retries: 0,
+    errors: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+  };
+  const startedAt = Date.now();
+  const summary = () => ({ ...totals, durationMs: Math.max(0, Date.now() - startedAt) });
+  return executionContext.run({ traceId, totals }, () =>
+    traceExecution(name, sessionId, 'agent', fn, {
+      resultMetadata: summary,
+      failureMetadata: summary,
+      tags: [graphVersion],
+      metadata: {
+        runId,
+        graphVersion,
+        role: options.role && domainRoles.has(options.role) ? options.role : 'supervisor',
+        ...(options.taskId && taskId.test(options.taskId) && { taskId: options.taskId }),
+        ...(options.parentTaskIds && {
+          parentTaskIds: options.parentTaskIds.filter((id) => taskId.test(id)).slice(0, 5),
+        }),
+        ...(options.taskExecutionId && { taskExecutionId: options.taskExecutionId }),
+        ...(executionMode && { executionMode }),
+        attempt,
+        resumed,
+      },
+      errorStatus: 'RUN_FAILED',
+    }),
+  );
 }
 
 /** Only start this trace after the visitor's conversation ownership has been verified. */
@@ -130,7 +202,11 @@ export function traceMessage<T extends { runId: string | null; duplicate: boolea
   fn: () => Promise<T>,
 ): Promise<T> {
   return traceExecution('api.message', sessionId, 'span', fn, {
-    resultMetadata: ({ runId, duplicate }) => ({ runId, duplicate }),
+    resultMetadata: ({ runId, duplicate }) => ({
+      runId,
+      duplicate,
+      ...(runId && { runTraceId: runTraceId(sessionId, runId) }),
+    }),
     errorStatus: 'MESSAGE_FAILED',
   });
 }
@@ -144,6 +220,7 @@ async function traceExecution<T>(
     tags?: string[];
     metadata?: Record<string, unknown>;
     resultMetadata?: (value: T) => Record<string, unknown>;
+    failureMetadata?: () => Record<string, unknown>;
     errorStatus: 'RUN_FAILED' | 'MESSAGE_FAILED';
   },
 ): Promise<T> {
@@ -157,10 +234,19 @@ async function traceExecution<T>(
     execution = Promise.resolve().then(fn);
     try {
       const result = await execution;
-      if (options.resultMetadata) root.update({ metadata: options.resultMetadata(result) });
+      if (options.resultMetadata)
+        root.update({
+          metadata: { ...options.metadata, ...options.resultMetadata(result), status: 'ok' },
+        });
     } catch {
       // An exception escaping the SDK callback puts its raw message in OTel status.
-      root.update({ level: 'ERROR', statusMessage: options.errorStatus });
+      root.update({
+        level: 'ERROR',
+        statusMessage: options.errorStatus,
+        ...(options.failureMetadata && {
+          metadata: { ...options.metadata, ...options.failureMetadata(), status: 'error' },
+        }),
+      });
     }
   };
   await Promise.resolve()
@@ -191,6 +277,28 @@ export async function recordOperation(
   const tracing = moduleRef;
   if (!tracing) return;
   try {
+    const totals = executionContext.getStore()?.totals;
+    if (totals) {
+      if (kind === 'generation') {
+        totals.modelCalls++;
+        totals.inputTokens += attributes.usageDetails?.input ?? 0;
+        totals.outputTokens += attributes.usageDetails?.output ?? 0;
+        totals.totalTokens += attributes.usageDetails?.total ?? 0;
+      }
+      if (
+        attributes.metadata?.decision === 'tool' &&
+        attributes.metadata.reserved !== false &&
+        attributes.metadata.status !== 'BUDGET_EXHAUSTED'
+      )
+        totals.toolCalls++;
+      if (attributes.metadata?.decision === 'model' && Number(attributes.metadata.attempt) > 1)
+        totals.retries++;
+      if (
+        attributes.level === 'ERROR' ||
+        (attributes.metadata?.decision === 'tool' && attributes.metadata.success === false)
+      )
+        totals.errors++;
+    }
     const startTime = new Date(startedAt);
     const payload = spanAttributes(attributes);
     switch (kind) {

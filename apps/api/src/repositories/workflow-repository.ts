@@ -7,8 +7,15 @@ import {
   resumeFormSchema,
   type WorkflowRun,
 } from '@gard/contracts';
+import { integerSetting } from '../agent/errors.js';
 import { responseDeadline, type WorkflowRepository } from '../agent/ports.js';
-import { applyChoice, staleChoice, pendingChoices, currentEvidence } from './query-choices.js';
+import {
+  previousSelection,
+  applyChoice,
+  staleChoice,
+  pendingChoices,
+  currentEvidence,
+} from './query-choices.js';
 import { createLazyPool } from '../db/pool.js';
 import { ConversationError, unauthenticated } from './conversation-repository.js';
 
@@ -21,21 +28,23 @@ import {
 } from './workflow-task-repository.js';
 
 const missing = () => new ConversationError(404, 'RUN_NOT_FOUND', '未找到该运行。');
-const readRetryAvailable = `NOT EXISTS (
+const readRetryAvailable =
+  () => `r.task_tool_calls<${integerSetting(process.env, 'MAX_TOOL_CALLS_PER_RUN', 8, 8)} AND NOT EXISTS (
   SELECT 1 FROM app.idempotency_requests i WHERE i.run_id=r.id AND i.scope='chat.retry'
     AND i.visitor_id=(SELECT visitor_id FROM app.conversations WHERE id=r.conversation_id)
   OFFSET 2 LIMIT 1)`;
-const columns = `r.id, r.conversation_id AS "conversationId", r.user_message_id AS "userMessageId", r.status,
+const columns =
+  () => `r.id, r.conversation_id AS "conversationId", r.user_message_id AS "userMessageId", r.status,
    r.created_at AS "createdAt", r.updated_at AS "updatedAt", r.error_code AS "errorCode",
    r.error_message AS "errorMessage", r.next_event_sequence - 1 AS "lastEventSequence",
    r.interrupt_id AS "interruptId", r.response_deadline_at AS "responseDeadlineAt",
    (SELECT d.id FROM app.form_drafts d WHERE d.run_id = r.id) AS "formDraftId",
    ((r.status = 'failed' AND r.execution_mode = 'read_only' AND NOT EXISTS (SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=r.id) AND EXISTS (
       SELECT 1 FROM app.messages m WHERE m.id = r.user_message_id AND m.chat_follow_up IS NOT NULL
-    )) OR (r.status IN ('failed','waiting_input') AND ${readRetryAvailable} AND EXISTS (
+    )) OR (r.status IN ('failed','waiting_input') AND ${readRetryAvailable()} AND EXISTS (
       SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.status='failed' AND t.plan->>'type'<>'consultation'
     ))) AS "retryableQuestion",
-   CASE WHEN r.status IN ('failed','waiting_input') AND ${readRetryAvailable} THEN COALESCE((
+   CASE WHEN r.status IN ('failed','waiting_input') AND ${readRetryAvailable()} THEN COALESCE((
       SELECT jsonb_agg(jsonb_build_object('taskId',t.task_id,'question',CASE WHEN t.plan->>'visibility'='internal' THEN '重新核对拍场' ELSE t.plan->>'question' END) ORDER BY t.display_order)
       FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.status='failed' AND t.plan->>'type'<>'consultation'
     ),'[]'::jsonb) ELSE '[]'::jsonb END AS "retryableTasks",
@@ -92,7 +101,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
   async function owned(client: PoolClient, digest: string, id: string, now: Date, lock = false) {
     const visitor = await owner(client, digest, now);
     const result = await client.query<RunRow>(
-      `SELECT ${columns} FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id WHERE r.id = $1 AND c.visitor_id = $2${lock ? ' FOR UPDATE OF r' : ''}`,
+      `SELECT ${columns()} FROM app.workflow_runs r JOIN app.conversations c ON c.id = r.conversation_id WHERE r.id = $1 AND c.visitor_id = $2${lock ? ' FOR UPDATE OF r' : ''}`,
       [id, visitor],
     );
     if (!result.rows[0]) throw missing();
@@ -198,7 +207,11 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       now,
     );
   }
-  const tasks = createTaskRepository({ transaction, finalize: savedAnswer });
+  const tasks = createTaskRepository({
+    transaction,
+    finalize: savedAnswer,
+    savePending: saveAnswerMessage,
+  });
   async function failed(
     client: PoolClient,
     id: string,
@@ -312,7 +325,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
           // Recheck the quota under the row lock using a fresh READ COMMITTED snapshot.
           // Idempotent replays have already returned without consuming a new operation.
           const quota = await client.query(
-            `SELECT 1 FROM app.workflow_runs r WHERE r.id=$1 AND ${readRetryAvailable}`,
+            `SELECT 1 FROM app.workflow_runs r WHERE r.id=$1 AND ${readRetryAvailable()}`,
             [id],
           );
           if (!quota.rowCount)
@@ -324,7 +337,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         }
         // A read retry while its sibling waits for the user must not claim the form slot.
         await client.query(
-          "UPDATE app.workflow_runs SET status=CASE WHEN status='waiting_input' THEN status ELSE 'running' END, task_tool_calls=0, checkpoint_id=$3, error_code=NULL,error_message=NULL,updated_at=GREATEST(updated_at,$2), response_deadline_at=CASE WHEN status='waiting_input' THEN NULL ELSE $4::timestamptz END WHERE id=$1",
+          "UPDATE app.workflow_runs SET status=CASE WHEN status='waiting_input' AND interrupt_id IS NOT NULL THEN status ELSE 'running' END, checkpoint_id=$3, error_code=NULL,error_message=NULL,updated_at=GREATEST(updated_at,$2), response_deadline_at=CASE WHEN status='waiting_input' AND interrupt_id IS NOT NULL THEN NULL ELSE $4::timestamptz END WHERE id=$1",
           [id, now, randomUUID(), responseDeadlineAt],
         );
         await event(
@@ -351,9 +364,10 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       if (scheduled)
         return run(
           (
-            await client.query<RunRow>(`SELECT ${columns} FROM app.workflow_runs r WHERE r.id=$1`, [
-              id,
-            ])
+            await client.query<RunRow>(
+              `SELECT ${columns()} FROM app.workflow_runs r WHERE r.id=$1`,
+              [id],
+            )
           ).rows[0]!,
         );
       return run({
@@ -381,7 +395,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
     );
     if (!conversation.rows[0]) throw missing();
     const result = await client.query<RunRow>(
-      `SELECT ${columns} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, "retryableForm" DESC, r.created_at DESC, r.id DESC LIMIT 20`,
+      `SELECT ${columns()} FROM app.workflow_runs r WHERE r.conversation_id = $1 ORDER BY (r.status IN ('queued', 'running')) DESC, (r.status = 'waiting_input') DESC, "retryableForm" DESC, r.created_at DESC, r.id DESC LIMIT 20`,
       [conversationId],
     );
     return result.rows.map(run);
@@ -428,9 +442,9 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
         const deadline = responseDeadline(now);
         await applyChoice(client, request, now, deadline);
         await client.query(
-          `UPDATE app.workflow_runs SET status=CASE WHEN status='waiting_input' THEN status ELSE 'running' END,
+          `UPDATE app.workflow_runs SET status=CASE WHEN status='waiting_input' AND interrupt_id IS NOT NULL THEN status ELSE 'running' END,
             error_code=NULL,error_message=NULL,updated_at=GREATEST(updated_at,$2),
-            response_deadline_at=CASE WHEN status='waiting_input' THEN NULL ELSE $3::timestamptz END WHERE id=$1`,
+            response_deadline_at=CASE WHEN status='waiting_input' AND interrupt_id IS NOT NULL THEN NULL ELSE $3::timestamptz END WHERE id=$1`,
           [id, now, deadline],
         );
         await event(
@@ -467,6 +481,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       });
     },
     claimTask: tasks.claimTask,
+    requestDependency: tasks.requestDependency,
     requestScope: tasks.requestScope,
     heartbeatTask: tasks.heartbeatTask,
     completeTask: tasks.completeTask,
@@ -602,7 +617,7 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
           now,
         );
         const result = await client.query<RunRow>(
-          `SELECT ${columns} FROM app.workflow_runs r WHERE r.id = $1`,
+          `SELECT ${columns()} FROM app.workflow_runs r WHERE r.id = $1`,
           [id],
         );
         return run(result.rows[0]!);
@@ -624,6 +639,9 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
                SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=workflow_runs.id
                  AND t.status IN ('queued','running') AND t.response_deadline_at <= $1
                  AND NOT (t.plan->>'type'='consultation' AND workflow_runs.pending_resume IS NOT NULL)))
+             OR (status IN ('queued','running','waiting_input') AND EXISTS (
+               SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=workflow_runs.id AND t.status='waiting_input'
+                AND t.clarification IS NOT NULL AND (t.clarification->>'expiresAt')::timestamptz <= $1))
            ORDER BY response_deadline_at, id FOR UPDATE SKIP LOCKED LIMIT 10`,
           [now],
         );
@@ -729,7 +747,11 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
             },
             now,
           );
+          const reference = resume
+            ? undefined
+            : await previousSelection(client, row.conversationId, row.id, row.input, now);
           return {
+            ...(reference && { reference }),
             runId: row.id,
             conversationId: row.conversationId,
             input: row.input,

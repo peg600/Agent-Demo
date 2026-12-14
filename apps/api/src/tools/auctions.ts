@@ -17,10 +17,12 @@ export async function answerAuctions(
   const args = task.arguments;
   const q = args.q?.trim() || null;
   const now = new Date();
+  const page = args.page ?? 1;
   const { data, total } = await bounded(signal, timeout, async () => {
     if (
       !eventId &&
       args.recommend &&
+      args.page == null &&
       !args.dateFrom &&
       !args.dateTo &&
       !args.endedBy &&
@@ -39,7 +41,7 @@ export async function answerAuctions(
       };
     }
     const filters = auctionSessionsQuerySchema.parse({
-      page: 1,
+      page,
       pageSize: 5,
       ...(eventId && { eventId }),
       sort: args.status === 'ended' ? 'startDesc' : 'startAsc',
@@ -80,8 +82,11 @@ export async function answerAuctions(
   const list = sessionListSchema.parse({
     kind: 'session_list',
     mode: total === null ? 'recommend' : 'list',
-    ...(args.intent === 'session_detail' && total !== null && total > 1 && { ambiguous: true }),
-    total,
+    ...(args.intent === 'session_detail' &&
+      data.length &&
+      total !== null &&
+      total > 1 && { ambiguous: true }),
+    total: total === null || data.length ? total : 0,
     sessions: data.map((s) => ({
       eventId: s.eventId,
       sessionId: s.id,
@@ -89,8 +94,16 @@ export async function answerAuctions(
       sourceUrl: s.sourceUrl,
     })),
   });
-  if (total !== null && total > data.length)
-    result.answer += `\n共 ${total} 个匹配专场，当前列出前 ${data.length} 个。`;
+  if (total !== null && (total > data.length || args.page)) {
+    const first = (page - 1) * 5 + 1;
+    const last = first + data.length - 1;
+    if (!data.length && total)
+      result.answer = `共 ${total} 个匹配专场，第 ${page} 页没有结果。请指定第 1 至 ${Math.ceil(total / 5)} 页。`;
+    else if (data.length)
+      result.answer +=
+        `\n共 ${total} 个匹配专场，第 ${page}/${Math.ceil(total / 5)} 页，列出第 ${first} 至 ${last} 个。` +
+        (last < total ? `可继续查询第 ${page + 1} 页。` : '');
+  }
   if (list.ambiguous) result.answer += '\n有多个专场符合条件，请提供完整专场名称或开拍日期。';
   return domainAnswerSchema.parse({
     ...result,

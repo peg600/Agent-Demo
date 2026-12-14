@@ -581,7 +581,9 @@ export function useConversations() {
     if (!content || draft.value.length > 4000) return;
     const id = selectedId.value;
     const entry = drafts.get(id) ?? { content: draft.value, clientMessageId: null };
-    const hasOpenForm = workflow.runs.value.some((run) => run.status === 'waiting_input');
+    const hasOpenForm = workflow.runs.value.some(
+      (run) => run.status === 'waiting_input' && !!run.interruptId,
+    );
     clearAnswerTiming();
     if (!entry.clientMessageId && !hasOpenForm) answerTiming.value = { started: performance.now() };
     entry.clientMessageId ??= crypto.randomUUID();

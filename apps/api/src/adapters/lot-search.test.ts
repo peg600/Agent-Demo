@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { lotDocumentId, type LotDocument, type LotReference } from '@gard/contracts';
+import { createHash } from 'node:crypto';
+import {
+  lotDocumentId,
+  lotFingerprint,
+  type LotDocument,
+  type LotReference,
+} from '@gard/contracts';
 import { stageLots } from '../../../ingestion/src/lots.js';
 import { autumnSample } from '../../../ingestion/src/lots-sample.js';
 import { createLotSearch, type LotReadSource } from './lot-search.js';
@@ -48,6 +54,119 @@ async function fixture(duplicateTitle = false) {
 }
 
 describe('isolated lot read adapter', () => {
+  it('reads exactly the requested ranked window over a larger catalogue and goes no further on an empty page', async () => {
+    const { first } = await fixture();
+    const docs = Array.from({ length: 46 }, (_, i) => {
+      const doc = {
+        ...first,
+        lotId: String(900 + i),
+        itemCode: 4000 + i,
+        sourceUrl: first.sourceUrl.replace('itemCode=' + first.itemCode, 'itemCode=' + (4000 + i)),
+      };
+      const fp = lotFingerprint(doc, { model: doc.embeddingModel!, dimensions: 2 }, (text) =>
+        createHash('sha256').update(text).digest('hex'),
+      );
+      return { ...doc, contentHash: fp.contentHash, recordVersion: fp.recordVersion };
+    });
+    const search = vi.fn<LotReadSource['search']>(async (_index, body) => {
+      if (body._source === false) return payload(docs);
+      const ids = (body.query as { ids: { values: string[] } }).ids.values;
+      expect(ids.length).toBeLessThanOrEqual(40);
+      return payload(docs.filter((d) => ids.includes(lotDocumentId(d))).reverse());
+    });
+    const client = createLotSearch({ active: async () => docs.map(reference), search });
+    const actual = [];
+    for (let offset = 0; offset < 50; offset += 7) {
+      const count = vi.fn();
+      const rows = await client.search({ offset, limit: 7 }, signal, undefined, { onCount: count });
+      expect(count).toHaveBeenCalledExactlyOnceWith(docs.length);
+      actual.push(...rows.map((r) => r.lotId));
+    }
+    expect(actual).toEqual(docs.map((d) => d.lotId));
+  });
+  it('only boosts matching inferred style without using it as a source, author or a way around exclusions', async () => {
+    const { first, staged, released, client, search } = await fixture();
+    const passage = first.passages[0]!;
+    const doc = {
+      ...first,
+      extraction: {
+        strategy: 'test',
+        model: 'controlled',
+        features: [
+          {
+            kind: 'style' as const,
+            basis: 'inference' as const,
+            passage: 0,
+            start: 0,
+            end: passage.quote.length,
+            quote: passage.quote,
+            value: '错误风格标签',
+          },
+        ],
+      },
+    };
+    const fp = lotFingerprint(doc, { model: doc.embeddingModel!, dimensions: 2 }, (t) =>
+      createHash('sha256').update(t).digest('hex'),
+    );
+    staged[0] = { ...doc, recordVersion: fp.recordVersion, embeddingKey: fp.embeddingKey };
+    released[0] = reference(staged[0]);
+    const candidates = [staged[1]!, staged[0]];
+    search.mockResolvedValue(payload(candidates));
+    const ranked = await client.search({ semanticText: '错误风格标签' }, signal);
+    expect(ranked[0]?.lotId).toBe(doc.lotId);
+    expect(JSON.stringify(ranked)).not.toContain('错误风格标签');
+    expect(await client.search({ artistName: '错误风格标签' }, signal)).toEqual([]);
+    expect(
+      (
+        await client.search(
+          { semanticText: '错误风格标签', excludeItemCodes: [doc.itemCode] },
+          signal,
+        )
+      ).map((r) => r.lotId),
+    ).not.toContain(doc.lotId);
+    search.mockResolvedValueOnce(payload([staged[0]]));
+    const detail = await client.detail(released[0], signal);
+    expect(detail?.passages).toEqual(first.passages);
+    expect(JSON.stringify(detail)).not.toContain('错误风格标签');
+  });
+  it('reserves the embedding and second ES channel separately, denying the latter before network I/O', async () => {
+    const { client, search, embed } = await fixture();
+    const reserve = vi
+      .fn(async () => true)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const runtime = {
+      signal,
+      runtime: { owner: { kind: 'chat' as const, runId: 'r', taskId: 'A' }, reserve },
+    };
+    await expect(
+      client.search({ semanticText: '游鱼' }, signal, undefined, { runtime }),
+    ).rejects.toMatchObject({ code: 'TOOL_BUDGET' });
+    expect(embed).toHaveBeenCalledOnce();
+    expect(search).toHaveBeenCalledOnce();
+    expect(reserve.mock.calls).toEqual([['tool'], ['tool']]);
+  });
+  it('uses reference-vector and style-text channels with identical filters', async () => {
+    const { first, search, staged, client, embed } = await fixture();
+    search.mockResolvedValueOnce(payload([first]));
+    const other = staged[1]!;
+    const hits = await client.similar(
+      reference(first),
+      { similarityText: '写意', excludeItemCodes: [other.itemCode] },
+      signal,
+    );
+    expect(hits.map((r) => r.itemCode)).toEqual(staged.slice(2).map((d) => d.itemCode));
+    expect(embed).not.toHaveBeenCalled();
+    const scoped = {
+      must_not: [{ terms: { lotId: [first.lotId] } }, { terms: { itemCode: [other.itemCode] } }],
+    };
+    expect(search.mock.calls[1]![1].query).toMatchObject({
+      script_score: { query: { bool: scoped } },
+    });
+    expect(search.mock.calls[2]![1].query).toMatchObject({
+      bool: { ...scoped, must: [{ multi_match: { query: '写意' } }] },
+    });
+  });
   it('keeps authorship separate from provenance, preserves negation and exposes no vectors', async () => {
     const { first, search, client } = await fixture();
     expect(await client.search({ artistName: '孙定国' }, signal)).toEqual([]);

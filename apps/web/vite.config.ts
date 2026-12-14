@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [vue()],
+    // The isolated Playwright server can run beside the local developer server.
+    ...(process.env.GARD_E2E_DATABASE_URL && { cacheDir: 'node_modules/.vite-e2e' }),
     envDir: projectRoot,
     server: {
       host: '127.0.0.1',

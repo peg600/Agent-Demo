@@ -10,8 +10,16 @@ import { z } from 'zod';
 import { checkAbort } from '../agent/errors.js';
 
 const chunks = z
-  .array(z.object({ chunkId: z.string(), hash: z.string().regex(/^[a-f0-9]{64}$/) }))
-  .min(1);
+  .array(
+    z.object({
+      chunkId: z.string(),
+      hash: z.string().regex(/^[a-f0-9]{64}$/),
+      chapter: z.string().trim().min(1).max(300).optional(),
+      location: z.string().optional(),
+    }),
+  )
+  .min(1)
+  .refine((items) => new Set(items.map((c) => c.chunkId)).size === items.length);
 export type ReleasedManifest = SourceManifest & {
   locations?: Map<string, z.infer<typeof chunks>>;
 };

@@ -1,3 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
+import {
+  dependencySchema,
+  sessionRequest,
+  eligibilityTask,
+  synthesize,
+  synthesisReplySchema,
+  type DependencyRequest,
+} from '../agent/synthesis.js';
+import { permitVersionedDispatch } from './workflow-handoff.js';
 import { currentEvidence, newChoices } from './query-choices.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -17,6 +27,7 @@ import { orderedFormTasks, type FormTask } from '../agent/form-planner.js';
 type Row = {
   task_id: string;
   choice_version: number;
+  clarification: { expiresAt: string } | null;
   plan: FormTask;
   display_order: number;
   status:
@@ -86,7 +97,7 @@ const terminal = (row: Row) => ['succeeded', 'failed', 'blocked', 'skipped'].inc
 function userFacing(row: Row) {
   return (
     row.plan.visibility !== 'internal' &&
-    row.status !== 'skipped' &&
+    (row.status !== 'skipped' || (row.result && 'answer' in row.result)) &&
     !(row.plan.runWhen && row.status === 'blocked')
   );
 }
@@ -96,6 +107,7 @@ function visibleCount(items: Row[]) {
 function displayable(row: Row) {
   return (
     terminal(row) ||
+    (row.status === 'waiting_input' && !!row.result) ||
     (row.plan.type === 'consultation' && !!row.result && row.status !== 'cancelled')
   );
 }
@@ -162,7 +174,11 @@ async function previouslyPublished(client: PoolClient, id: string, items: Row[])
 async function guardEvidence(client: PoolClient, items: Row[]) {
   const stale: string[] = [];
   for (const item of items) {
-    if (item.status === 'succeeded' && item.result && !(await currentEvidence(client, item.result)))
+    if (
+      ['succeeded', 'waiting_input'].includes(item.status) &&
+      item.result &&
+      !(await currentEvidence(client, item.result))
+    )
       stale.push(item.task_id);
   }
   if (!stale.length) return;
@@ -191,13 +207,10 @@ export async function publishTaskProgress(
   retryStarted = false,
 ) {
   const ordered = items ?? (await rows(client, id));
-  const waiting = ordered.find((t) => t.status === 'waiting_input');
-  if (waiting) {
-    const paused = descendants(ordered, [waiting.task_id], (t) => t.status === 'queued').filter(
-      (taskId) =>
-        ordered.some(
-          (t) => t.task_id === taskId && t.status === 'queued' && t.response_deadline_at,
-        ),
+  const waiting = ordered.filter((t) => t.status === 'waiting_input').map((t) => t.task_id);
+  if (waiting.length) {
+    const paused = descendants(ordered, waiting, (t) => t.status === 'queued').filter((taskId) =>
+      ordered.some((t) => t.task_id === taskId && t.status === 'queued' && t.response_deadline_at),
     );
     if (paused.length)
       await client.query(
@@ -206,7 +219,28 @@ export async function publishTaskProgress(
       );
   }
   await guardEvidence(client, ordered);
-  const visible = await previouslyPublished(client, id, ordered);
+  // A hidden lookup cannot publish its private answer. The visible question
+  // receives a prompt while its task remains queued and unclaimable.
+  const projected = ordered.map((row): Row => {
+    if (
+      row.status !== 'queued' ||
+      !userFacing(row) ||
+      !ordered.some(
+        (parent) =>
+          parent.clarification &&
+          parent.status === 'waiting_input' &&
+          parent.plan.visibility === 'internal' &&
+          row.plan.dependsOn.includes(parent.task_id),
+      )
+    )
+      return row;
+    return {
+      ...row,
+      status: 'waiting_input',
+      result: { answer: '请在下方选择要核对的对象。', sources: [], feedback: 'feedback' },
+    };
+  });
+  const visible = await previouslyPublished(client, id, projected);
   async function preview(taskId: string | null) {
     const answer = aggregate(visible, visibleCount(ordered));
     await workflowEvent(
@@ -226,7 +260,7 @@ export async function publishTaskProgress(
     );
   }
   if (retryStarted && visible.length) await preview(null);
-  for (const row of ordered) {
+  for (const row of projected) {
     if (row.published || !userFacing(row) || !displayable(row)) continue;
     if (!visible.includes(row)) visible.push(row);
     await preview(row.task_id);
@@ -241,6 +275,14 @@ export async function publishTaskProgress(
 export type TaskFailure = { code: string; message: string };
 type Bindings = {
   transaction: <T>(fn: (client: PoolClient) => Promise<T>) => Promise<T>;
+  savePending: (
+    client: PoolClient,
+    id: string,
+    conversationId: string,
+    answer: AgentAnswer,
+    now: Date,
+    revise: boolean,
+  ) => Promise<void>;
   finalize: (
     client: PoolClient,
     id: string,
@@ -250,7 +292,7 @@ type Bindings = {
     failure: TaskFailure | null,
   ) => Promise<void>;
 };
-export function createTaskRepository({ transaction, finalize }: Bindings) {
+export function createTaskRepository({ transaction, finalize, savePending }: Bindings) {
   async function resolve(
     client: PoolClient,
     run: Run,
@@ -297,7 +339,38 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       row.status = 'skipped';
     }
     const visible = await publishTaskProgress(client, run.id, now, items, retryStarted);
-    if (!items.every(terminal)) return;
+    if (!items.every(terminal)) {
+      // The form's interrupt is managed exclusively by FormRepository. Wait
+      // for independent work to settle before freeing the conversation slot.
+      const questions = items.filter((t) => t.status === 'waiting_input' && t.clarification);
+      if (
+        !questions.length ||
+        items.some((t) => t.status === 'waiting_input' && t.plan.type === 'consultation')
+      )
+        return;
+      const paused = new Set(
+        descendants(
+          items,
+          questions.map((t) => t.task_id),
+          (t) => t.status === 'queued',
+        ),
+      );
+      if (!items.every((t) => terminal(t) || paused.has(t.task_id))) return;
+      const answer = aggregate(visible, visibleCount(items));
+      if (!answer.answer) throw new Error('Missing public clarification prompt');
+      await savePending(client, run.id, run.conversation_id, answer, now, true);
+      await client.query(
+        "UPDATE app.workflow_runs SET status='waiting_input', interrupt_id=NULL, pending_resume=NULL, response_deadline_at=NULL,lease_token=NULL,lease_until=NULL WHERE id=$1",
+        [run.id],
+      );
+      await workflowEvent(
+        client,
+        run.id,
+        { type: 'run.waiting_input', taskId: null, message: '请在对应问题下选择查询对象。' },
+        now,
+      );
+      return;
+    }
     let failure: TaskFailure | null = null;
     if (items.some((t) => t.status === 'failed')) {
       failure = timeout
@@ -396,6 +469,37 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
     if (!items.length) return false;
     if (!run) return true;
     const byId = new Map(items.map((t) => [t.task_id, t]));
+    const expired = items.filter(
+      (t) =>
+        t.status === 'waiting_input' &&
+        t.clarification &&
+        Date.parse(t.clarification.expiresAt) <= +now,
+    );
+    if (expired.length) {
+      // Do not convert expiry into missing policy evidence or open a form.
+      const affected = descendants(
+        items,
+        expired.map((t) => t.task_id),
+        (t) => t.status === 'queued',
+      );
+      for (const taskId of affected) {
+        const task = byId.get(taskId)!;
+        const display = task.plan.visibility !== 'internal' && task.plan.type !== 'consultation';
+        await client.query(
+          "UPDATE app.workflow_tasks SET status='skipped',clarification=NULL,result=$3::jsonb,response_deadline_at=NULL,published=false WHERE run_id=$1 AND task_id=$2",
+          [
+            id,
+            taskId,
+            JSON.stringify(
+              display
+                ? { answer: '选项已过期，请重新查询。', sources: [], feedback: 'feedback' }
+                : { reason: 'selection_expired' },
+            ),
+          ],
+        );
+        task.status = 'skipped';
+      }
+    }
     const order = orderedFormTasks({ tasks: items.map((t) => t.plan) });
     for (const plan of order) {
       const task = byId.get(plan.taskId)!;
@@ -421,6 +525,11 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
   function dispatchTasks(id: string, token: string, tasks: FormTask[], now: Date) {
     const plan = orderedFormTasks({ tasks }, 5, 'generated');
     return transaction(async (client) => {
+      if (
+        plan.some((task) => task.schemaVersion !== undefined) &&
+        !(await permitVersionedDispatch(client))
+      )
+        return false;
       const run = (
         await client.query<Run>(
           `SELECT ${parentColumns} FROM app.workflow_runs r WHERE r.id=$1 AND r.status='running'
@@ -480,7 +589,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
               UNION ALL
               SELECT p.id FROM app.workflow_runs p
               WHERE p.status='queued' AND p.pending_resume IS NOT NULL AND EXISTS (
-                SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=p.id AND t.status='waiting_input'))
+                SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=p.id AND t.status='waiting_input' AND t.plan->>'type'='consultation'))
             SELECT r.id FROM app.workflow_runs r WHERE ${active} AND r.id IN (SELECT run_id FROM candidates)
               AND (SELECT count(*) FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.status='running' AND t.lease_until>$1)<2
           ORDER BY r.created_at,r.id FOR UPDATE OF r SKIP LOCKED LIMIT 1`,
@@ -536,7 +645,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
         }
         const attempt = resume ? 1 : task.attempts + 1;
         // Consultation resumes are user-authorized operations, separate from tool retries.
-        const tool = task.plan.type === 'knowledge' || task.plan.type === 'auction';
+        const tool = ['knowledge', 'auction', 'synthesis'].includes(task.plan.type);
         if (attempt > 3 || (tool && run.task_tool_calls >= maximum)) {
           await recordFailure(client, run, task);
           await resolve(client, run, now);
@@ -576,7 +685,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
             type: 'task.started',
             taskId: task.plan.visibility === 'internal' ? null : task.task_id,
             message:
-              task.plan.visibility === 'internal' ? '正在核对所属专场。' : '正在处理这项问题。',
+              task.plan.visibility === 'internal' ? '正在核对适用范围。' : '正在处理这项问题。',
           },
           now,
         );
@@ -611,64 +720,41 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       return null;
     });
   }
-  // A policy worker can only request a direct, read-only session lookup.
-  // The same parent lock fences lease transfer, deduplication and the DAG rewrite.
-  function requestScope(id: string, taskId: string, token: string, now: Date) {
+  // Reconstruct the proposed dependency from the persisted plan. A worker
+  // may report a missing field but never provides a tool or arbitrary plan.
+  function requestDependency(
+    id: string,
+    taskId: string,
+    token: string,
+    request: DependencyRequest,
+    now: Date,
+  ) {
+    const validated = dependencySchema.safeParse(request);
+    if (!validated.success) return Promise.resolve(false);
+    const need = validated.data;
     return fenced(id, taskId, token, now, async (client, run, row) => {
-      const lookup = row.plan.scopeLookup;
-      if (
-        row.plan.type !== 'knowledge' ||
-        !lookup ||
-        row.plan.dependsOn.length ||
-        row.plan.schemaVersion !== 2
-      )
-        return false;
+      if (row.plan.schemaVersion !== 2 || row.plan.planRevision) return false;
       const items = await rows(client, id);
       const maximum = integerSetting(process.env, 'MAX_TASKS_PER_MESSAGE', 5, 5);
       const tools = integerSetting(process.env, 'MAX_TOOL_CALLS_PER_RUN', 8, 8);
-      const reusable = items.find((t) => {
-        const a = t.plan.arguments;
-        return (
-          t.plan.type === 'auction' &&
-          t.plan.schemaVersion === 2 &&
-          !t.plan.dependsOn.length &&
-          !t.plan.selectedEvent &&
-          !t.plan.selectedSession &&
-          !t.plan.selectedLot &&
-          ['queued', 'running', 'succeeded'].includes(t.status) &&
-          a.intent === 'session_detail' &&
-          a.q === lookup.q &&
-          (a.eventQuery ?? null) === lookup.eventQuery &&
-          !a.city &&
-          !a.category &&
-          !a.subject &&
-          !a.dateFrom &&
-          !a.dateTo &&
-          !a.endedBy &&
-          !a.status &&
-          !a.lot &&
-          !a.recommend
-        );
-      });
-      const affordable =
-        run.task_tool_calls + (reusable ? 1 : 2) <= tools &&
-        run.runtime_tool_calls + (reusable ? 1 : 4) <= 24 &&
-        (!row.response_deadline_at || +row.response_deadline_at - +now >= 600);
       const plan = { ...row.plan };
-      delete plan.scopeLookup;
-      if (!affordable || (!reusable && items.length >= maximum)) {
-        plan.type = 'clarify';
-      } else {
-        const next = reusable?.plan ?? {
-          taskId: 'scope_' + randomUUID().replaceAll('-', ''),
-          type: 'auction' as const,
-          visibility: 'internal' as const,
-          schemaVersion: 2 as const,
+      let lookup: FormTask;
+      let reusable: Row | undefined;
+      const freshId = 'dep_' + randomUUID().replaceAll('-', '');
+      if (need.target === 'auction') {
+        const scope = plan.scopeLookup;
+        if (plan.type !== 'knowledge' || !scope || plan.dependsOn.length) return false;
+        delete plan.scopeLookup;
+        lookup = {
+          taskId: freshId,
+          type: 'auction',
+          schemaVersion: 2,
+          visibility: 'internal',
           dependsOn: [],
-          question: '核对专场 ' + lookup.q,
+          question: '核对专场 ' + scope.q,
           arguments: {
-            ...lookup,
-            intent: 'session_detail' as const,
+            ...scope,
+            intent: 'session_detail',
             city: null,
             category: null,
             status: null,
@@ -677,32 +763,118 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
             recommend: false,
           },
         };
-        plan.dependsOn = [next.taskId];
-        plan.bindings = [{ fromTask: next.taskId, as: 'scope', select: 'sessionScopes' }];
-        orderedFormTasks(
-          {
-            tasks: [
-              ...items.map((t) => (t.task_id === taskId ? plan : t.plan)),
-              ...(reusable ? [] : [next]),
-            ],
-          },
-          maximum,
-        );
-        if (!reusable)
-          await client.query(
-            'INSERT INTO app.workflow_tasks (run_id,task_id,display_order,plan,checkpoint_id,response_deadline_at) VALUES ($1,$2,$3,$4::jsonb,$5,$6)',
-            [
-              id,
-              next.taskId,
-              items.length,
-              JSON.stringify(next),
-              randomUUID(),
-              row.response_deadline_at,
-            ],
+        reusable = items.find((t) => {
+          const a = t.plan.arguments;
+          return (
+            t.plan.type === 'auction' &&
+            t.plan.schemaVersion === 2 &&
+            !t.plan.dependsOn.length &&
+            !t.plan.selectedEvent &&
+            !t.plan.selectedSession &&
+            !t.plan.selectedLot &&
+            a.intent === 'session_detail' &&
+            a.q === scope.q &&
+            (a.eventQuery ?? null) === scope.eventQuery &&
+            !a.city &&
+            !a.category &&
+            !a.subject &&
+            !a.dateFrom &&
+            !a.dateTo &&
+            !a.endedBy &&
+            !a.status &&
+            !a.lot &&
+            !a.recommend &&
+            (!a.page || a.page === 1)
           );
+        });
+      } else {
+        const spec = plan.combine;
+        if (
+          plan.type !== 'synthesis' ||
+          !spec ||
+          spec.policy ||
+          spec.catalogue !== need.fromTask ||
+          plan.dependsOn.length !== 1 ||
+          plan.dependsOn[0] !== need.fromTask
+        )
+          return false;
+        const source = items.find((t) => t.task_id === need.fromTask);
+        if (
+          source?.status !== 'succeeded' ||
+          source.plan.type !== 'auction' ||
+          !source.plan.arguments.lot ||
+          !source.result
+        )
+          return false;
+        if (!(await currentEvidence(client, source.result))) {
+          // Evidence can be withdrawn after claim. End this lease in the same
+          // transaction, without creating a child or delaying other branches.
+          await recordFailure(client, run, row);
+          await resolve(client, run, now);
+          return true;
+        }
+        lookup = eligibilityTask(freshId, spec.catalogue, spec.channel, plan.arguments);
+        reusable = items.find(
+          (t) =>
+            t.plan.type === 'knowledge' &&
+            t.plan.schemaVersion === 2 &&
+            t.plan.dependsOn.length === 1 &&
+            t.plan.dependsOn[0] === need.fromTask &&
+            t.plan.question === lookup.question,
+        );
       }
+      if (
+        reusable &&
+        !['queued', 'running', 'succeeded', 'waiting_input'].includes(reusable.status)
+      )
+        reusable = undefined;
+      // Every new edge is checked before inserting anything. Reaching the
+      // requester from the proposed parent would create a transitive cycle.
+      const cyclic = descendants(items, [taskId], () => true);
+      const refused =
+        cyclic.includes(reusable?.task_id ?? lookup.taskId) ||
+        lookup.dependsOn.some((x) => cyclic.includes(x)) ||
+        (!reusable && items.length >= maximum) ||
+        run.task_tool_calls + 1 + (reusable?.status === 'succeeded' ? 0 : 1) > tools ||
+        run.runtime_tool_calls +
+          (reusable?.status === 'succeeded' ? 0 : need.target === 'auction' ? 3 : 1) +
+          (need.target === 'auction' ? 1 : 0) >
+          24 ||
+        (row.response_deadline_at && +row.response_deadline_at - +now < 600);
+      plan.planRevision = Math.max(1, ...items.map((t) => t.plan.planRevision ?? 1)) + 1;
+      if (refused) {
+        if (plan.type === 'knowledge') plan.type = 'clarify';
+      } else {
+        const next = reusable?.task_id ?? lookup.taskId;
+        plan.dependsOn = [...plan.dependsOn, next];
+        if (need.target === 'auction')
+          plan.bindings = [{ fromTask: next, as: 'scope', select: 'sessionScopes' }];
+        else plan.combine = { ...plan.combine!, policy: next };
+      }
+      const creating = !refused && !reusable;
+      orderedFormTasks(
+        {
+          tasks: [
+            ...items.map((t) => (t.task_id === taskId ? plan : t.plan)),
+            ...(creating ? [lookup] : []),
+          ],
+        },
+        5,
+      );
+      if (creating)
+        await client.query(
+          'INSERT INTO app.workflow_tasks (run_id,task_id,display_order,plan,checkpoint_id,response_deadline_at) VALUES ($1,$2,$3,$4::jsonb,$5,$6)',
+          [
+            id,
+            lookup.taskId,
+            items.length,
+            JSON.stringify(lookup),
+            randomUUID(),
+            row.response_deadline_at,
+          ],
+        );
       await client.query(
-        "UPDATE app.workflow_tasks SET status='queued',plan=$3::jsonb,attempts=0,lease_token=NULL,lease_until=NULL WHERE run_id=$1 AND task_id=$2",
+        "UPDATE app.workflow_tasks SET status='queued',plan=$3::jsonb, attempts=0,lease_token=NULL,lease_until=NULL WHERE run_id=$1 AND task_id=$2",
         [id, taskId, JSON.stringify(plan)],
       );
       await workflowEvent(
@@ -710,17 +882,43 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
         id,
         {
           type: 'plan.ready',
-          message: plan.type === 'clarify' ? '需要进一步确认专场。' : '正在核对专场范围。',
+          message: refused ? '需要进一步确认查询范围。' : '正在核对适用范围。',
           taskId: null,
         },
         now,
       );
+      // A reused dependency can already be waiting for a choice.
+      if (reusable?.status === 'waiting_input') await resolve(client, run, now);
       return true;
     });
   }
+  function requestScope(id: string, taskId: string, token: string, now: Date) {
+    return requestDependency(id, taskId, token, sessionRequest, now);
+  }
   function completeTask(id: string, taskId: string, token: string, answer: AgentAnswer, now: Date) {
-    const parsed = taskAnswerSchema.parse(answer);
+    const proof = 'synthesisChoices' in answer ? synthesisReplySchema.parse(answer) : undefined;
+    const parsed = taskAnswerSchema.parse(
+      proof
+        ? {
+            answer: proof.answer,
+            sources: proof.sources,
+            ...(proof.feedback && { feedback: proof.feedback }),
+          }
+        : answer,
+    );
     return fenced(id, taskId, token, now, async (client, run, row) => {
+      if ((row.plan.type === 'synthesis') !== !!proof)
+        throw Error('Missing or unexpected synthesis decision');
+      if (proof) {
+        const upstream = await rows(client, id);
+        const inputs = row.plan.dependsOn.map((dep) => {
+          const source = upstream.find((t) => t.task_id === dep && t.status === 'succeeded');
+          if (!source?.result) throw Error('Missing synthesis input');
+          return { ...source.result, question: source.plan.question, taskId: source.task_id };
+        });
+        const expected = synthesize(row.plan, inputs, proof.synthesisChoices);
+        if (!isDeepStrictEqual(expected, proof)) throw Error('Unverified synthesis result');
+      }
       const domain =
         row.plan.schemaVersion === 2 && ['auction', 'knowledge'].includes(row.plan.type);
       if (
@@ -754,26 +952,30 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       const choice = newChoices(id, row.plan, parsed, row.choice_version + 1, now);
       if (choice && row.plan.visibility === 'internal') {
         const target = (await rows(client, id)).find(
-          (t) => t.plan.type === 'knowledge' && t.plan.dependsOn.includes(taskId),
+          (t) =>
+            t.plan.visibility !== 'internal' &&
+            ['knowledge', 'synthesis'].includes(t.plan.type) &&
+            t.plan.dependsOn.includes(taskId),
         );
         choice.question = target?.plan.question ?? '请选择要查询的拍卖场次';
       }
       await client.query(
-        "UPDATE app.workflow_tasks SET status='succeeded',result=$3::jsonb,published=false,lease_token=NULL,lease_until=NULL,clarification=$4::jsonb,choice_version=choice_version+1 WHERE run_id=$1 AND task_id=$2",
+        "UPDATE app.workflow_tasks SET status=CASE WHEN $4::jsonb IS NULL THEN 'succeeded' ELSE 'waiting_input' END, result=$3::jsonb,published=false,lease_token=NULL,lease_until=NULL,response_deadline_at=NULL,clarification=$4::jsonb,choice_version=choice_version+1 WHERE run_id=$1 AND task_id=$2",
         [id, taskId, JSON.stringify(parsed), choice ? JSON.stringify(choice) : null],
       );
       if (row.plan.type === 'consultation' && run.pending_resume != null)
         await client.query('UPDATE app.workflow_runs SET pending_resume=NULL WHERE id=$1', [id]);
-      await workflowEvent(
-        client,
-        id,
-        {
-          type: 'task.completed',
-          taskId: row.plan.visibility === 'internal' ? null : taskId,
-          message: '这项问题已处理。',
-        },
-        now,
-      );
+      if (!choice)
+        await workflowEvent(
+          client,
+          id,
+          {
+            type: 'task.completed',
+            taskId: row.plan.visibility === 'internal' ? null : taskId,
+            message: '这项问题已处理。',
+          },
+          now,
+        );
       await resolve(client, run, now);
       return true;
     });
@@ -852,6 +1054,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
   return {
     dispatchTasks,
     requestScope,
+    requestDependency,
     claimTask,
     completeTask,
     failTask,

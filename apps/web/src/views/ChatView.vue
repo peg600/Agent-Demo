@@ -334,7 +334,9 @@ function onInput(event: Event) {
                 responseWaitExpired
                   ? '本次等待已结束'
                   : activeRun
-                    ? statusLabels[activeRun.status]
+                    ? activeRun.status === 'waiting_input' && !activeRun.interruptId
+                      ? '等待选择查询对象'
+                      : statusLabels[activeRun.status]
                     : '读取运行状态…'
               }}</strong>
               <button

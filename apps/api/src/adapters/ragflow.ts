@@ -17,51 +17,79 @@ import {
   type AnswerSource,
   type SourceManifest,
   type KnowledgeScope,
+  type PolicyAudience,
 } from '@gard/contracts';
+import type { RuntimeOptions } from '../agent/ports.js';
+import { meteredTool } from '../agent/online-runtime.js';
 export { sourceManifestSchema, type SourceManifest } from '@gard/contracts';
 export type KnowledgeChunk = AnswerSource & {
   text: string;
   score: number;
+  chapter?: string | undefined;
   scope?: KnowledgeScope | undefined;
 };
 export type PolicyScope = Extract<KnowledgeScope, { kind: 'session' }>;
+export type PolicyRestrictions = PolicyAudience & {
+  // Only the validated dependency projection may supply lot IDs.
+  lotIds?: readonly string[];
+};
+type ReadContext = (
+  anchor: KnowledgeChunk,
+  signal: AbortSignal,
+  scope?: PolicyScope,
+  restrictions?: PolicyRestrictions,
+) => Promise<KnowledgeChunk[]>;
 export interface KnowledgeRetriever {
-  retrieve(question: string, signal: AbortSignal, scope?: PolicyScope): Promise<KnowledgeChunk[]>;
-  context?(
-    anchor: KnowledgeChunk,
+  retrieve(
+    question: string,
     signal: AbortSignal,
     scope?: PolicyScope,
+    restrictions?: PolicyRestrictions,
+    runtime?: RuntimeOptions,
   ): Promise<KnowledgeChunk[]>;
+  context?: ReadContext;
+  chapter?: ReadContext;
   current?(
     sources: readonly AnswerSource[],
     signal: AbortSignal,
     scope?: PolicyScope,
+    restrictions?: PolicyRestrictions,
   ): Promise<boolean>;
 }
 
-// Existing unscoped documents remain useful for general questions only.
-export function appliesTo(scope: KnowledgeScope | undefined, target?: PolicyScope) {
-  if (!target) return !scope || scope.kind === 'general' || scope.kind === 'unknown';
-  // An event announcement can contain exceptions for particular sessions.
-  // Until passage-level applicability is available, require an exact session.
-  return (
-    scope?.kind === 'session' &&
-    scope.eventId === target.eventId &&
-    scope.sessionId === target.sessionId
-  );
+export function appliesTo(
+  scope: KnowledgeScope | undefined,
+  target?: PolicyScope,
+  restrictions?: PolicyRestrictions,
+) {
+  if (!scope || scope.kind === 'unknown') return !target;
+  if (scope.role && scope.role !== (restrictions?.role ?? target?.role)) return false;
+  if (scope.channel && scope.channel !== (restrictions?.channel ?? target?.channel)) return false;
+  if (!target) return scope.kind === 'general';
+  if (
+    scope.kind !== 'session' ||
+    scope.eventId !== target.eventId ||
+    scope.sessionId !== target.sessionId
+  )
+    return false;
+  if (!scope.lotId) return true;
+  if (target.lotId && scope.lotId !== target.lotId) return false;
+  return restrictions?.lotIds?.includes(scope.lotId) ?? Boolean(target.lotId);
 }
+
 function eligible(
   source: SourceManifest['sources'][number],
   datasets: string[],
   now: Date,
   target?: PolicyScope,
+  restrictions?: PolicyRestrictions,
 ) {
   return (
     source.approved &&
     datasets.includes(source.datasetId) &&
     new Date(source.effectiveAt) <= now &&
     new Date(source.expiresAt) > now &&
-    appliesTo(source.scope, target)
+    appliesTo(source.scope, target, restrictions)
   );
 }
 const responseSchema = z.object({
@@ -89,13 +117,14 @@ export function normalizeRetrieval(
   datasetIds: string[],
   now: Date,
   target?: PolicyScope,
+  restrictions?: PolicyRestrictions,
 ): KnowledgeChunk[] {
   const parsed = responseSchema.safeParse(payload);
   if (!parsed.success || parsed.data.code !== 0 || !parsed.data.data)
     throw new AgentError('RETRIEVAL_RESPONSE', '知识检索返回无效结果。');
   const sources = new Map(
     manifest.sources
-      .filter((s) => eligible(s, datasetIds, now, target))
+      .filter((s) => eligible(s, datasetIds, now, target, restrictions))
       .map((s) => [s.documentId, s]),
   );
   const seen = new Set<string>();
@@ -244,39 +273,48 @@ export function createKnowledgeRetriever(
     sources: readonly AnswerSource[],
     signal: AbortSignal,
     target?: PolicyScope,
+    restrictions?: PolicyRestrictions,
   ) {
     const manifest = await readManifest(env, signal);
     const datasetIds = datasets(manifest);
     const now = new Date();
     return sources.every((item) =>
       manifest.sources.some(
-        (source) => matchesRelease(item, source) && eligible(source, datasetIds, now, target),
+        (source) =>
+          matchesRelease(item, source) && eligible(source, datasetIds, now, target, restrictions),
       ),
     );
   }
-  return {
-    current,
-    async context(anchor, signal, target) {
-      if (!appliesTo(anchor.scope, target)) return [];
+  function readContext(wholeChapter: boolean): ReadContext {
+    return async (anchor, signal, target, restrictions) => {
+      if (!appliesTo(anchor.scope, target, restrictions)) return [];
       const manifest = await readManifest(env, signal);
       const source = manifest.sources.find(
-        (s) => matchesRelease(anchor, s) && eligible(s, datasets(manifest), new Date(), target),
+        (s) =>
+          matchesRelease(anchor, s) &&
+          eligible(s, datasets(manifest), new Date(), target, restrictions),
       );
       if (!source) return [];
       if (!manifest.locations || source.version === '官网核对-2026-12-06')
-        return guideContext(anchor, signal);
-      // RAGFlow relevance order is not document order. Use the publication's
-      // approved locations, rechecking each adjacent block against its digest.
+        return wholeChapter ? [] : guideContext(anchor, signal);
+      // Only approved locations determine order and chapter boundaries.
       const order = manifest.locations.get(source.documentId);
       const at =
         order?.findIndex((l) => l.chunkId === anchor.id && l.hash === digest(anchor.text.trim())) ??
         -1;
-      if (!order || at < 0 || order.length === 1) return [];
+      if (!order || at < 0) return [];
+      const chapter = order[at]!.chapter;
+      if (wholeChapter && (!chapter || chapter !== anchor.chapter)) return [];
+      const locations = wholeChapter
+        ? order.filter((entry) => entry.chapter === chapter)
+        : order.filter((entry, i) => Math.abs(at - i) === 1 && entry.chapter === chapter);
+      // Never silently truncate an exception from a chapter.
+      if (!locations.length || locations.length > 10) return [];
       if (
         !env.RAGFLOW_API_KEY ||
         ![source.datasetId, source.documentId].every((s) => /^[a-z0-9_-]{1,100}$/iu.test(s))
       )
-        throw new AgentError('KNOWLEDGE_SOURCES', '无法核对相邻条款。');
+        throw new AgentError('KNOWLEDGE_SOURCES', '无法核对条款。');
       const endpoint = new URL(
         '/api/v1/datasets/' +
           source.datasetId +
@@ -290,27 +328,34 @@ export function createKnowledgeRetriever(
         redirect: 'error',
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       });
-      if (!response.ok)
-        throw new AgentError('RETRIEVAL_UNAVAILABLE', '暂时无法核对相邻条款。', true);
+      if (!response.ok) throw new AgentError('RETRIEVAL_UNAVAILABLE', '暂时无法核对条款。', true);
       const result = neighboursSchema.safeParse(await response.json());
-      if (!result.success) throw new AgentError('RETRIEVAL_RESPONSE', '相邻条款返回无效。');
+      if (!result.success) throw new AgentError('RETRIEVAL_RESPONSE', '条款返回无效。');
       const nearby: KnowledgeChunk[] = [];
-      for (const location of [order[at - 1], order[at + 1]]) {
-        if (!location) continue;
-        const chunk = result.data.data.chunks.find((c) => c.id === location.chunkId);
+      let remaining = 6000;
+      for (const location of locations) {
+        const matches = result.data.data.chunks.filter((c) => c.id === location.chunkId);
+        const chunk = matches[0];
         if (
           !chunk ||
+          matches.length !== 1 ||
           chunk.dataset_id !== source.datasetId ||
           chunk.document_id !== source.documentId ||
           chunk.available === false ||
           digest(chunk.content.trim()) !== location.hash
         )
-          throw new AgentError('RETRIEVAL_RESPONSE', '相邻条款与已发布版本不符。');
+          throw new AgentError('RETRIEVAL_RESPONSE', '条款与已发布版本不符。');
+        if (chunk.content.length > 2000 || (remaining -= chunk.content.length) < 0) return [];
         nearby.push({ ...anchor, id: chunk.id, text: chunk.content, excerpt: chunk.content });
       }
-      return (await current([anchor], signal, target)) ? nearby : [];
-    },
-    async retrieve(question, signal, target) {
+      return (await current([anchor], signal, target, restrictions)) ? nearby : [];
+    };
+  }
+  return {
+    current,
+    context: readContext(false),
+    chapter: readContext(true),
+    async retrieve(question, signal, target, restrictions, runtime) {
       if (
         !env.RAGFLOW_API_KEY ||
         (!fromDatabase(env) && (!configuredIds.length || configuredIds.length > 20))
@@ -320,7 +365,9 @@ export function createKnowledgeRetriever(
       const manifest = await readManifest(env, signal);
       const datasetIds = datasets(manifest);
       const now = new Date();
-      const allowed = manifest.sources.filter((s) => eligible(s, datasetIds, now, target));
+      const allowed = manifest.sources.filter((s) =>
+        eligible(s, datasetIds, now, target, restrictions),
+      );
       // An empty filter may expand to the whole dataset. Fail closed instead.
       if (!allowed.length) return [];
       const startedAt = Date.now();
@@ -335,27 +382,33 @@ export function createKnowledgeRetriever(
             const batch = allowed.filter((s) => batchIds.includes(s.datasetId));
             let response: Response;
             try {
-              response = await fetcher(new URL('/api/v1/retrieval', base), {
-                method: 'POST',
-                redirect: 'error',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${env.RAGFLOW_API_KEY}`,
-                },
-                body: JSON.stringify({
-                  question,
-                  dataset_ids: batchIds,
-                  document_ids: batch.map((s) => s.documentId),
-                  page: 1,
-                  page_size: 10,
-                  similarity_threshold: 0.2,
-                  keywords_similarity_weight: 0.7,
-                  highlight: false,
-                  include_knowledge_compilation: false,
-                }),
-                signal: requestSignal,
-              });
-            } catch {
+              const send = (active: AbortSignal) =>
+                fetcher(new URL('/api/v1/retrieval', base), {
+                  method: 'POST',
+                  redirect: 'error',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${env.RAGFLOW_API_KEY}`,
+                  },
+                  body: JSON.stringify({
+                    question,
+                    dataset_ids: batchIds,
+                    document_ids: batch.map((s) => s.documentId),
+                    page: 1,
+                    page_size: 10,
+                    similarity_threshold: 0.2,
+                    keywords_similarity_weight: 0.7,
+                    highlight: false,
+                    include_knowledge_compilation: false,
+                  }),
+                  signal: active,
+                });
+              response =
+                i === 0
+                  ? await send(requestSignal)
+                  : await meteredTool(runtime, 'retrieval_batch', requestSignal, send);
+            } catch (error) {
+              if (error instanceof AgentError) throw error;
               throw new AgentError('RETRIEVAL_UNAVAILABLE', '知识检索暂不可用。', true);
             }
             if (!response.ok)
@@ -379,16 +432,22 @@ export function createKnowledgeRetriever(
               batchIds,
               new Date(),
               target,
+              restrictions,
             );
             for (const item of normalized) {
-              if (
-                manifest.locations &&
-                !manifest.locations
-                  .get(item.documentId)
-                  ?.some((l) => l.chunkId === item.id && l.hash === digest(item.text.trim()))
-              )
+              const location = manifest.locations
+                ?.get(item.documentId)
+                ?.find((l) => l.chunkId === item.id && l.hash === digest(item.text.trim()));
+              if (manifest.locations && !location)
                 throw new AgentError('RETRIEVAL_RESPONSE', '索引内容与已发布版本不符。');
-              found.push(item);
+              // A sole approved block is already the whole chapter. A
+              // multi-block chapter must be checked before using any amount.
+              const multipart =
+                location?.chapter &&
+                manifest.locations
+                  ?.get(item.documentId)
+                  ?.some((l) => l.chunkId !== location.chunkId && l.chapter === location.chapter);
+              found.push({ ...item, ...(multipart && { chapter: location.chapter }) });
             }
           }
           return selectedIds.length > 20
@@ -399,7 +458,11 @@ export function createKnowledgeRetriever(
       await recordOperation('retriever', 'ragflow.retrieval', startedAt, {
         metadata: { datasets: datasetIds.length, chunks: chunks.length },
       });
-      if (manifest.locations && chunks.length && !(await current(chunks, signal, target)))
+      if (
+        manifest.locations &&
+        chunks.length &&
+        !(await current(chunks, signal, target, restrictions))
+      )
         throw new AgentError('KNOWLEDGE_SOURCES', '知识版本发生变化，请重新查询。', true);
       return chunks;
     },

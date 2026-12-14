@@ -56,8 +56,16 @@ const passageLabels = {
 
 function evidence(doc: z.infer<typeof detailSchema>, question: string) {
   const lines: string[] = [];
+  const preferred = /几条|几尾|几只|多少条|数量|画了什么/u.test(question)
+    ? 'depiction'
+    : /来源|征集|来自|家属/u.test(question)
+      ? 'provenance'
+      : /上款|赠给|题赠/u.test(question)
+        ? 'dedicatee'
+        : undefined;
+  const priority = (p: (typeof doc.passages)[number]) => (p.kind === preferred ? 0 : 1);
   let left = 9500;
-  for (const p of doc.passages) {
+  for (const p of [...doc.passages].sort((a, b) => priority(a) - priority(b))) {
     const line = passageLabels[p.kind] + ' · ' + p.quote;
     if (line.length > left) {
       lines.push('其余内容请查阅原始图录。');
@@ -89,6 +97,13 @@ export async function executeLot(
   const request = lotRequestSchema.parse(args.lot);
   const timeout = deps.toolTimeout ?? 15000;
   const now = new Date();
+  let matchCount: number | undefined;
+  const paging = {
+    runtime: options,
+    onCount(total: number) {
+      matchCount = total;
+    },
+  };
   const runtime = onlineRuntime(
     'auction',
     options,
@@ -121,7 +136,7 @@ export async function executeLot(
         inputSchema: querySchema,
         outputSchema: pageSchema,
         execute: ({ query, sessions }, c) =>
-          bounded(c.signal, timeout, (s) => lots.search(query, s, sessions)),
+          bounded(c.signal, timeout, (s) => lots.search(query, s, sessions, paging)),
       }),
       defineTool({
         name: 'get_lot_detail',
@@ -136,7 +151,7 @@ export async function executeLot(
         inputSchema: querySchema.extend({ ref: lotRefSchema }),
         outputSchema: pageSchema,
         execute: ({ ref, query, sessions }, c) =>
-          bounded(c.signal, timeout, (s) => lots.similar(ref, query, s, sessions)),
+          bounded(c.signal, timeout, (s) => lots.similar(ref, query, s, sessions, paging)),
       }),
       defineTool({
         name: 'get_session_detail',
@@ -278,6 +293,15 @@ export async function executeLot(
     return none('请提供要查询的作品名或图录号。');
   if (choose && request.semanticText) return none('请用作品名或图录号定位具体拍品。');
   const limit = request.limit ?? 5;
+  const page = args.page ?? 1;
+  const offset = (page - 1) * limit;
+  if (request.mode === 'detail' && page > 1)
+    return none('请先通过列表翻页确认具体拍品，再查询详情。');
+  const semanticText = request.semanticText?.trim();
+  const expanded =
+    semanticText && /游鱼|鱼藻|水族/u.test(semanticText)
+      ? [...new Set([semanticText, '游鱼', '鱼藻', '水族'])].join(' ').slice(0, 500)
+      : semanticText;
   const query: LotQuery = lotQuerySchema.parse({
     ...(eventId && { eventId }),
     ...(request.artistName && { artistName: request.artistName }),
@@ -285,19 +309,43 @@ export async function executeLot(
     ...(request.itemCode && { itemCode: request.itemCode }),
     ...(request.creationYear && { creationYear: request.creationYear }),
     ...(request.text && { text: request.text }),
-    ...(request.semanticText && { semanticText: request.semanticText }),
+    ...(expanded && { semanticText: expanded }),
+    ...(!choose && { offset }),
+    ...(request.mode !== 'similar' &&
+      request.excludeItemCodes?.length && { excludeItemCodes: request.excludeItemCodes }),
     limit: choose ? 6 : limit + 1,
   });
   const scope = sessionIds ? { sessions: sessionIds } : {};
-  let matches = await runtime.call('search_lots', { query, ...scope });
   let detail: z.infer<typeof detailSchema> | undefined;
+  let matches: LotSummary[];
   let seedLot: LotReference | undefined;
   let mode: 'list' | 'recommend' | 'detail' = request.mode === 'recommend' ? 'recommend' : 'list';
   if (task.selectedLot) {
     if (!choose) throw changed();
     const ref = task.selectedLot;
-    matches = matches.filter((l) => l.lotId === ref.lotId && l.recordVersion === ref.recordVersion);
-    if (matches.length !== 1) throw changed();
+    const selected = await runtime.call('get_lot_detail', ref);
+    if (
+      !selected ||
+      selected.lotId !== ref.lotId ||
+      selected.recordVersion !== ref.recordVersion ||
+      (sessionIds && !sessionIds.includes(selected.sessionId)) ||
+      (eventId && selected.eventId !== eventId) ||
+      (query.artistName && selected.artistName !== query.artistName) ||
+      (query.itemCode && selected.itemCode !== query.itemCode) ||
+      (query.title && selected.title !== query.title) ||
+      (query.creationYear && selected.creationYear !== query.creationYear) ||
+      query.excludeItemCodes?.includes(selected.itemCode) ||
+      (query.text &&
+        ![selected.title, ...selected.passages.map((p) => p.quote)].some((line) =>
+          line.includes(query.text!),
+        ))
+    )
+      throw changed();
+    const { passages, ...summary } = selected;
+    matches = [summary];
+    if (request.mode === 'detail') detail = { ...summary, passages };
+  } else {
+    matches = await runtime.call('search_lots', { query, ...scope });
   }
   if (choose && matches.length > 1) {
     const candidates = matches.slice(0, 5);
@@ -307,24 +355,41 @@ export async function executeLot(
       sessions: [],
       lots: candidates,
       ambiguous: true,
-      total: matches.length,
+      total: matchCount ?? matches.length,
     });
   }
-  if (!matches.length) return none();
+  if (!matches.length)
+    return !choose && page > 1 ? none(`第 ${page} 页没有结果，请核对页码和筛选条件。`) : none();
   if (choose) {
     const lot = matches[0]!;
     const ref = ids(lot);
     if (request.mode === 'similar') {
       seedLot = ref;
+      // An artist attached to the reference title disambiguates that work.
+      // Require a separate constraint for the *results*, including "same artist".
+      const sameArtist = /同一?(?:作者|画家)|同为.{1,15}(?:所作|作品)|(?:他|她)的其他/u.test(
+        task.question,
+      );
+      const targetArtist = request.similarArtistName ?? (sameArtist ? lot.artistName : undefined);
+      matchCount = undefined;
       matches = await runtime.call('find_similar_lots', {
         ref,
-        query: { limit: limit + 1, ...(eventId && { eventId }) },
+        query: {
+          limit: limit + 1,
+          offset,
+          ...(eventId && { eventId }),
+          ...(targetArtist && { artistName: targetArtist }),
+          ...(request.creationYear && { creationYear: request.creationYear }),
+          ...(request.text && { text: request.text }),
+          ...(request.similarityText && { similarityText: request.similarityText }),
+          ...(request.excludeItemCodes?.length && { excludeItemCodes: request.excludeItemCodes }),
+        },
         ...scope,
       });
       if (!matches.length) return none('当前没有找到其他相似拍品。');
       mode = 'recommend';
     } else {
-      const doc = await runtime.call('get_lot_detail', ref);
+      const doc = detail ?? (await runtime.call('get_lot_detail', ref));
       if (
         !doc ||
         doc.recordVersion !== ref.recordVersion ||
@@ -339,7 +404,12 @@ export async function executeLot(
   }
   const rows = matches.slice(0, limit);
   const sessions: SessionRef[] = await runtime.call('get_session_detail', rows);
-  const total = mode === 'recommend' ? null : matches.length;
+  const total =
+    mode === 'recommend' ? null : mode === 'detail' ? 1 : (matchCount ?? offset + matches.length);
+  const pageSummary =
+    matchCount === undefined
+      ? ''
+      : `共 ${matchCount} 件，第 ${page}/${Math.ceil(matchCount / limit)} 页，列出第 ${offset + 1} 至 ${offset + rows.length} 件。`;
   const header = detail
     ? '中国嘉德拍品详情'
     : seedLot
@@ -349,6 +419,7 @@ export async function executeLot(
         : '已收录的匹配拍品';
   const answer = [
     header,
+    ...(!detail && pageSummary ? [pageSummary] : []),
     ...rows.map((lot) => {
       const session = sessions.find(
         (s) => s.sessionId === lot.sessionId && s.eventId === lot.eventId,
@@ -361,7 +432,9 @@ export async function executeLot(
         lot.sourceUrl,
       ].join('\n');
     }),
-    ...(matches.length > rows.length ? ['还有其他匹配结果，可按作者、拍场或图录号缩小范围。'] : []),
+    ...(matches.length > rows.length
+      ? [`还有其他匹配结果，可继续查询第 ${page + 1} 页，或按作者、拍场、图录号缩小范围。`]
+      : []),
   ].join('\n\n');
   return result(answer, {
     kind: 'session_list',

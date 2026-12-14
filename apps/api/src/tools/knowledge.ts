@@ -1,17 +1,24 @@
 import { z } from 'zod';
-import { answerSourceSchema, knowledgeUnavailableAnswer, type AnswerSource } from '@gard/contracts';
+import {
+  answerSourceSchema,
+  knowledgeUnavailableAnswer,
+  type AnswerSource,
+  type PolicyAudience,
+} from '@gard/contracts';
 import type { StructuredModel } from '../adapters/deepseek.js';
 import type { KnowledgeChunk, KnowledgeRetriever } from '../adapters/ragflow.js';
 import { crossEncoderTimeoutMs, type KnowledgeReranker } from '../adapters/tei-reranker.js';
 import { bounded, checkAbort } from '../agent/errors.js';
 import { recordOperation } from '../adapters/tracing.js';
-import type { AgentAnswer } from '../agent/ports.js';
+import type { AgentAnswer, RuntimeOptions } from '../agent/ports.js';
+import { meteredTool } from '../agent/online-runtime.js';
 
 const rankingSchema = z.object({ ids: z.array(z.string()).max(10) }).strict();
 const fastKnowledgeTimeoutMs = 8_500;
 const finalAnswerReserveMs = 4_000;
 const modelRerankTimeoutMs = 1_500;
 type RankingOptions = {
+  runtimeOptions?: RuntimeOptions;
   reranker?: KnowledgeReranker | undefined;
   deadlineAt?: number | undefined;
   priorSourceIds?: readonly string[];
@@ -98,9 +105,37 @@ function aspectOf(text: string): keyof typeof aspectLabels {
   return 'condition';
 }
 
+const buyer = /买方|买家|买受人|竞买人/u;
+const seller = /卖方|卖家|委托人|出售方|送拍/u;
+const channels = [
+  ['onsite', /线下|现场(?:竞买|竞拍|拍卖)/u],
+  ['online', /(?:网络|网上|在线)(?:竞投|竞买|竞拍|拍卖|参拍)|线上|网拍|E-BIDDING/iu],
+  ['instant', /即刻拍/u],
+  ['simulcast', /同步拍卖|同步拍/u],
+  ['phone', /电话(?:委托|竞价|竞拍|竞买|竞投|参拍)/u],
+  ['written', /书面(?:委托|竞价|竞拍|竞买)/u],
+] as const;
+
+// Neither a retrieved passage nor a model-produced expansion can grant a
+// restricted source. A multi-channel question cannot resolve a single channel.
+export function policyAudience(question: string): PolicyAudience {
+  const audience: PolicyAudience = {};
+  if (
+    buyer.test(question) !== seller.test(question) &&
+    !/(?:不是|并非)(?:买方|买家|卖方|卖家|竞买人|委托人)/u.test(question)
+  )
+    audience.role = buyer.test(question) ? 'buyer' : 'seller';
+  const matching = channels.filter(([, c]) => c.test(question));
+  if (
+    matching.length === 1 &&
+    !/(?:不|非|无法|不能|不去|不到|不想|不要|并非)(?:线下|现场|线上|网络|网上|在线|电话|书面|网拍)/u.test(
+      question,
+    )
+  )
+    audience.channel = matching[0]![0];
+  return audience;
+}
 function roleApplies(question: string, chunk: KnowledgeChunk) {
-  const buyer = /买方|买家|买受人|竞买人/u;
-  const seller = /卖方|卖家|委托人|出售方|送拍/u;
   if (buyer.test(question) === seller.test(question) || /买卖抵扣|买卖双方/u.test(chunk.text))
     return true;
   const sellerGuide = seller.test(chunk.title) || /seller-guide/u.test(chunk.url ?? '');
@@ -129,16 +164,10 @@ export function relevantPolicyChunk(question: string, chunk: KnowledgeChunk) {
     !pickupEvidence.test(chunk.text)
   )
     return false;
-  const channels = [
-    /线下|现场(?:竞买|竞拍|拍卖)/u,
-    /网络拍卖|线上(?:竞买|竞拍|拍卖)?|网拍|E-BIDDING/iu,
-    /即刻拍/u,
-    /同步拍卖/u,
-  ];
-  const requested = channels.filter((c) => c.test(question));
+  const requested = channels.filter(([, c]) => c.test(question));
   if (!requested.length) return true;
-  const label = channels.some((c) => c.test(chunk.title)) ? chunk.title : chunk.text;
-  const marked = channels.filter((c) => c.test(label));
+  const label = channels.some(([, c]) => c.test(chunk.title)) ? chunk.title : chunk.text;
+  const marked = channels.filter(([, c]) => c.test(label));
   return !marked.length || marked.some((c) => requested.includes(c));
 }
 
@@ -449,7 +478,7 @@ export async function answerFastKnowledge(
   try {
     return await bounded(signal, fastKnowledgeTimeoutMs, (requestSignal) =>
       answerFromEvidence(question, [], model, retriever, requestSignal, {
-        reranker: ranking.reranker,
+        ...ranking,
         deadlineAt,
         fast: true,
       }),
@@ -465,7 +494,7 @@ async function rankEvidence(
   chunks: KnowledgeChunk[],
   model: StructuredModel,
   signal: AbortSignal,
-  { reranker, deadlineAt = Infinity }: RankingOptions,
+  { reranker, deadlineAt = Infinity, runtimeOptions }: RankingOptions,
 ) {
   const startedAt = Date.now();
   const hasBudget = (stepMs: number) => deadlineAt - Date.now() >= finalAnswerReserveMs + stepMs;
@@ -480,10 +509,12 @@ async function rankEvidence(
   let sorted: KnowledgeChunk[];
   let lowConfidence: boolean;
   try {
-    const scores = await reranker.rank(
-      question,
-      chunks.map((chunk) => chunk.text.slice(0, 1_200)),
-      signal,
+    const scores = await meteredTool(runtimeOptions, 'cross_encoder', signal, (active) =>
+      reranker.rank(
+        question,
+        chunks.map((chunk) => chunk.text.slice(0, 1_200)),
+        active,
+      ),
     );
     checkAbort(signal);
     sorted = scores.map(({ index }) => chunks[index]!);
@@ -546,7 +577,17 @@ async function answerFromEvidence(
   { fast = false, ...ranking }: RankingOptions & { fast?: boolean },
 ): Promise<AgentAnswer> {
   const startedAt = Date.now();
-  const retrieved = await retriever.retrieve(question, signal);
+  const retrieved = fast
+    ? await meteredTool(ranking.runtimeOptions, 'fast_retrieval', signal, (active) =>
+        retriever.retrieve(
+          question,
+          active,
+          undefined,
+          policyAudience(question),
+          ranking.runtimeOptions,
+        ),
+      )
+    : await retriever.retrieve(question, signal);
   checkAbort(signal);
   const chunks = await rankEvidence(question, retrieved.slice(0, 10), model, signal, ranking);
   checkAbort(signal);
@@ -586,6 +627,13 @@ async function answerFromEvidence(
   );
   checkAbort(signal);
   const result = validateGroundedAnswer(answer, chunks, question);
+  if (
+    fast &&
+    result.sources.length &&
+    retriever.current &&
+    !(await retriever.current(result.sources, signal, undefined, policyAudience(question)))
+  )
+    throw new Error('Knowledge version changed before delivery');
   await recordOperation('chain', 'tool.knowledge', startedAt, {
     metadata: { fast, chunks: chunks.length, sources: result.sources.length },
   });

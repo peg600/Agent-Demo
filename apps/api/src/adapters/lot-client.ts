@@ -5,7 +5,7 @@ import { createLotSearch } from './lot-search.js';
 
 const activeQuery = `SELECT v.ref FROM app.release_heads h
   JOIN app.release_versions v ON v.id=h.current_id AND v.source_key=h.source_key
-  WHERE v.kind='lot' AND v.status='published'
+  WHERE v.kind='lot' AND v.status='published' AND v.approved_at IS NOT NULL
     AND v.effective_at<=clock_timestamp() AND v.expires_at>clock_timestamp()
   ORDER BY v.source_key LIMIT 5001`;
 

@@ -1,3 +1,5 @@
+import { continuationPlan } from './continuation.js';
+import { buildSynthesis, synthesisSchema, validateSynthesis } from './synthesis.js';
 import { lotRequestSchema } from './lot-schemas.js';
 import { auctionIdSchema, lotRefSchema } from '@gard/contracts';
 import { redactContacts } from '../tools/contact-text.js';
@@ -24,6 +26,7 @@ const modelTaskSchema = z
     question: z.string().min(1).max(2000),
     arguments: z
       .object({
+        page: z.int().min(1).max(1000).nullish().describe('列表页码，从 1 开始，未指定时为 null'),
         lot: lotRequestSchema
           .nullish()
           .describe('只用于具体拍品的列表、推荐、详情或相似检索，其他任务不填。'),
@@ -63,6 +66,8 @@ const modelTaskSchema = z
 const visibility = z.enum(['internal', 'user']).nullish();
 const metadata = {
   visibility,
+  planRevision: z.int().positive().max(6).optional(),
+  combine: synthesisSchema.optional(),
   selectedEvent: auctionIdSchema.optional(),
   selectedSession: auctionIdSchema.optional(),
   selectedLot: lotRefSchema.optional(),
@@ -81,8 +86,14 @@ const metadata = {
 const standardTaskSchema = modelTaskSchema.extend({
   type: z.enum(['knowledge', 'auction', 'clarify', 'consultation']),
 });
-export const taskSchema = modelTaskSchema.extend(metadata);
-export const formTaskSchema = standardTaskSchema.extend(metadata);
+export const taskSchema = modelTaskSchema.extend({
+  ...metadata,
+  type: z.enum(['knowledge', 'auction', 'clarify', 'synthesis']),
+});
+export const formTaskSchema = standardTaskSchema.extend({
+  ...metadata,
+  type: z.enum(['knowledge', 'auction', 'clarify', 'consultation', 'synthesis']),
+});
 export const planSchema = z.strictObject({ tasks: z.array(taskSchema).min(1).max(5) });
 const formPlanSchema = z.strictObject({ tasks: z.array(formTaskSchema).min(1).max(5) });
 export type AgentTask = z.infer<typeof taskSchema>;
@@ -229,9 +240,15 @@ export function validateTaskOrder<T extends FormTask>(
   }
   const version = tasks[0]?.schemaVersion;
   for (const task of tasks) {
+    validateSynthesis(task, all);
     if (
       task.schemaVersion !== version ||
-      (!version && (task.bindings !== undefined || task.runWhen || task.visibility))
+      (!version &&
+        (task.bindings !== undefined ||
+          task.runWhen ||
+          task.visibility ||
+          task.planRevision ||
+          task.arguments.page != null))
     )
       throw new AgentError('INVALID_PLAN', '任务版本不一致。');
     if (
@@ -249,6 +266,8 @@ export function validateTaskOrder<T extends FormTask>(
       throw new AgentError('INVALID_PLAN', '选择目标与任务不一致。');
     if (version === 2) {
       const args = task.arguments;
+      if (args.page != null && task.type !== 'auction')
+        throw new AgentError('INVALID_PLAN', '仅目录查询允许翻页。');
       if (
         task.type === 'auction' &&
         args.intent === 'events' &&
@@ -283,9 +302,17 @@ export function validateTaskOrder<T extends FormTask>(
         throw new AgentError('INVALID_PLAN', '条件必须指向直接规则依赖且预约必须为末端任务。');
       if (
         task.visibility === 'internal' &&
-        (task.type !== 'auction' ||
-          task.arguments.intent === 'events' ||
-          !tasks.some((t) => t.type === 'knowledge' && t.dependsOn.includes(task.taskId)))
+        !(
+          (task.type === 'auction' &&
+            task.arguments.intent !== 'events' &&
+            tasks.some(
+              (t) =>
+                (t.type === 'knowledge' || t.type === 'synthesis') &&
+                t.dependsOn.includes(task.taskId),
+            )) ||
+          (task.type === 'knowledge' &&
+            tasks.some((t) => t.type === 'synthesis' && t.combine?.policy === task.taskId))
+        )
       )
         throw new AgentError('INVALID_PLAN', '只能隐藏有可见规则后继的定位步骤。');
       const expected = scopesFor(task, all);
@@ -359,6 +386,25 @@ async function shortCatalogue(
     /预约|确认|竞价|付款|登记|撤回|取消|如果|指令|上面|以上|刚才|那[个场]|之前|同上/u.test(question)
   )
     return;
+  // Hall and venue are catalogue fields. A quoted name and a single
+  // location request need no policy lookup even when the title is ambiguous.
+  const location =
+    /^(?:请问|请查|请帮我查|查询|帮我查|查一下)?(?:一下)?(?:中国嘉德)?(?:(20\d{2}年)?([春秋])(?:季拍卖会|拍)的?)?[“「"]([^“”「」"？！。，]{1,80})[”」"]专场(?:详情)?[，,的 ]*(?:请问)?(?:在哪(?:个|一)?(?:拍卖厅|展厅|厅|场馆)|(?:地址|场地|地点)(?:是什么|在哪里))[?？。]?$/u.exec(
+      question,
+    );
+  if (location) {
+    const eventQuery = location[2] ? (location[1] ?? '') + location[2] + '季拍卖会' : null;
+    return [
+      {
+        taskId: 'venue',
+        schemaVersion: 2,
+        type: 'auction',
+        question,
+        dependsOn: [],
+        arguments: { ...emptyFilters, intent: 'session_detail', q: location[3]!, eventQuery },
+      },
+    ];
+  }
   const scoped =
     /^(?:请问|帮我查一下|查询)?(?:中国嘉德)?(?:(?:20\d{2}年)?[春秋](?:季拍卖会|拍)的?)?[“「"]([^“”「」"？！。，]{1,80})[”」"]专场[，,的 ]*(?:请问)?(?:竞买|买家|买受人)?(?:保证金|佣金)(?:是|为|要交|需要交|收取)?多少(?:钱|元)?[?？。]?$/u.exec(
       question,
@@ -475,17 +521,21 @@ async function supervise<T extends FormTask>(
   standard: boolean,
   parse: (value: unknown, maximum: number, order: PlanOrder) => T[],
 ): Promise<T[]> {
+  const continuation = continuationPlan(input.input, input.reference, maximum);
+  if (continuation) return parse({ tasks: continuation }, maximum, order);
   if (order === 'generated') {
     const short = await shortCatalogue(model, redactContacts(input.input), signal, maximum);
     if (short) return parse({ tasks: short }, maximum, order);
   }
   const system =
     sharedInstructions +
-    '查拍卖会列表用 intent=events；询问单一专场的时间、场地、地址、预展或明细用 session_detail；查询多场用 sessions。eventQuery 只放所属拍卖会关键词，q 只放其余名称关键词。taskId 用 t1、t2 等。只问某个具名专场的条款时生成两项：t1 为 auction，intent=session_detail，q 填专场名称，visibility=internal；t2 为 knowledge，dependsOn=["t1"]，visibility=user。非定位任务均为 user。每项都填写 arguments，非拍场任务使用空参数和 recommend=false。若用户明示查不到规定才预约，consultation 必须直接依赖对应的 knowledge。否定、只咨询流程而没有办理意愿或不支持的预约条件不得创建预约。' +
+    '拍卖厅、展厅、地址、场地和预展属于专场详情，仅用一个可见的 auction 任务查询，不要另拆为规则问题。查拍卖会列表用 intent=events；询问单一专场的时间、场地、地址、预展或明细用 session_detail；查询多场用 sessions。eventQuery 只放所属拍卖会关键词，q 只放其余名称关键词。taskId 用 t1、t2 等。只问某个具名专场的条款时生成两项：t1 为 auction，intent=session_detail，q 填专场名称，visibility=internal；t2 为 knowledge，dependsOn=["t1"]，visibility=user。非定位任务均为 user。每项都填写 arguments，非拍场任务使用空参数和 recommend=false。若用户明示查不到规定才预约，consultation 必须直接依赖对应的 knowledge。否定、只咨询流程而没有办理意愿或不支持的预约条件不得创建预约。' +
     (standard
       ? '明确说想预约咨询并请协助填表时，用一个consultation任务引导填写，不添加流程问答。此任务只开草稿，不等于提交。用户明确要求预约参拍咨询用consultation（最多一项），已结束拍场可预约拍后咨询。不能用文字自动确认或恢复旧表单。表单节点收集字段、同意及确认。'
       : '本轮只读，表单或预约操作使用clarify。') +
     '查具体作品、图录号、相似作品和推荐拍品时用auction，arguments.lot填写mode为detail、similar、recommend或list及明确条件，作品名、作者只放lot，q仅放专场名称。问作品所在场的规则，先查该作品详情，规则任务依赖它。未指明具体作品的历史行情、品类成交价或统计问题只用knowledge核查已有资料，不要查当前目录或猜测价格。无拍品要求时省略lot。' +
+    '按远程参与资格推荐拍品，用一个 auction 任务检索候选，lot.mode=recommend。需要说明流程时另做独立的通用流程 knowledge，由主控核对候选适用性。不要将远程资格写成作品属性。' +
+    '明确指定第几页填 arguments.page，不得丢失前文筛选条件。相似拍品以 similarityText 指定相似维度，以 excludeItemCodes 列出用户明确排除的图录号。artistName 只用于定位参考作品，用户明确限制相似结果的作者时另填 similarArtistName。' +
     auctionFilterInstructions;
   for (let attempt = 0; attempt < 2; attempt++) {
     checkAbort(signal);
@@ -512,7 +562,13 @@ async function supervise<T extends FormTask>(
         signal,
       );
       const tasks = parse(
-        { tasks: compilePlan(schema.parse(proposed).tasks, input.input) },
+        {
+          tasks: buildSynthesis(
+            compilePlan(schema.parse(proposed).tasks, input.input),
+            input.input,
+            order === 'generated',
+          ),
+        },
         maximum,
         order,
       );
