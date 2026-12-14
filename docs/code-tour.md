@@ -2,6 +2,8 @@
 
 以 [齐白石《荷塘双凫》图录 2609](https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2609) 为例。可以从两个方向读代码。先看“为什么客服能查到这件拍品”，再看“客服如何把这件拍品和它所在专场的规则联系起来”。
 
+下文跟踪实际调用路径。读到“入库”时，可对照[设计 §5.6](../MULTI_AGENT_DESIGN.md#56-入库决策与质量反馈)与[需求矩阵](requirements-matrix.md)。现有入库流程由程序预先选定步骤，使用向量模型和共享 Runtime。离线模型自主选择工具、按反馈修改切片和复测仍待实现。
+
 ## 先看应用和共享包
 
 [pnpm-workspace.yaml](../pnpm-workspace.yaml) 同时注册了 `apps/*` 和 `packages/*`。放在哪里取决于代码的职责。网站、客服服务和离线命令各有启动入口，共享包由它们导入。一个应用可以启动多种进程，一个进程也可以执行多个逻辑 Agent。
@@ -79,4 +81,4 @@ A 和 C 没有依赖，可以由不同 Worker 同时执行。B 依赖 A 返回�
 
 规则文档走 [release.ts](../apps/ingestion/src/release.ts)。[file-worker.ts](../apps/ingestion/src/file-worker.ts) 验证文件摘要，调用禁网 [Docling 容器](../apps/ingestion/docling/parse.py) 读取文字层 PDF 或 DOCX。[queue-store.ts](../apps/ingestion/src/queue-store.ts) 保存作业、租约和重试状态。[queue-worker.ts](../apps/ingestion/src/queue-worker.ts) 运行分段与质检工具。[document-index.ts](../apps/ingestion/src/document-index.ts) 向 RAGFlow 写入外部切片，核对原文位置与摘要。规则和拍品最终都由同一套发布版本表控制可见性。
 
-本地启动、发布命令与回退边界见[开发手册](local-development.md#task-032-版本发布与在线检索)。本次导入数据与回归证据见[实施结果](result.md)。
+本地启动、发布命令与回退边界见[开发手册](local-development.md#task-032-版本发布与在线检索)。本次导入数据与回归证据见[TASK-033 实施结果](history/TASK-033/r1-01-result.md)。

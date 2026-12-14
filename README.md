@@ -7,7 +7,9 @@ An AI Customer Support Agent Demo
 
 ## 多 Agent 阅读入口
 
-建议从 [《荷塘双凫》如何入库、检索和关联专场规则](docs/code-tour.md) 开始，跟随一次查询阅读 Supervisor、拍卖和规则 Agent、工具与数据存储。当前本机已发布 35 件秋拍书画样本，5 个专场各 7 件。[拍品增量清单](tests/fixtures/guardian-autumn-2026/painting-30.json) 仅包含识别信息、官网链接与内容摘要。
+[设计稿](MULTI_AGENT_DESIGN.md) 说明目标，[实际架构](docs/architecture.md) 说明代码当前如何运行。[需求矩阵](docs/requirements-matrix.md) 逐项列出实现入口、证据与差距。离线入库目前按固定步骤处理文件和拍品，尚未实现模型选择策略、反馈纠错及自动出题复测。
+
+建议从 [《荷塘双凫》如何入库、检索和关联专场规则](docs/code-tour.md) 开始，跟随一次查询阅读 Supervisor、拍卖和规则 Agent、工具与数据存储。[TASK-033](docs/history/TASK-033/r1-01-result.md) 记录了本机发布的 35 件秋拍书画样本，5 个专场各 7 件。[拍品增量清单](tests/fixtures/guardian-autumn-2026/painting-30.json) 仅包含识别信息、官网链接与内容摘要。
 
 ## 开发入口
 
@@ -46,4 +48,4 @@ API 和 worker 支持独立运行。使用 `docker compose --profile app up -d -
 
 演示使用官网公开目录和脱敏或合成的咨询用例。可复用的配置、表结构、迁移和示例资料随代码管理。开发机上的密钥放在本地环境变量或 `.env` 文件，容器数据和数据库备份保存在版本控制之外。
 
-项目决策见 [决策记录](docs/decisions.md)，实现进度见 [当前任务](docs/task.md) 和 [实施结果](docs/result.md)。
+项目决策见 [决策记录](docs/decisions.md)，整体进度见 [需求矩阵](docs/requirements-matrix.md)，单轮范围和证据见 [当前任务](docs/task.md) 和 [实施结果](docs/result.md)。
