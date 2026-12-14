@@ -22,7 +22,8 @@ import { AgentError, checkAbort } from './errors.js';
 import { recordOperation } from '../adapters/tracing.js';
 import { formValidationMessages } from '../repositories/form-validation.js';
 import { formTaskSchema, planFormTasks, type FormTask } from './form-planner.js';
-import { planTasks, type PlanOrder } from './planner.js';
+import { planTasks, conditionMet, consultationPermitted, type PlanOrder } from './planner.js';
+import { onlineRuntime, runtimeFailure } from './online-runtime.js';
 import { executeReadTask, taskDependencies } from './read-task.js';
 import { extractFormFields } from '../tools/form-fields.js';
 
@@ -101,21 +102,42 @@ export async function executeAgentGraph(
     throw new AgentError('INVALID_PLAN', '预约任务需要独立检查点和预约执行权限。');
   const plan = (order: PlanOrder, source: RunInput) => {
     const maximum = deps.maxTasks ?? 5;
-    return mode === 'read_only'
-      ? planTasks(deps.model, source, signal, maximum, new Date(), order)
-      : planFormTasks(deps.model, source, signal, maximum, order);
+    const planner = onlineRuntime(
+      'supervisor',
+      options,
+      { kind: 'planning', runId: source.runId },
+      z.array(formTaskSchema),
+      [],
+    ).wrapModel(deps.model);
+    return (
+      mode === 'read_only'
+        ? planTasks(planner, source, signal, maximum, new Date(), order)
+        : planFormTasks(planner, source, signal, maximum, order)
+    ).catch(runtimeFailure);
   };
   const runtime = () => {
     if (mode === 'read_only') throw new AgentError('INVALID_PLAN', '只读问答不能操作预约草稿。');
     if (!forms) throw new AgentError('FORM_UNAVAILABLE', '表单服务尚未配置。');
     return forms;
   };
-  const route = (state: typeof State.State): 'reserve' | 'form_prepare' | 'finish' =>
-    state.index >= state.tasks.length
-      ? 'finish'
-      : state.tasks[state.index]!.type === 'consultation'
-        ? 'form_prepare'
-        : 'reserve';
+  const visibleResults = (state: typeof State.State) =>
+    state.results.filter(
+      (r) => state.tasks.find((t) => t.taskId === r.taskId)?.visibility !== 'internal',
+    );
+  function eligible(task: FormTask, results: TaskDependencyResult[]) {
+    if (!task.runWhen) return true;
+    const target = results.find((d) => d.taskId === task.runWhen!.task);
+    if (!target || !('schemaVersion' in target)) return false;
+    const { question, ...domain } = target;
+    return Boolean(question) && conditionMet(task, domain);
+  }
+  const route = (state: typeof State.State): 'reserve' | 'form_prepare' | 'skip' | 'finish' => {
+    const task = state.tasks[state.index];
+    if (!task) return 'finish';
+    if (task.type !== 'consultation') return 'reserve';
+    if (!consultation && !eligible(task, state.results)) return 'skip';
+    return 'form_prepare';
+  };
   const graph = new StateGraph(State)
     .addNode('plan', async (state) => {
       const tasks = consultation ? [consultation.task] : await plan('dependency', state.input);
@@ -141,6 +163,7 @@ export async function executeAgentGraph(
         resumeCount: 0,
       };
     })
+    .addNode('skip', (state) => ({ index: state.index + 1 }))
     .addNode('reserve', (state) => {
       checkAbort(signal);
       if (state.attempts >= (deps.maxTools ?? 8))
@@ -190,6 +213,8 @@ export async function executeAgentGraph(
           taskType: task.type,
         });
       const dependencies = taskDependencies(task, consultation?.dependencies ?? state.results);
+      if (!consultationPermitted(state.input.input, task) || !eligible(task, dependencies))
+        throw new AgentError('INVALID_PLAN', '预约权限或前置结果无效。');
       let fields: ConsultationPatch = {};
       try {
         fields = await extractFormFields(
@@ -197,13 +222,53 @@ export async function executeAgentGraph(
           state.input.input,
           {
             task: task.question,
-            dependencies,
+            dependencies: dependencies.map(({ taskId, question, answer, sources }) => ({
+              taskId,
+              question,
+              answer,
+              sources,
+            })),
           },
           signal,
         );
       } catch (error) {
         checkAbort(signal);
         if (!(error instanceof AgentError)) throw error;
+      }
+      if (task.schemaVersion === 2) {
+        // Only an explicit ID or a uniquely resolved detail may prefill a sale.
+        // In particular a recommendation is not a choice by the visitor.
+        const selected = dependencies.flatMap((d) =>
+          'data' in d && d.data.kind === 'session_list' && d.data.mode === 'detail'
+            ? d.data.sessions
+            : [],
+        );
+        const stated =
+          state.input.input
+            .match(/(?:demo-[a-z0-9-]{1,70}|gd-\d{4}-[a-z]{2}\d{3}-\d{3}-\d{3})/giu)
+            ?.map((id) => id.toLowerCase()) ?? [];
+        if (
+          fields.auctionSessionId &&
+          (stated.length !== 1 || stated[0] !== fields.auctionSessionId)
+        )
+          delete fields.auctionSessionId;
+        if (task.runWhen) {
+          delete fields.auctionSessionId;
+          const trigger = dependencies.find((d) => d.taskId === task.runWhen!.task);
+          const policy =
+            trigger && 'data' in trigger && trigger.data.kind === 'policy'
+              ? trigger.data
+              : undefined;
+          const only = policy?.coverage.length === 1 ? policy.coverage[0]!.scope : undefined;
+          if (
+            only &&
+            selected.length === 1 &&
+            selected[0]!.sessionId === only.sessionId &&
+            selected[0]!.eventId === only.eventId &&
+            (!stated.length || (stated.length === 1 && stated[0] === only.sessionId))
+          )
+            fields.auctionSessionId = only.sessionId;
+        }
       }
       const draft = await runtime().ensure(fields);
       checkAbort(signal);
@@ -214,7 +279,7 @@ export async function executeAgentGraph(
       if (!state.draft) throw new AgentError('CHECKPOINT_INVALID', '草稿检查点缺失。');
       const prior =
         state.resumeCount === 0
-          ? state.results
+          ? visibleResults(state)
               .map((r) => r.answer)
               .join('\n\n')
               .slice(0, 18000)
@@ -223,7 +288,9 @@ export async function executeAgentGraph(
         state.resumeCount === 0
           ? [
               ...new Map(
-                state.results.flatMap((r) => r.sources).map((source) => [source.id, source]),
+                visibleResults(state)
+                  .flatMap((r) => r.sources)
+                  .map((source) => [source.id, source]),
               ).values(),
             ].slice(0, 50)
           : [];
@@ -353,21 +420,26 @@ export async function executeAgentGraph(
       checkAbort(signal);
       return {
         final: {
-          answer: state.results
-            .map((r, i) =>
-              state.results.length > 1 ? `${i + 1}. ${r.question}\n${r.answer}` : r.answer,
+          answer: visibleResults(state)
+            .map((r, i, all) =>
+              all.length > 1 ? `${i + 1}. ${r.question}\n${r.answer}` : r.answer,
             )
             .join('\n\n')
             .slice(0, 20000),
           sources: [
-            ...new Map(state.results.flatMap((r) => r.sources).map((s) => [s.id, s])).values(),
+            ...new Map(
+              visibleResults(state)
+                .flatMap((r) => r.sources)
+                .map((s) => [s.id, s]),
+            ).values(),
           ],
-          ...combinedFeedback(state.results),
+          ...combinedFeedback(visibleResults(state)),
         },
       };
     })
     .addEdge(START, 'plan')
     .addConditionalEdges('plan', route)
+    .addConditionalEdges('skip', route)
     .addEdge('reserve', 'execute')
     .addConditionalEdges('execute', (state) => (state.retry ? 'reserve' : route(state)))
     .addEdge('form_prepare', 'form_wait')

@@ -8,6 +8,7 @@ import {
   type WorkflowRun,
 } from '@gard/contracts';
 import { responseDeadline, type WorkflowRepository } from '../agent/ports.js';
+import { applyChoice, staleChoice, pendingChoices, currentEvidence } from './query-choices.js';
 import { createLazyPool } from '../db/pool.js';
 import { ConversationError, unauthenticated } from './conversation-repository.js';
 
@@ -35,7 +36,7 @@ const columns = `r.id, r.conversation_id AS "conversationId", r.user_message_id 
       SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.status='failed' AND t.plan->>'type'<>'consultation'
     ))) AS "retryableQuestion",
    CASE WHEN r.status IN ('failed','waiting_input') AND ${readRetryAvailable} THEN COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('taskId',t.task_id,'question',t.plan->>'question') ORDER BY t.display_order)
+      SELECT jsonb_agg(jsonb_build_object('taskId',t.task_id,'question',CASE WHEN t.plan->>'visibility'='internal' THEN '重新核对拍场' ELSE t.plan->>'question' END) ORDER BY t.display_order)
       FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.status='failed' AND t.plan->>'type'<>'consultation'
     ),'[]'::jsonb) ELSE '[]'::jsonb END AS "retryableTasks",
    (r.status = 'failed' AND r.error_code IS NOT DISTINCT FROM 'FORM_RECOVERY_PAUSED') AS "retryableForm",
@@ -387,7 +388,86 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
   }
   return {
     dispatchTasks: tasks.dispatchTasks,
+    clarifications(digest, conversationId, now) {
+      return transaction(async (client) => {
+        const visitor = await owner(client, digest, now);
+        if (
+          !(
+            await client.query('SELECT 1 FROM app.conversations WHERE id=$1 AND visitor_id=$2', [
+              conversationId,
+              visitor,
+            ])
+          ).rowCount
+        )
+          throw missing();
+        return pendingChoices(client, conversationId, now);
+      });
+    },
+    choose(digest, conversationId, request, now) {
+      return transaction(async (client) => {
+        const id = request.runId;
+        const current = await owned(client, digest, id, now, true);
+        if (current.conversationId !== conversationId) throw missing();
+        if (
+          !['completed', 'waiting_input', 'failed'].includes(current.status) ||
+          current.retryableForm
+        )
+          staleChoice();
+        await client.query('SELECT id FROM app.conversations WHERE id=$1 FOR UPDATE', [
+          conversationId,
+        ]);
+        if (
+          (
+            await client.query(
+              "SELECT 1 FROM app.workflow_runs WHERE conversation_id=$1 AND status IN ('queued','running')",
+              [conversationId],
+            )
+          ).rowCount
+        )
+          throw new ConversationError(409, 'RUN_ACTIVE', '当前会话还有任务正在处理，请稍后重试。');
+        const deadline = responseDeadline(now);
+        await applyChoice(client, request, now, deadline);
+        await client.query(
+          `UPDATE app.workflow_runs SET status=CASE WHEN status='waiting_input' THEN status ELSE 'running' END,
+            error_code=NULL,error_message=NULL,updated_at=GREATEST(updated_at,$2),
+            response_deadline_at=CASE WHEN status='waiting_input' THEN NULL ELSE $3::timestamptz END WHERE id=$1`,
+          [id, now, deadline],
+        );
+        await event(
+          client,
+          id,
+          { type: 'run.started', taskId: null, message: '已收到选择，正在继续原查询。' },
+          now,
+        );
+        await tasks.refreshTaskProgress(client, id, now);
+        return { runId: id };
+      });
+    },
+    // Reservations share the parent lock used by dispatch, cancellation and
+    // lease takeover. These counters survive explicit retries of a question.
+    async reserveCall(id, taskId, token, kind, now) {
+      return transaction(async (client) => {
+        const column = kind === 'model' ? 'runtime_model_calls' : 'runtime_tool_calls';
+        const limit = kind === 'model' ? 16 : 24;
+        const run = await client.query(
+          "SELECT id FROM app.workflow_runs WHERE id=$1 AND status IN ('queued','running','waiting_input') FOR UPDATE",
+          [id],
+        );
+        if (!run.rowCount) return false;
+        const result = await client.query(
+          `UPDATE app.workflow_runs r SET ${column}=${column}+1 WHERE r.id=$1 AND ${column}<$5 AND (
+            ($2::text IS NULL AND r.status='running' AND r.lease_token=$3 AND r.lease_until>$4
+              AND (r.response_deadline_at IS NULL OR r.response_deadline_at>$4))
+            OR EXISTS(SELECT 1 FROM app.workflow_tasks t WHERE t.run_id=r.id AND t.task_id=$2
+              AND t.status='running' AND t.lease_token=$3 AND t.lease_until>$4
+              AND (t.response_deadline_at IS NULL OR t.response_deadline_at>$4)))`,
+          [id, taskId, token, now, limit],
+        );
+        return result.rowCount === 1;
+      });
+    },
     claimTask: tasks.claimTask,
+    requestScope: tasks.requestScope,
     heartbeatTask: tasks.heartbeatTask,
     completeTask: tasks.completeTask,
     failTask: tasks.failTask,
@@ -689,7 +769,19 @@ export function createWorkflowRepository(pool = createLazyPool()): WorkflowRepos
       return transaction(async (client) => {
         const current = await leased(client, id, token, now, true);
         if (!current) return false;
-        await savedAnswer(client, id, current.conversationId, parsed, now);
+        await savedAnswer(
+          client,
+          id,
+          current.conversationId,
+          (await currentEvidence(client, parsed))
+            ? parsed
+            : {
+                answer: '相关资料已更新，请重新查询。',
+                sources: [],
+                feedback: 'feedback',
+              },
+          now,
+        );
         return true;
       });
     },

@@ -5,6 +5,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   conversationIdSchema,
+  clarificationListResponseSchema,
+  clarificationChoiceRequestSchema,
+  clarificationChoiceResponseSchema,
   createConversationSchema,
   conversationListQuerySchema,
   sendMessageSchema,
@@ -238,6 +241,30 @@ export async function registerConversationRoutes(
   );
   if (workflows) {
     const runs = workflows.repository;
+    const listChoices = runs.clarifications?.bind(runs);
+    const selectChoice = runs.choose?.bind(runs);
+    if (listChoices && selectChoice) {
+      const path = '/api/conversations/:id/clarifications';
+      app.get(
+        path,
+        endpoint(clarificationListResponseSchema, async (request, _reply, settings, now) => ({
+          data: await listChoices(requiredDigest(request, settings), id(request), now),
+        })),
+      );
+      app.post(
+        path,
+        endpoint(clarificationChoiceResponseSchema, async (request, reply, settings, now) => {
+          const response = await selectChoice(
+            requiredDigest(request, settings),
+            id(request),
+            clarificationChoiceRequestSchema.parse(request.body),
+            now,
+          );
+          reply.status(202);
+          return response;
+        }),
+      );
+    }
     const forms = workflows.forms;
     const store = workflows.events;
     const idleMs = workflows.idleMs;

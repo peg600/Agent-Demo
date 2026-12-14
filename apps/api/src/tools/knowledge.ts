@@ -11,7 +11,11 @@ const rankingSchema = z.object({ ids: z.array(z.string()).max(10) }).strict();
 const fastKnowledgeTimeoutMs = 8_500;
 const finalAnswerReserveMs = 4_000;
 const modelRerankTimeoutMs = 1_500;
-type RankingOptions = { reranker?: KnowledgeReranker | undefined; deadlineAt?: number | undefined };
+type RankingOptions = {
+  reranker?: KnowledgeReranker | undefined;
+  deadlineAt?: number | undefined;
+  priorSourceIds?: readonly string[];
+};
 export const groundedAnswerSchema = z
   .object({ answer: z.string().min(1).max(12000), citationIds: z.array(z.string()).max(5) })
   .strict();
@@ -24,11 +28,28 @@ const noEvidence: AgentAnswer = {
 
 // The source manifest approves documents, but does not certify which auction
 // a particular clause applies to. Keep fee, scope and exception wording together.
-const policyTopics = [
-  /保证金|押金|担保金/u,
-  /退款|退还|退回|退费|退钱|退保证金|保证金.{0,16}退|钱.{0,8}到账/u,
-  /佣金|佣率|服务费|手续费|费率|酬金/u,
-];
+const deposit = /保证金|押金|担保金/u;
+const refundQuestion = /退款|退还|退回|退费|退钱|退保证金|保证金.{0,16}退|钱.{0,8}到账/u;
+const commission = /佣金|佣率|服务费|手续费|费率|酬金/u;
+const policyTopics = [deposit, refundQuestion, commission];
+const delegatedPickup = /代领|代取|代为提货|委托.{0,8}(?:提货|领取)|(?:提货|领取).{0,8}委托/u;
+const pickupEvidence =
+  /(?:允许|可(?:以)?|不得|禁止|不接受|不能).{0,8}(?:代领|代取|代为提货|委托.{0,5}(?:提货|领取))|(?:代领|代取|代为提货).{0,8}(?:须|需|应|请)|提货授权书|代理人.{0,8}(?:提货|领取)|(?:必须|仅限|只允许)本人(?:领取|提货)/u;
+const refundEvidence =
+  /退款|退还|退回|退费|退钱|退保证金|退至|返还|原路退|到账|不予退|不可退|不退|解冻/u;
+function addressesRefund(question: string, text: string) {
+  const timed = /何时|什么时候|多久|几个?工作日|几天|多少天|时间|期限/u.test(question);
+  return text
+    .split(/[。！？；\n]/u)
+    .some(
+      (clause) =>
+        refundEvidence.test(clause) &&
+        (!deposit.test(question) ||
+          (deposit.test(clause) && !/超付|多付|多缴拍品款/u.test(clause))) &&
+        (!timed ||
+          /工作日|日内|小时|天内|当日|到期|结束后|即时|即刻|不予退|不可退|不退/u.test(clause)),
+    );
+}
 const policyQuantity =
   /[\d一二三四五六七八九十两百千万半]+(?:\s*[%％元天日周月]|\s*个?工作日)|百分之/u;
 const unclearPolicy: AgentAnswer = {
@@ -91,6 +112,77 @@ function roleApplies(question: string, chunk: KnowledgeChunk) {
   return !buyer.test(chunk.title + chunk.text) || seller.test(chunk.text);
 }
 
+// Channel labels in the question narrow retrieval. A document explicitly
+// restricted to another channel cannot establish applicability.
+export function relevantPolicyChunk(question: string, chunk: KnowledgeChunk) {
+  if (!roleApplies(question, chunk)) return false;
+  if (
+    deposit.test(question) &&
+    refundQuestion.test(question) &&
+    refundEvidence.test(chunk.text) &&
+    !deposit.test(chunk.text)
+  )
+    return false;
+  if (
+    delegatedPickup.test(question) &&
+    /委托.{0,8}(?:竞价|出价|竞买)/u.test(chunk.text) &&
+    !pickupEvidence.test(chunk.text)
+  )
+    return false;
+  const channels = [
+    /线下|现场(?:竞买|竞拍|拍卖)/u,
+    /网络拍卖|线上(?:竞买|竞拍|拍卖)?|网拍|E-BIDDING/iu,
+    /即刻拍/u,
+    /同步拍卖/u,
+  ];
+  const requested = channels.filter((c) => c.test(question));
+  if (!requested.length) return true;
+  const label = channels.some((c) => c.test(chunk.title)) ? chunk.title : chunk.text;
+  const marked = channels.filter((c) => c.test(label));
+  return !marked.length || marked.some((c) => requested.includes(c));
+}
+
+const amountQuestion = /多少|数额|金额|几万|几千|额度|费率|百分之几/u;
+const amount =
+  /(?:[0-9零一二两三四五六七八九十百千万]+(?:[.,][0-9]+)*\s*(?:万?元|万|%|％)|(?:免交|无需缴纳|免收|免缴))/u;
+function normalizedTerms(text: string) {
+  return text.normalize('NFKC').replace(/(?<=\d),(?=\d{3}(?:,|\b))/gu, '');
+}
+function explicitDeposit(chunk: KnowledgeChunk) {
+  return normalizedTerms(chunk.text)
+    .split(/[。！？；，,\n]/u)
+    .some((text) => deposit.test(text) && amount.test(text) && !commission.test(text));
+}
+// Query expansion is deterministic. The graph always keeps the original
+// question and validated channel/session, and only appends these terms.
+export function policyGap(question: string, chunks: readonly KnowledgeChunk[]): readonly string[] {
+  if (refundQuestion.test(question))
+    return chunks.some((c) => addressesRefund(question, c.text))
+      ? []
+      : ['未竞得 退还 保证金', '解冻 退款 到账期限'];
+  if (deposit.test(question))
+    return chunks.some((c) =>
+      amountQuestion.test(question) ? explicitDeposit(c) : deposit.test(c.text),
+    )
+      ? []
+      : ['竞买保证金 缴纳标准', '办号牌 押金 金额 例外'];
+  if (commission.test(question))
+    return chunks.some(
+      (c) =>
+        commission.test(c.title + c.text) &&
+        (!amountQuestion.test(question) ||
+          amount.test(c.text.normalize('NFKC')) ||
+          /百分之/u.test(c.text)),
+    )
+      ? []
+      : ['佣金 费率', '服务费 优惠 适用条件'];
+  if (delegatedPickup.test(question))
+    return chunks.some((c) => pickupEvidence.test(c.text))
+      ? []
+      : ['提货 代领 授权书', '委托他人 领取 证件'];
+  return [];
+}
+
 function sourceTitle(chunk: KnowledgeChunk) {
   return `《${chunk.title}》（${chunk.version}）`;
 }
@@ -99,14 +191,16 @@ function renderPolicy(
   points: PolicySentence[],
   mode: PolicyLayout['mode'],
   clarification: keyof typeof followUp,
+  priorSourceIds: readonly string[] = [],
 ): AgentAnswer {
   if (!points.length) return unclearPolicy;
   const chunks = [...new Map(points.map((p) => [p.chunk.id, p.chunk])).values()];
   const sources = chunks.map((c) => answerSourceSchema.parse({ ...c, excerpt: c.text }));
+  const citationIds = [...new Set([...priorSourceIds, ...chunks.map((c) => c.id)])];
   const groups = new Map<string, Map<string, Set<number>>>();
   const references = new Map<string, Set<number>>();
   for (const point of points) {
-    const index = chunks.indexOf(point.chunk) + 1;
+    const index = citationIds.indexOf(point.chunk.id) + 1;
     const title = sourceTitle(point.chunk);
     const refs = references.get(title) ?? new Set<number>();
     refs.add(index);
@@ -135,22 +229,61 @@ function renderPolicy(
 // Preserve differing monetary terms and explicitly bounded periods even if the
 // reranker or layout model favors one document. Their applicability may differ.
 function policyTerms(text: string) {
-  const normalized = text.normalize('NFKC');
-  const amounts = normalized.match(/\d+(?:\.\d+)?\s*(?:%|万?元)/gu) ?? [];
+  const normalized = normalizedTerms(text);
+  const amounts =
+    normalized.match(/(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十百千万]+)\s*(?:%|万?元)/gu) ?? [];
   // Payment/collection deadlines need not be early-payment or refund deadlines.
   const periods = /退款|退还|享受|优惠期|按.+收取/u.test(text)
     ? (normalized.match(/\d+\s*(?:个工作日|日|天)(?=\s*(?:\(含\))?\s*(?:内|起|后))/gu) ?? [])
     : [];
-  return [...amounts, ...periods].map((term) => term.replace(/\s/gu, ''));
+  return [...amounts, ...periods].map((term) =>
+    term
+      .replace(/\s/gu, '')
+      .replace(
+        /^(\d+(?:\.\d+)?)万元$/u,
+        (_word, numeral: string) => String(Number(numeral) * 10000) + '元',
+      ),
+  );
 }
+// Record competing, mutually exclusive amounts without choosing a winner.
+// A multi-rate clause and its threshold explanation may share the same rate.
+export function conflictingPolicy(question: string, passages: readonly string[]) {
+  const terms = passages
+    .map((text) => {
+      if (deposit.test(question) && !refundQuestion.test(question)) {
+        return text
+          .split(/[。！？；\n]/u)
+          .filter((s) => deposit.test(s))
+          .flatMap((s) =>
+            /免交|无需缴纳|免收|免缴/u.test(s)
+              ? ['0元']
+              : policyTerms(s).filter((t) => /元|%/u.test(t)),
+          );
+      }
+      if (commission.test(question)) return policyTerms(text).filter((t) => t.endsWith('%'));
+      if (refundQuestion.test(question)) return policyTerms(text).filter((t) => /日|天/u.test(t));
+      return [];
+    })
+    .filter((row) => row.length > 0);
+  return terms.some((a, i) => terms.slice(i + 1).some((b) => !a.some((t) => b.includes(t))));
+}
+
 function presentPolicy(
   points: PolicySentence[],
   layout: PolicyLayout | null,
   question: string,
+  priorSourceIds?: readonly string[],
 ): AgentAnswer {
   if (!points.length) return unclearPolicy;
   const byId = new Map(points.map((p) => [p.id, p]));
-  const valid = layout && layout.selected.every((id) => byId.has(id));
+  const conflict = conflictingPolicy(
+    question,
+    points.map((p) => p.text),
+  );
+  const valid =
+    layout &&
+    layout.selected.every((id) => byId.has(id)) &&
+    (!conflict || layout.selected.length > 0);
   if (valid && !layout.selected.length) return unclearPolicy;
   const selected = valid
     ? [...new Set(layout.selected)].map((id) => byId.get(id)!)
@@ -161,6 +294,10 @@ function presentPolicy(
   let mode: PolicyLayout['mode'] = valid ? layout.mode : 'combine';
   let clarification = valid ? layout.followUp : 'none';
   for (const point of points) {
+    // Keep the actual documents and conditions for collection by proxy, even
+    // when a layout model favours the pickup hours from the preceding clause.
+    if (delegatedPickup.test(question) && pickupEvidence.test(point.text)) kept.add(point);
+    if (refundQuestion.test(question) && addressesRefund(question, point.text)) kept.add(point);
     if (docs.has(point.chunk.documentId)) {
       if (
         policyTerms(point.text).some((term) => !terms.has(term)) ||
@@ -178,7 +315,19 @@ function presentPolicy(
       kept.add(point);
     }
   }
-  return renderPolicy([...kept], mode, clarification);
+  if (conflict) {
+    mode = 'separate';
+    for (const point of points) kept.add(point);
+  }
+  if (
+    (priorSourceIds || delegatedPickup.test(question)) &&
+    policyGap(
+      question,
+      [...kept].map((p) => ({ ...p.chunk, text: p.text })),
+    ).length
+  )
+    return unclearPolicy;
+  return renderPolicy([...kept], mode, clarification, priorSourceIds);
 }
 
 async function answerPolicy(
@@ -189,11 +338,12 @@ async function answerPolicy(
   model: StructuredModel,
   signal: AbortSignal,
   deadlineAt = Infinity,
+  priorSourceIds?: readonly string[],
 ): Promise<AgentAnswer> {
   const matches = (c: KnowledgeChunk) =>
     topics.some((topic) => topic.test(c.text) || topic.test(c.title));
   const ordered = [...new Map([...ranked, ...retrieved].map((c) => [c.id, c])).values()].filter(
-    (c) => roleApplies(question, c),
+    (c) => relevantPolicyChunk(question, c),
   );
   const docs = new Set(ordered.filter(matches).map((c) => c.documentId));
   const candidates = ordered.filter((c) => docs.has(c.documentId) && c.text.length <= 2_000);
@@ -209,10 +359,11 @@ async function answerPolicy(
       });
     return { title: chunk.title, version: chunk.version, sentences };
   });
-  const budget = Math.min(3_500, deadlineAt - Date.now() - 300);
-  if (candidates.length < 2 || budget <= 0) return presentPolicy(points, null, question);
+  // Layout is optional. Leave time to revalidate the sources and persist the answer.
+  if (candidates.length < 2 || deadlineAt - Date.now() < finalAnswerReserveMs)
+    return presentPolicy(points, null, question, priorSourceIds);
   try {
-    const layout = await bounded(signal, budget, (requestSignal) =>
+    const layout = await bounded(signal, 3_500, (requestSignal) =>
       model.generate(
         'policy_evidence_layout',
         policyLayoutSchema,
@@ -223,10 +374,10 @@ async function answerPolicy(
       ),
     );
     checkAbort(signal);
-    return presentPolicy(points, layout, question);
+    return presentPolicy(points, layout, question, priorSourceIds);
   } catch {
     checkAbort(signal);
-    return presentPolicy(points, null, question);
+    return presentPolicy(points, null, question, priorSourceIds);
   }
 }
 export function validateGroundedAnswer(
@@ -400,6 +551,10 @@ async function answerFromEvidence(
   const chunks = await rankEvidence(question, retrieved.slice(0, 10), model, signal, ranking);
   checkAbort(signal);
   const topics = policyTopics.filter((topic) => topic.test(question));
+  if (delegatedPickup.test(question)) {
+    if (!retrieved.some((c) => pickupEvidence.test(c.text))) return unclearPolicy;
+    topics.push(pickupEvidence);
+  }
   if (topics.length) {
     const result = await answerPolicy(
       question,
@@ -409,6 +564,7 @@ async function answerFromEvidence(
       model,
       signal,
       ranking.deadlineAt,
+      ranking.priorSourceIds,
     );
     await recordOperation('chain', 'tool.knowledge', startedAt, {
       metadata: { fast, chunks: chunks.length, sources: result.sources.length, extractive: true },

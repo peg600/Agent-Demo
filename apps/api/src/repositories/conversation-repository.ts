@@ -20,6 +20,7 @@ import { responseDeadline } from '../agent/ports.js';
 import { createLazyPool } from '../db/pool.js';
 import { findInvalidFormField, formValidationMessages } from './form-validation.js';
 
+import { rejectUntargetedChoice } from './query-choices.js';
 export class ConversationError extends Error {
   constructor(
     public readonly status: number,
@@ -258,6 +259,7 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
           await owned(client, owner, id);
           const previous = await previousSend(client, id, input);
           if (previous) return { duplicate: true, result: previous };
+          await rejectUntargetedChoice(client, id, input.content, now);
           const active = await client.query(
             "SELECT id FROM app.workflow_runs WHERE conversation_id = $1 AND status IN ('queued', 'running')",
             [id],
@@ -307,6 +309,7 @@ export function createConversationRepository(pool = createLazyPool()): Conversat
         const current = await owned(client, owner, id, true);
         const previous = await previousSend(client, id, input);
         if (previous) return previous;
+        await rejectUntargetedChoice(client, id, input.content, now);
         const active = await client.query(
           "SELECT id FROM app.workflow_runs WHERE conversation_id = $1 AND status IN ('queued', 'running')",
           [id],

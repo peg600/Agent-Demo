@@ -1,6 +1,7 @@
 import {
   AgentExecutionError,
   TaskPlanDispatched,
+  NeedsSessionScope,
   type AgentAnswer,
   type AgentWaiting,
   type ClaimedRun,
@@ -187,6 +188,21 @@ export function createWorkflowWorker(
           };
           const execution = {
             signal: abort.signal,
+            ...(repository.reserveCall && {
+              runtime: {
+                owner: task
+                  ? { kind: 'chat' as const, runId: run.runId, taskId: task.task.taskId }
+                  : { kind: 'planning' as const, runId: run.runId },
+                reserve: (kind: 'model' | 'tool') =>
+                  repository.reserveCall!(
+                    run.runId,
+                    task?.task.taskId ?? null,
+                    run.leaseToken,
+                    kind,
+                    now(),
+                  ),
+              },
+            }),
             emit,
             ...(interactiveDeadline !== undefined && { responseDeadlineAt: interactiveDeadline }),
             ...(options.forms &&
@@ -205,7 +221,16 @@ export function createWorkflowWorker(
             });
           } else if (task) {
             if (!engine.executeTask) throw new AgentExecutionError('AGENT_CONFIG');
-            answer = await engine.executeTask(task.task, task.dependencies, execution);
+            try {
+              answer = await engine.executeTask(task.task, task.dependencies, execution);
+            } catch (error) {
+              if (!(error instanceof NeedsSessionScope) || !repository.requestScope) throw error;
+              abort.signal.throwIfAborted();
+              publishing = true;
+              await repository.requestScope(run.runId, task.task.taskId, run.leaseToken, now());
+              wake();
+              return;
+            }
           } else {
             try {
               answer = await engine.execute(input, {

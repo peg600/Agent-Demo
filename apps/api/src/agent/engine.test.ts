@@ -494,11 +494,17 @@ describe('LangGraph plan and checkpointed execution (no services)', () => {
       auctions: {} as AuctionRepository,
     });
     const migrated: RunInput = { ...input, graphVersion: 'agent-v2', executionMode: 'read_only' };
-    const options = { signal: signal(), emit: async () => {} };
+    const reserve = vi.fn<(kind: 'model' | 'tool') => Promise<boolean>>(async () => true);
+    const options = {
+      signal: signal(),
+      emit: async () => {},
+      runtime: { owner: { kind: 'planning' as const, runId: input.runId }, reserve },
+    };
     await expect(
       engine.execute({ ...migrated, executionMode: 'standard' }, options),
     ).rejects.toMatchObject({ code: 'CHECKPOINT_INVALID' });
     await expect(engine.execute(migrated, options)).resolves.toMatchObject({ answer: '演示回答' });
+    expect(reserve.mock.calls.map(([kind]) => kind)).toEqual(['tool', 'model']);
     expect(generate.mock.calls.map(([name]) => name)).toEqual(['grounded_answer']);
   });
 

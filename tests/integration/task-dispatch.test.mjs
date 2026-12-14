@@ -43,7 +43,7 @@ const task = (taskId, dependsOn) => ({
     recommend: false,
   },
 });
-async function dispatch(planTasks, now) {
+async function dispatch(planTasks, now, input = 'fixture') {
   const [visitor, conversation, message, run] = Array.from({ length: 4 }, () => randomUUID());
   await sql.query('INSERT INTO app.visitors(id,created_at) VALUES ($1,$2)', [visitor, now]);
   await sql.query(
@@ -51,12 +51,12 @@ async function dispatch(planTasks, now) {
     [conversation, visitor, randomUUID(), now],
   );
   await sql.query(
-    "INSERT INTO app.messages(id,conversation_id,role,content,sequence,created_at) VALUES ($1,$2,'user','fixture',1,$3)",
-    [message, conversation, now],
+    "INSERT INTO app.messages(id,conversation_id,role,content,sequence,created_at) VALUES ($1,$2,'user',$3,1,$4)",
+    [message, conversation, input, now],
   );
   await sql.query(
-    "INSERT INTO app.workflow_runs(id,conversation_id,user_message_id,input,created_at,updated_at,response_deadline_at) VALUES ($1,$2,$3,'fixture',$4,$4,$5)",
-    [run, conversation, message, now, new Date(+now + 30_000)],
+    'INSERT INTO app.workflow_runs(id,conversation_id,user_message_id,input,created_at,updated_at,response_deadline_at) VALUES ($1,$2,$3,$4,$5,$5,$6)',
+    [run, conversation, message, input, now, new Date(+now + 30_000)],
   );
   const digest = randomUUID();
   await sql.query(
@@ -378,4 +378,499 @@ test('refresh preserves the independent answer after a form resume is queued but
   assert.equal(queued.data[0].interruptId, interruptId);
   assert.deepEqual(queued.previews, waiting.previews);
   await owner.cancel(digest, run, now);
+});
+
+test('v2 dependency identity, fenced concurrent reservations and private projection survive dispatch', async () => {
+  const now = new Date();
+  const binding = { fromTask: 'A', select: 'sessionScopes', as: 'scope' };
+  const a = { ...task('A', []), schemaVersion: 2, type: 'auction' };
+  const b = { ...task('B', ['A']), schemaVersion: 2, bindings: [binding] };
+  const { run } = await dispatch([a, b], now);
+  const claim = await owner.claimTask(now, 10);
+  const token = claim.leaseToken;
+  assert.equal(await owner.reserveCall(run, 'A', randomUUID(), 'model', now), false);
+  assert.equal(await owner.reserveCall(run, 'A', token, 'tool', new Date(+now + 11000)), false);
+  const attempts = await Promise.all(
+    Array.from({ length: 22 }, (_, i) =>
+      (i % 2 ? owner : successor).reserveCall(run, 'A', token, 'model', now),
+    ),
+  );
+  assert.equal(attempts.filter(Boolean).length, 16);
+  const session = {
+    eventId: 'demo-event',
+    sessionId: 'demo-session',
+    title: '甲',
+    sourceUrl: null,
+  };
+  const result = {
+    answer: '专场甲',
+    sources: [],
+    schemaVersion: 2,
+    taskId: 'A',
+    outcome: 'answered',
+    data: { kind: 'session_list', mode: 'list', sessions: [session], total: 1 },
+  };
+  await assert.rejects(owner.completeTask(run, 'A', token, { answer: '无范围', sources: [] }, now));
+  await assert.rejects(owner.completeTask(run, 'A', token, { ...result, taskId: 'B' }, now));
+  assert.equal(await owner.completeTask(run, 'A', token, result, now), true);
+  const next = await successor.claimTask(now, 5);
+  assert.deepEqual(next.task.bindings, [binding]);
+  assert.deepEqual(next.dependencies, [{ ...result, question: a.question }]);
+  assert.equal(await owner.reserveCall(run, 'A', token, 'tool', now), false);
+  assert.equal(await successor.reserveCall(run, 'B', next.leaseToken, 'model', now), false);
+  assert.equal(await successor.reserveCall(run, 'B', next.leaseToken, 'tool', now), true);
+  const answer = {
+    answer: '该场暂无有效资料',
+    sources: [],
+    schemaVersion: 2,
+    taskId: 'B',
+    outcome: 'insufficient_evidence',
+    data: { kind: 'policy', coverage: [{ scope: session, sourceIds: [] }] },
+  };
+  // A syntactically valid policy response must still refer to exactly the
+  // selection supplied by the bound task, before it can unlock a form.
+  for (const coverage of [
+    [],
+    [{ scope: { ...session, sessionId: 'demo-elsewhere' }, sourceIds: [] }],
+    [{ scope: { ...session, eventId: 'demo-other-event' }, sourceIds: [] }],
+  ]) {
+    await assert.rejects(
+      successor.completeTask(
+        run,
+        'B',
+        next.leaseToken,
+        { ...answer, data: { kind: 'policy', coverage } },
+        now,
+      ),
+      /scope/i,
+    );
+  }
+  assert.equal(await successor.completeTask(run, 'B', next.leaseToken, answer, now), true);
+  const events = await sql.query('SELECT message FROM app.run_events WHERE run_id=$1', [run]);
+  assert.doesNotMatch(JSON.stringify(events.rows), /session_list|demo-session|schemaVersion/);
+});
+
+for (const outcome of ['insufficient_evidence', 'answered', 'partial', 'no_match']) {
+  test(`a policy outage blocks consultation until a fenced retry returns ${outcome}`, async () => {
+    const now = new Date();
+    const scope = { eventId: 'demo-event', sessionId: 'demo-ink', title: '墨韵', sourceUrl: null };
+    const a = {
+      ...task('A', []),
+      schemaVersion: 2,
+      type: 'auction',
+      visibility: 'internal',
+      arguments: { ...task('A', []).arguments, intent: 'session_detail', q: scope.title },
+    };
+    const b = {
+      ...task('B', ['A']),
+      schemaVersion: 2,
+      question: '该专场的保证金是多少？',
+      bindings: [{ fromTask: 'A', select: 'sessionScopes', as: 'scope' }],
+    };
+    const c = {
+      ...task('C', ['A', 'B']),
+      type: 'consultation',
+      schemaVersion: 2,
+      runWhen: { task: 'B', outcomes: ['insufficient_evidence'] },
+    };
+    const { run, digest } = await dispatch(
+      [a, b, c],
+      now,
+      '墨韵专场的保证金是多少？如果资料没写清，帮我预约客服咨询。',
+    );
+    const status = async () =>
+      (
+        await sql.query(
+          'SELECT status,attempts FROM app.workflow_tasks WHERE run_id=$1 ORDER BY display_order',
+          [run],
+        )
+      ).rows;
+    const catalogue = await owner.claimTask(now, 5);
+    const sessions = outcome === 'no_match' ? [] : [scope];
+    const located = {
+      schemaVersion: 2,
+      taskId: 'A',
+      answer: '内部定位结果',
+      outcome: sessions.length ? 'answered' : 'no_match',
+      data: {
+        kind: 'session_list',
+        mode: sessions.length ? 'detail' : 'list',
+        sessions,
+        total: sessions.length,
+      },
+      sources: [],
+    };
+    assert.equal(await owner.completeTask(run, 'A', catalogue.leaseToken, located, now), true);
+    const first = await owner.claimTask(now, 5);
+    assert.equal(await owner.failTask(run, 'B', first.leaseToken, false, now), true);
+    assert.deepEqual(await status(), [
+      { status: 'succeeded', attempts: 1 },
+      { status: 'failed', attempts: 1 },
+      { status: 'blocked', attempts: 0 },
+    ]);
+    assert.equal(await successor.claimTask(now, 5), null);
+    const retryId = randomUUID();
+    await owner.retryQuestion(digest, run, retryId, now, 'B');
+    const retried = await successor.claimTask(now, 5);
+    assert.equal(retried.task.taskId, 'B');
+    await owner.retryQuestion(digest, run, retryId, now, 'B');
+    const sources = (outcome === 'partial' ? [100, 200] : outcome === 'answered' ? [100] : []).map(
+      (amount) => ({
+        id: 'chunk-' + amount,
+        documentId: 'doc-' + amount,
+        title: '演示条款',
+        url: null,
+        version: '1',
+        excerpt: `保证金为${amount}元。`,
+      }),
+    );
+    const policy = {
+      schemaVersion: 2,
+      taskId: 'B',
+      answer: '规则复核完成',
+      outcome,
+      sources,
+      data: {
+        kind: 'policy',
+        coverage: sessions.map((s) => ({
+          scope: s,
+          sourceIds: sources.map((source) => source.id),
+        })),
+        ...(outcome === 'partial' && { conflict: true }),
+        ...(outcome === 'no_match' && { selection: 'no_match' }),
+      },
+    };
+    assert.equal(await owner.completeTask(run, 'B', first.leaseToken, policy, now), false);
+    assert.equal(await owner.claimTask(now, 5), null);
+    assert.equal(await successor.completeTask(run, 'B', retried.leaseToken, policy, now), true);
+    const claims = (
+      await Promise.all([owner.claimTask(now, 5), successor.claimTask(now, 5)])
+    ).filter(Boolean);
+    if (outcome === 'insufficient_evidence') {
+      assert.deepEqual(
+        claims.map((item) => item.task.taskId),
+        ['C'],
+      );
+      assert.equal((await owner.cancel(digest, run, now)).status, 'cancelled');
+      const form = createFormRepository(db).runtime(run, claims[0].leaseToken, () => now);
+      await assert.rejects(form.ensure({}), { code: 'RUN_LEASE_LOST' });
+      assert.deepEqual((await status())[2], { status: 'cancelled', attempts: 1 });
+    } else {
+      assert.deepEqual(claims, []);
+      assert.deepEqual((await status())[2], { status: 'skipped', attempts: 0 });
+      assert.equal((await owner.detail(digest, run, now)).status, 'completed');
+    }
+    assert.equal(
+      (await sql.query('SELECT id FROM app.form_drafts WHERE run_id=$1', [run])).rowCount,
+      0,
+    );
+    const messages = await sql.query(
+      "SELECT content FROM app.messages WHERE run_id=$1 AND role='assistant'",
+      [run],
+    );
+    assert.equal(messages.rowCount, 1);
+    assert.match(messages.rows[0].content, /规则复核完成/);
+    const { data } = await owner.events(digest, run, 0, now);
+    assert.doesNotMatch(
+      JSON.stringify([data, messages.rows]),
+      /内部定位结果|问题A|问题C|condition_not_met/,
+    );
+    assert.deepEqual(
+      [
+        ...new Set(
+          data.filter((e) => e.type.startsWith('answer.preview') && e.taskId).map((e) => e.taskId),
+        ),
+      ],
+      ['B'],
+    );
+  });
+}
+
+test('scope request atomically inserts or reuses a private task only once and cannot exceed the cap', async () => {
+  const now = new Date();
+  for (const fill of [0, 1, 4]) {
+    const request = {
+      ...task('policy', []),
+      schemaVersion: 2,
+      scopeLookup: { q: '古代书画', eventQuery: null },
+    };
+    const lookup = {
+      ...task('lookup', []),
+      type: 'auction',
+      schemaVersion: 2,
+      arguments: { ...task('x', []).arguments, intent: 'session_detail', q: request.scopeLookup.q },
+    };
+    const { run, digest } = await dispatch(
+      [
+        request,
+        ...(fill === 1
+          ? [lookup]
+          : Array.from({ length: fill }, (_, i) => ({ ...task('t' + i, []), schemaVersion: 2 }))),
+      ],
+      now,
+    );
+    const claimed = await owner.claimTask(now, 10);
+    assert.equal(claimed.task.taskId, 'policy');
+    const seen = await Promise.all(
+      [owner, successor].map((host) => host.requestScope(run, 'policy', claimed.leaseToken, now)),
+    );
+    assert.equal(seen.filter(Boolean).length, 1);
+    const tasks = (
+      await sql.query(
+        'SELECT plan,status FROM app.workflow_tasks WHERE run_id=$1 ORDER BY display_order',
+        [run],
+      )
+    ).rows;
+    assert.equal(tasks.length, fill === 4 ? 5 : 2);
+    assert.equal(tasks[0].plan.scopeLookup, undefined);
+    assert.equal(tasks[0].status, 'queued');
+    if (fill === 4) assert.equal(tasks[0].plan.type, 'clarify');
+    else {
+      assert.equal(tasks[1].plan.type, 'auction');
+      assert.deepEqual(tasks[0].plan.dependsOn, [tasks[1].plan.taskId]);
+      assert.equal(tasks[0].plan.bindings[0].fromTask, tasks[1].plan.taskId);
+      if (!fill) assert.equal(tasks[1].plan.visibility, 'internal');
+    }
+    await owner.cancel(digest, run, now);
+  }
+});
+
+async function seedChoiceSessions(eventId) {
+  const sessions = ['one', 'two'].map((s, i) => ({
+    sessionId: eventId + '-' + s,
+    eventId,
+    title: '专场' + i,
+    sourceUrl: null,
+  }));
+  await sql.query(
+    "INSERT INTO app.auction_events (id,title,city,venue,address,starts_at,ends_at,description,source_note) VALUES ($1,'test','test','test','test',now(),now()+interval '1 day','test','test')",
+    [eventId],
+  );
+  for (const s of sessions)
+    await sql.query(
+      "INSERT INTO app.auctions(id,event_id,title,category,starts_at,ends_at,description,source_note) VALUES ($1,$2,$3,'painting',now(),now()+interval '1 hour','test','test')",
+      [s.sessionId, eventId, s.title],
+    );
+  return sessions;
+}
+
+test('an opaque persisted choice is bound to the visitor and version, resumes only its branch and revises a single answer', async () => {
+  const now = new Date();
+  const a = {
+    ...task('a', []),
+    schemaVersion: 2,
+    type: 'auction',
+    visibility: 'internal',
+    arguments: { ...task('x', []).arguments, intent: 'session_detail' },
+  };
+  const b = {
+    ...task('b', ['a']),
+    schemaVersion: 2,
+    bindings: [{ fromTask: 'a', select: 'sessionScopes', as: 'scope' }],
+  };
+  const c = { ...task('c', []), schemaVersion: 2 };
+  const { run, digest } = await dispatch([a, b, c], now);
+  const { conversationId } = await owner.detail(digest, run, now);
+  const sessions = await seedChoiceSessions('demo-choice');
+  const result = async (claimed, data, outcome, text) =>
+    assert.ok(
+      await owner.completeTask(
+        run,
+        claimed.task.taskId,
+        claimed.leaseToken,
+        { answer: text, sources: [], schemaVersion: 2, taskId: claimed.task.taskId, outcome, data },
+        now,
+      ),
+    );
+  const original = await owner.claimTask(now, 10);
+  const sibling = await owner.claimTask(now, 10);
+  await result(sibling, { kind: 'policy', coverage: [] }, 'insufficient_evidence', '独立答案');
+  await result(
+    original,
+    { kind: 'session_list', mode: 'list', ambiguous: true, sessions, total: 2 },
+    'need_clarification',
+    '内部',
+  );
+  await result(
+    await owner.claimTask(now, 10),
+    { kind: 'policy', selection: 'ambiguous', coverage: [] },
+    'need_clarification',
+    '需要选择',
+  );
+  const [choice] = await successor.clarifications(digest, conversationId, now);
+  assert.equal(choice.question, b.question);
+  assert.equal(choice.choices.length, 2);
+  const request = {
+    runId: run,
+    taskId: 'a',
+    choiceId: choice.choices[1].id,
+    version: choice.version,
+  };
+  for (const patch of [{ version: 999 }, { taskId: 'c' }, { choiceId: randomUUID() }])
+    await assert.rejects(owner.choose(digest, conversationId, { ...request, ...patch }, now), {
+      code: 'CLARIFICATION_EXPIRED',
+    });
+  await assert.rejects(successor.choose(randomUUID(), conversationId, request, now), {
+    code: 'SESSION_REQUIRED',
+  });
+  await assert.rejects(owner.choose(digest, randomUUID(), request, now), { code: 'RUN_NOT_FOUND' });
+  await sql.query('UPDATE app.visitor_sessions SET expires_at=$2 WHERE token_digest=$1', [
+    digest,
+    new Date(+now + 3600000),
+  ]);
+  await assert.rejects(owner.choose(digest, conversationId, request, new Date(+now + 1800001)), {
+    code: 'CLARIFICATION_EXPIRED',
+  });
+  const raced = await Promise.allSettled(
+    [owner, successor].map((host) => host.choose(digest, conversationId, request, now)),
+  );
+  assert.equal(raced.filter((r) => r.status === 'fulfilled').length, 1);
+  const selected = await successor.claimTask(now, 5);
+  assert.equal(selected.task.selectedSession, sessions[1].sessionId);
+  assert.equal(await owner.claimTask(now, 5), null);
+  await result(
+    selected,
+    { kind: 'session_list', mode: 'detail', total: 1, sessions: [sessions[1]] },
+    'answered',
+    '已定位',
+  );
+  const rule = await successor.claimTask(now, 5);
+  assert.equal(rule.task.taskId, 'b');
+  await result(
+    rule,
+    { kind: 'policy', coverage: [{ scope: sessions[1], sourceIds: [] }] },
+    'insufficient_evidence',
+    '已核实第二场',
+  );
+  const messages = await sql.query(
+    "SELECT content FROM app.messages WHERE run_id=$1 AND role='assistant'",
+    [run],
+  );
+  assert.equal(messages.rowCount, 1);
+  assert.match(messages.rows[0].content, /独立答案[\s\S]*已核实第二场/);
+  assert.doesNotMatch(messages.rows[0].content, /需要选择|内部/);
+  assert.deepEqual(await owner.clarifications(digest, conversationId, now), []);
+  await assert.rejects(owner.choose(digest, conversationId, request, now), {
+    code: 'CLARIFICATION_EXPIRED',
+  });
+});
+test('choosing while an appointment waits fences a running dependent with the old scope', async () => {
+  const now = new Date();
+  const a = {
+    ...task('a', []),
+    schemaVersion: 2,
+    type: 'auction',
+    arguments: { ...task('x', []).arguments, intent: 'session_detail' },
+  };
+  const b = {
+    ...task('b', ['a']),
+    schemaVersion: 2,
+    bindings: [{ fromTask: 'a', select: 'sessionScopes', as: 'scope' }],
+  };
+  const form = { ...task('form', []), schemaVersion: 2, type: 'consultation' };
+  const { run, digest } = await dispatch([a, b, form], now, '我想预约咨询');
+  const { conversationId } = await owner.detail(digest, run, now);
+  const sessions = await seedChoiceSessions('demo-appointment');
+  const first = await owner.claimTask(now, 5);
+  await owner.completeTask(
+    run,
+    'a',
+    first.leaseToken,
+    {
+      taskId: 'a',
+      schemaVersion: 2,
+      outcome: 'need_clarification',
+      answer: '选择专场',
+      sources: [],
+      data: { kind: 'session_list', mode: 'list', ambiguous: true, sessions, total: 2 },
+    },
+    now,
+  );
+  const old = await owner.claimTask(now, 5);
+  assert.equal(old.task.taskId, 'b');
+  await sql.query(
+    "UPDATE app.workflow_tasks SET status='waiting_input',response_deadline_at=null WHERE run_id=$1 AND task_id='form'",
+    [run],
+  );
+  await sql.query(
+    "UPDATE app.workflow_runs SET status='waiting_input',interrupt_id='paused',response_deadline_at=null WHERE id=$1",
+    [run],
+  );
+  const [pending] = await owner.clarifications(digest, conversationId, now);
+  await owner.choose(
+    digest,
+    conversationId,
+    { runId: run, taskId: 'a', version: pending.version, choiceId: pending.choices[0].id },
+    now,
+  );
+  assert.equal(
+    await successor.completeTask(
+      run,
+      'b',
+      old.leaseToken,
+      { answer: '失效结果', sources: [] },
+      now,
+    ),
+    false,
+  );
+  assert.equal((await owner.detail(digest, run, now)).status, 'waiting_input');
+  assert.equal((await owner.detail(digest, run, now)).interruptId, 'paused');
+  assert.equal((await successor.claimTask(now, 5)).task.taskId, 'a');
+  await owner.cancel(digest, run, now);
+});
+
+test('withdrawal between previews suppresses the old source in new deliveries without losing the sibling', async () => {
+  const previous = process.env.KNOWLEDGE_RELEASES;
+  process.env.KNOWLEDGE_RELEASES = 'database';
+  try {
+    const now = new Date();
+    const source = { documentId: 'synthetic', title: '测试', version: 'v1', url: null };
+    const ref = {
+      ...source,
+      datasetId: 'synthetic',
+      approved: true,
+      effectiveAt: new Date(+now - 60_000).toISOString(),
+      expiresAt: new Date(+now + 60_000).toISOString(),
+    };
+    await sql.query(
+      "INSERT INTO app.release_heads(source_key,current_id,revision) VALUES ('test','v1',1)",
+    );
+    await sql.query(
+      "INSERT INTO app.release_versions(id,source_key,kind,ref,metadata,revision,status,effective_at,expires_at,approved_at,published_at) VALUES ('v1','test','document',$1::jsonb,'{}',0,'published',now()-interval '1 minute',now()+interval '1 minute',now(),now())",
+      [JSON.stringify(ref)],
+    );
+    const { run, digest } = await dispatch([task('A', []), task('B', [])], now);
+    const first = await owner.claimTask(now, 10);
+    const second = await successor.claimTask(now, 10);
+    const initial = {
+      answer: '旧条款金额111元',
+      sources: [{ ...source, id: 'p', excerpt: '111元' }],
+    };
+    await owner.completeTask(run, 'A', first.leaseToken, initial, now);
+    const before = (await owner.events(digest, run, 0, now)).data;
+    assert.match(before.at(-1).message, /111元/);
+    await sql.query(
+      "UPDATE app.release_heads SET current_id=NULL,revision=2 WHERE source_key='test'",
+    );
+    await successor.completeTask(
+      run,
+      'B',
+      second.leaseToken,
+      { answer: '独立目录答案', sources: [] },
+      now,
+    );
+    const after = (await owner.events(digest, run, before.at(-1).seq, now)).data;
+    assert.doesNotMatch(JSON.stringify(after), /111元/);
+    const saved = (
+      await sql.query(
+        "SELECT content,sources FROM app.messages WHERE run_id=$1 AND role='assistant'",
+        [run],
+      )
+    ).rows[0];
+    assert.match(saved.content, /资料已更新[\s\S]*独立目录答案/);
+    assert.deepEqual(saved.sources, []);
+  } finally {
+    if (previous === undefined) delete process.env.KNOWLEDGE_RELEASES;
+    else process.env.KNOWLEDGE_RELEASES = previous;
+  }
 });

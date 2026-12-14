@@ -2,6 +2,8 @@ import type { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import { Pool, type PoolClient } from 'pg';
 import type { AuctionRepository } from '../repositories/auction-repository.js';
+import { createOnlineLots } from '../adapters/lot-client.js';
+import type { LotSearch } from '../adapters/lot-search.js';
 import { createStructuredModel, type StructuredModel } from '../adapters/deepseek.js';
 import { createKnowledgeRetriever, type KnowledgeRetriever } from '../adapters/ragflow.js';
 import { createKnowledgeReranker, type KnowledgeReranker } from '../adapters/tei-reranker.js';
@@ -20,6 +22,7 @@ import { ConversationError } from '../repositories/conversation-repository.js';
 export type EngineDependencies = {
   model: StructuredModel;
   retriever: KnowledgeRetriever;
+  lots?: LotSearch | undefined;
   auctions: AuctionRepository;
   checkpointer: BaseCheckpointSaver;
   maxTasks?: number;
@@ -59,7 +62,8 @@ export function createCheckpointedEngine(deps: EngineDependencies): TaskEngine {
           let result: AgentAnswer;
           if (faq) {
             const { answer, details, source } = faq;
-            if (details) await emit({ type: 'answer.preview', message: answer, taskId: null });
+            if (details && process.env.KNOWLEDGE_RELEASES !== 'database')
+              await emit({ type: 'answer.preview', message: answer, taskId: null });
             result = { answer: details ? `${answer}\n\n${details}` : answer, sources: [source] };
           } else
             result = await answerFastKnowledge(input.input, deps.model, deps.retriever, signal, {
@@ -93,6 +97,7 @@ export function createAgentEngine(
 ): TaskEngine {
   let engine: TaskEngine | undefined;
   let pool: Pool | undefined;
+  let lots: ReturnType<typeof createOnlineLots>;
   function getEngine() {
     if (!engine) {
       const env = process.env;
@@ -112,7 +117,9 @@ export function createAgentEngine(
         statement_timeout: 5000,
       });
       pool.on('error', () => {});
+      lots = createOnlineLots(env);
       engine = createCheckpointedEngine({
+        lots,
         model: createStructuredModel(),
         retriever: createKnowledgeRetriever(),
         auctions: auctionRepository,
@@ -221,7 +228,7 @@ export function createAgentEngine(
       );
     },
     async close() {
-      await pool?.end();
+      await Promise.all([pool?.end(), lots?.close()]);
     },
   };
 }

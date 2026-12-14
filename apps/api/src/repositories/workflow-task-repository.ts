@@ -1,7 +1,9 @@
+import { currentEvidence, newChoices } from './query-choices.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { z } from 'zod';
-import { answerSourceSchema, resumeFormSchema, runEventSchema } from '@gard/contracts';
+import { resumeFormSchema, runEventSchema } from '@gard/contracts';
+import { matchesPolicyScopes, taskAnswerSchema } from '../agent/protocol.js';
+export { taskAnswerSchema } from '../agent/protocol.js';
 import {
   combinedFeedback,
   type AgentAnswer,
@@ -9,18 +11,23 @@ import {
   type ClaimedTask,
 } from '../agent/ports.js';
 import { integerSetting } from '../agent/errors.js';
+import { conditionMet, consultationPermitted } from '../agent/planner.js';
 import { orderedFormTasks, type FormTask } from '../agent/form-planner.js';
 
-export const taskAnswerSchema = z.object({
-  answer: z.string().min(1).max(20000),
-  sources: z.array(answerSourceSchema).max(50),
-  feedback: z.enum(['no_evidence', 'feedback']).optional(),
-});
 type Row = {
   task_id: string;
+  choice_version: number;
   plan: FormTask;
   display_order: number;
-  status: 'queued' | 'running' | 'waiting_input' | 'succeeded' | 'failed' | 'blocked' | 'cancelled';
+  status:
+    | 'queued'
+    | 'running'
+    | 'waiting_input'
+    | 'succeeded'
+    | 'failed'
+    | 'blocked'
+    | 'skipped'
+    | 'cancelled';
   attempts: number;
   lease_token: string | null;
   lease_until: Date | null;
@@ -39,10 +46,11 @@ type Run = {
   response_deadline_at: Date | null;
   pending_resume: unknown;
   task_tool_calls: number;
+  runtime_tool_calls: number;
   chat_follow_up: boolean;
 };
 const parentColumns = `r.id,r.conversation_id,r.status,r.execution_mode,r.input,r.history,
-  r.response_deadline_at,r.pending_resume,r.task_tool_calls,
+  r.response_deadline_at,r.pending_resume,r.task_tool_calls,r.runtime_tool_calls,
   EXISTS (SELECT 1 FROM app.messages m WHERE m.id=r.user_message_id AND m.chat_follow_up IS NOT NULL) AS chat_follow_up`;
 const active = "r.status IN ('queued','running','waiting_input')";
 export async function workflowEvent(client: PoolClient, id: string, data: AgentEvent, now: Date) {
@@ -74,7 +82,17 @@ async function parent(client: PoolClient, id: string) {
     )
   ).rows[0];
 }
-const terminal = (row: Row) => ['succeeded', 'failed', 'blocked'].includes(row.status);
+const terminal = (row: Row) => ['succeeded', 'failed', 'blocked', 'skipped'].includes(row.status);
+function userFacing(row: Row) {
+  return (
+    row.plan.visibility !== 'internal' &&
+    row.status !== 'skipped' &&
+    !(row.plan.runWhen && row.status === 'blocked')
+  );
+}
+function visibleCount(items: Row[]) {
+  return items.filter((t) => userFacing(t) && (!t.plan.runWhen || t.status !== 'queued')).length;
+}
 function displayable(row: Row) {
   return (
     terminal(row) ||
@@ -135,16 +153,32 @@ async function previouslyPublished(client: PoolClient, id: string, items: Row[])
      GROUP BY task_id ORDER BY min(seq)`,
     [id],
   );
-  const byId = new Map(items.map((row) => [row.task_id, row]));
+  const byId = new Map(items.filter(userFacing).map((row) => [row.task_id, row]));
   return firstPreviews.rows.flatMap(({ task_id }) => byId.get(task_id) ?? []);
+}
+
+// The caller holds the parent lease lock. Only the projection used for the
+// new delivery is scrubbed. Stored task results and delivered history are immutable.
+async function guardEvidence(client: PoolClient, items: Row[]) {
+  const stale: string[] = [];
+  for (const item of items) {
+    if (item.status === 'succeeded' && item.result && !(await currentEvidence(client, item.result)))
+      stale.push(item.task_id);
+  }
+  if (!stale.length) return;
+  const affected = descendants(items, stale, (t) => t.plan.type !== 'consultation');
+  for (const item of items)
+    if (affected.includes(item.task_id) && item.result)
+      item.result = { answer: '相关资料已更新，请重新查询。', feedback: 'feedback', sources: [] };
 }
 
 export async function completedTaskAnswer(client: PoolClient, id: string) {
   const items = await rows(client, id);
+  await guardEvidence(client, items);
   const completed = items.filter((row) => row.status === 'succeeded');
   if (!completed.length) return;
   const visible = await previouslyPublished(client, id, completed);
-  if (visible.length) return aggregate(visible, items.length);
+  if (visible.length) return aggregate(visible, visibleCount(items));
 }
 
 // All callers hold the parent lock. A pause prompt is an available result while the
@@ -171,9 +205,10 @@ export async function publishTaskProgress(
         [id, paused],
       );
   }
+  await guardEvidence(client, ordered);
   const visible = await previouslyPublished(client, id, ordered);
   async function preview(taskId: string | null) {
-    const answer = aggregate(visible, ordered.length);
+    const answer = aggregate(visible, visibleCount(ordered));
     await workflowEvent(
       client,
       id,
@@ -192,7 +227,7 @@ export async function publishTaskProgress(
   }
   if (retryStarted && visible.length) await preview(null);
   for (const row of ordered) {
-    if (row.published || !displayable(row)) continue;
+    if (row.published || !userFacing(row) || !displayable(row)) continue;
     if (!visible.includes(row)) visible.push(row);
     await preview(row.task_id);
     await client.query(
@@ -244,6 +279,23 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
         changed = true;
       }
     }
+    // Resolve a conditional leaf under the same parent lock as its final
+    // prerequisite. A technical failure remains blocked and can be retried.
+    for (const row of items) {
+      const when = row.plan.runWhen;
+      if (
+        row.status !== 'queued' ||
+        !when ||
+        !row.plan.dependsOn.every((id) => byId.get(id)?.status === 'succeeded')
+      )
+        continue;
+      if (conditionMet(row.plan, byId.get(when.task)?.result)) continue;
+      await client.query(
+        "UPDATE app.workflow_tasks SET status='skipped',response_deadline_at=NULL,result=$3::jsonb WHERE run_id=$1 AND task_id=$2",
+        [run.id, row.task_id, JSON.stringify({ reason: 'condition_not_met', task: when.task })],
+      );
+      row.status = 'skipped';
+    }
     const visible = await publishTaskProgress(client, run.id, now, items, retryStarted);
     if (!items.every(terminal)) return;
     let failure: TaskFailure | null = null;
@@ -273,7 +325,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       client,
       run.id,
       run.conversation_id,
-      aggregate(visible, items.length),
+      aggregate(visible, visibleCount(items)),
       now,
       failure,
     );
@@ -379,6 +431,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       if (
         !run ||
         run.pending_resume != null ||
+        plan.some((t) => !consultationPermitted(run.input, t)) ||
         (run.execution_mode === 'read_only' && plan.some((t) => t.type === 'consultation'))
       )
         return false;
@@ -395,7 +448,13 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       await workflowEvent(
         client,
         id,
-        { type: 'plan.ready', message: `已安排 ${plan.length} 项任务。`, taskId: null },
+        {
+          type: 'plan.ready',
+          message: plan.some((t) => t.visibility === 'internal' || t.runWhen)
+            ? '已安排查询。'
+            : `已安排 ${plan.length} 项任务。`,
+          taskId: null,
+        },
         now,
       );
       return true;
@@ -455,6 +514,26 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
               ),
           );
         if (!task) continue;
+        const when = task.plan.runWhen;
+        if (when && !conditionMet(task.plan, items.find((t) => t.task_id === when.task)?.result)) {
+          await resolve(client, run, now);
+          continue;
+        }
+        if (!resume && task.plan.dependsOn.length) {
+          const inputs = new Set(task.plan.dependsOn);
+          for (let i = 0; i < items.length; i++)
+            for (const t of items)
+              if (inputs.has(t.task_id)) for (const dep of t.plan.dependsOn) inputs.add(dep);
+          let valid = true;
+          for (const t of items)
+            if (inputs.has(t.task_id) && t.result && !(await currentEvidence(client, t.result)))
+              valid = false;
+          if (!valid) {
+            await recordFailure(client, run, task);
+            await resolve(client, run, now);
+            continue;
+          }
+        }
         const attempt = resume ? 1 : task.attempts + 1;
         // Consultation resumes are user-authorized operations, separate from tool retries.
         const tool = task.plan.type === 'knowledge' || task.plan.type === 'auction';
@@ -493,12 +572,20 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
         await workflowEvent(
           client,
           run.id,
-          { type: 'task.started', taskId: task.task_id, message: '正在处理这项问题。' },
+          {
+            type: 'task.started',
+            taskId: task.plan.visibility === 'internal' ? null : task.task_id,
+            message:
+              task.plan.visibility === 'internal' ? '正在核对所属专场。' : '正在处理这项问题。',
+          },
           now,
         );
         const dependencies = task.plan.dependsOn.map((dep) => {
           const row = items.find((t) => t.task_id === dep)!;
-          return { taskId: dep, question: row.plan.question, ...row.result! };
+          const result = taskAnswerSchema.parse(row.result);
+          if ('schemaVersion' in result && result.taskId !== dep)
+            throw new Error('Invalid stored task identity');
+          return { ...result, taskId: dep, question: row.plan.question };
         });
         const command =
           task.plan.type === 'consultation' && run.pending_resume != null
@@ -524,19 +611,167 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
       return null;
     });
   }
+  // A policy worker can only request a direct, read-only session lookup.
+  // The same parent lock fences lease transfer, deduplication and the DAG rewrite.
+  function requestScope(id: string, taskId: string, token: string, now: Date) {
+    return fenced(id, taskId, token, now, async (client, run, row) => {
+      const lookup = row.plan.scopeLookup;
+      if (
+        row.plan.type !== 'knowledge' ||
+        !lookup ||
+        row.plan.dependsOn.length ||
+        row.plan.schemaVersion !== 2
+      )
+        return false;
+      const items = await rows(client, id);
+      const maximum = integerSetting(process.env, 'MAX_TASKS_PER_MESSAGE', 5, 5);
+      const tools = integerSetting(process.env, 'MAX_TOOL_CALLS_PER_RUN', 8, 8);
+      const reusable = items.find((t) => {
+        const a = t.plan.arguments;
+        return (
+          t.plan.type === 'auction' &&
+          t.plan.schemaVersion === 2 &&
+          !t.plan.dependsOn.length &&
+          !t.plan.selectedEvent &&
+          !t.plan.selectedSession &&
+          !t.plan.selectedLot &&
+          ['queued', 'running', 'succeeded'].includes(t.status) &&
+          a.intent === 'session_detail' &&
+          a.q === lookup.q &&
+          (a.eventQuery ?? null) === lookup.eventQuery &&
+          !a.city &&
+          !a.category &&
+          !a.subject &&
+          !a.dateFrom &&
+          !a.dateTo &&
+          !a.endedBy &&
+          !a.status &&
+          !a.lot &&
+          !a.recommend
+        );
+      });
+      const affordable =
+        run.task_tool_calls + (reusable ? 1 : 2) <= tools &&
+        run.runtime_tool_calls + (reusable ? 1 : 4) <= 24 &&
+        (!row.response_deadline_at || +row.response_deadline_at - +now >= 600);
+      const plan = { ...row.plan };
+      delete plan.scopeLookup;
+      if (!affordable || (!reusable && items.length >= maximum)) {
+        plan.type = 'clarify';
+      } else {
+        const next = reusable?.plan ?? {
+          taskId: 'scope_' + randomUUID().replaceAll('-', ''),
+          type: 'auction' as const,
+          visibility: 'internal' as const,
+          schemaVersion: 2 as const,
+          dependsOn: [],
+          question: '核对专场 ' + lookup.q,
+          arguments: {
+            ...lookup,
+            intent: 'session_detail' as const,
+            city: null,
+            category: null,
+            status: null,
+            dateFrom: null,
+            dateTo: null,
+            recommend: false,
+          },
+        };
+        plan.dependsOn = [next.taskId];
+        plan.bindings = [{ fromTask: next.taskId, as: 'scope', select: 'sessionScopes' }];
+        orderedFormTasks(
+          {
+            tasks: [
+              ...items.map((t) => (t.task_id === taskId ? plan : t.plan)),
+              ...(reusable ? [] : [next]),
+            ],
+          },
+          maximum,
+        );
+        if (!reusable)
+          await client.query(
+            'INSERT INTO app.workflow_tasks (run_id,task_id,display_order,plan,checkpoint_id,response_deadline_at) VALUES ($1,$2,$3,$4::jsonb,$5,$6)',
+            [
+              id,
+              next.taskId,
+              items.length,
+              JSON.stringify(next),
+              randomUUID(),
+              row.response_deadline_at,
+            ],
+          );
+      }
+      await client.query(
+        "UPDATE app.workflow_tasks SET status='queued',plan=$3::jsonb,attempts=0,lease_token=NULL,lease_until=NULL WHERE run_id=$1 AND task_id=$2",
+        [id, taskId, JSON.stringify(plan)],
+      );
+      await workflowEvent(
+        client,
+        id,
+        {
+          type: 'plan.ready',
+          message: plan.type === 'clarify' ? '需要进一步确认专场。' : '正在核对专场范围。',
+          taskId: null,
+        },
+        now,
+      );
+      return true;
+    });
+  }
   function completeTask(id: string, taskId: string, token: string, answer: AgentAnswer, now: Date) {
     const parsed = taskAnswerSchema.parse(answer);
     return fenced(id, taskId, token, now, async (client, run, row) => {
+      const domain =
+        row.plan.schemaVersion === 2 && ['auction', 'knowledge'].includes(row.plan.type);
+      if (
+        domain !== 'schemaVersion' in parsed ||
+        ('schemaVersion' in parsed &&
+          (parsed.taskId !== taskId ||
+            (row.plan.type === 'knowledge'
+              ? parsed.data.kind !== 'policy'
+              : row.plan.arguments.intent === 'events'
+                ? parsed.data.kind !== 'event_list'
+                : parsed.data.kind !== 'session_list' &&
+                  !(
+                    row.plan.arguments.eventQuery &&
+                    parsed.data.kind === 'event_list' &&
+                    (parsed.outcome === 'need_clarification' || parsed.outcome === 'no_match')
+                  ))))
+      )
+        throw new Error('Task result does not match its plan');
+      if ('schemaVersion' in parsed && parsed.data.kind === 'policy') {
+        const bindings = row.plan.bindings ?? [];
+        const upstream = bindings.length ? await rows(client, id) : [];
+        if (
+          !matchesPolicyScopes(
+            parsed.data,
+            bindings,
+            (key) => upstream.find((t) => t.task_id === key && t.status === 'succeeded')?.result,
+          )
+        )
+          throw new Error('Policy scope does not match its dependencies');
+      }
+      const choice = newChoices(id, row.plan, parsed, row.choice_version + 1, now);
+      if (choice && row.plan.visibility === 'internal') {
+        const target = (await rows(client, id)).find(
+          (t) => t.plan.type === 'knowledge' && t.plan.dependsOn.includes(taskId),
+        );
+        choice.question = target?.plan.question ?? '请选择要查询的拍卖场次';
+      }
       await client.query(
-        "UPDATE app.workflow_tasks SET status='succeeded',result=$3::jsonb,published=false,lease_token=NULL,lease_until=NULL WHERE run_id=$1 AND task_id=$2",
-        [id, taskId, JSON.stringify(parsed)],
+        "UPDATE app.workflow_tasks SET status='succeeded',result=$3::jsonb,published=false,lease_token=NULL,lease_until=NULL,clarification=$4::jsonb,choice_version=choice_version+1 WHERE run_id=$1 AND task_id=$2",
+        [id, taskId, JSON.stringify(parsed), choice ? JSON.stringify(choice) : null],
       );
       if (row.plan.type === 'consultation' && run.pending_resume != null)
         await client.query('UPDATE app.workflow_runs SET pending_resume=NULL WHERE id=$1', [id]);
       await workflowEvent(
         client,
         id,
-        { type: 'task.completed', taskId, message: '这项问题已处理。' },
+        {
+          type: 'task.completed',
+          taskId: row.plan.visibility === 'internal' ? null : taskId,
+          message: '这项问题已处理。',
+        },
         now,
       );
       await resolve(client, run, now);
@@ -616,6 +851,7 @@ export function createTaskRepository({ transaction, finalize }: Bindings) {
   }
   return {
     dispatchTasks,
+    requestScope,
     claimTask,
     completeTask,
     failTask,

@@ -1,5 +1,20 @@
-import type { AnswerSource, RunEvent, RunEventType, WorkflowRun } from '@gard/contracts';
+import type {
+  Clarification,
+  ClarificationChoiceRequest,
+  AnswerSource,
+  RunEvent,
+  RunEventType,
+  WorkflowRun,
+} from '@gard/contracts';
 import type { FormTask } from './form-planner.js';
+import type { ExecutionContext } from '@gard/agent-runtime';
+import type { AgentAnswer } from './protocol.js';
+export type { AgentAnswer } from './protocol.js';
+export type RuntimeOptions = {
+  signal: AbortSignal;
+  responseDeadlineAt?: number;
+  runtime?: Pick<ExecutionContext, 'owner' | 'reserve'>;
+};
 import type {
   ConsultationPatch,
   ConsultationReceipt,
@@ -43,12 +58,8 @@ export type AgentEvent = {
   taskId: string | null;
   taskType?: FormTask['type'];
 };
-export type AgentAnswer = {
-  answer: string;
-  sources: AnswerSource[];
-  feedback?: 'no_evidence' | 'feedback';
-};
 export class TaskPlanDispatched extends Error {}
+export class NeedsSessionScope extends Error {}
 export type TaskDependencyResult = AgentAnswer & { taskId: string; question: string };
 export type ClaimedTask = ClaimedRun & {
   task: FormTask;
@@ -103,13 +114,14 @@ export interface AgentEngine {
       emit(event: AgentEvent): Promise<void>;
       forms?: FormRuntime;
       responseDeadlineAt?: number;
+      runtime?: Pick<ExecutionContext, 'owner' | 'reserve'>;
       dispatchTasks?(tasks: FormTask[]): Promise<void>;
     },
   ): Promise<AgentAnswer | AgentWaiting>;
   executeTask?(
     task: FormTask,
     dependencies: TaskDependencyResult[],
-    options: { signal: AbortSignal; responseDeadlineAt?: number },
+    options: RuntimeOptions,
   ): Promise<AgentAnswer>;
   executeConsultation?(
     input: RunInput,
@@ -125,6 +137,13 @@ export interface AgentEngine {
   close(): Promise<void>;
 }
 export interface WorkflowRepository {
+  clarifications?(digest: string, conversationId: string, now: Date): Promise<Clarification[]>;
+  choose?(
+    digest: string,
+    conversationId: string,
+    request: ClarificationChoiceRequest,
+    now: Date,
+  ): Promise<{ runId: string }>;
   detail(digest: string, id: string, now: Date): Promise<WorkflowRun>;
   list(digest: string, conversationId: string, now: Date): Promise<WorkflowRun[]>;
   snapshot(
@@ -160,6 +179,14 @@ export interface WorkflowRepository {
   ): Promise<WorkflowRun>;
   claim(now: Date, leaseSeconds: number): Promise<ClaimedRun | null>;
   dispatchTasks?(id: string, token: string, tasks: FormTask[], now: Date): Promise<boolean>;
+  requestScope?(id: string, taskId: string, token: string, now: Date): Promise<boolean>;
+  reserveCall?(
+    runId: string,
+    taskId: string | null,
+    token: string,
+    kind: 'model' | 'tool',
+    now: Date,
+  ): Promise<boolean>;
   claimTask?(now: Date, leaseSeconds: number): Promise<ClaimedTask | null>;
   heartbeatTask?(
     runId: string,

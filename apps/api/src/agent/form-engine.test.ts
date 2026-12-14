@@ -159,7 +159,9 @@ describe('agent-v2 form interrupts with real LangGraph MemorySaver', () => {
         dispatchTasks,
       }),
     ).rejects.toBeInstanceOf(TaskPlanDispatched);
-    expect(dispatchTasks).toHaveBeenCalledExactlyOnceWith([first, second]);
+    expect(dispatchTasks).toHaveBeenCalledExactlyOnceWith(
+      [first, second].map((t) => ({ ...t, schemaVersion: 2 })),
+    );
     expect(emit).not.toHaveBeenCalled();
     expect(f.model.generate).toHaveBeenCalledOnce();
     expect(f.forms.ensure).not.toHaveBeenCalled();

@@ -4,16 +4,8 @@ import { z } from 'zod';
 import { AgentError, bounded, checkAbort, integerSetting } from '../agent/errors.js';
 import { recordOperation } from './tracing.js';
 
-export interface StructuredModel {
-  generate<T>(
-    name: string,
-    schema: z.ZodType<T>,
-    system: string,
-    input: unknown,
-    signal: AbortSignal,
-    options?: { maxOutputTokens?: number; retryTransient?: boolean },
-  ): Promise<T>;
-}
+import type { StructuredModel } from '@gard/agent-runtime';
+export type { StructuredModel } from '@gard/agent-runtime';
 
 const envelopeSchema = z.object({
   status: z.literal('completed'),
