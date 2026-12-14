@@ -1,6 +1,6 @@
 # TASK-035 r1 验证记录
 
-2026-12-14，H35。基线 `6c19484` 加本轮工作区。详见[需求矩阵](requirements-matrix.md)、[实际架构](architecture.md)、[本机操作](local-development.md#task-035-入库与验证)。验证对象是本地代码。日常环境仍为 0013，未切换镜像、迁移数据库或发布新资料。所有联调使用临时资源，浏览器为无头 Chromium。
+2026-12-14，H35。基线 `6c19484` 加本轮工作区。详见[需求矩阵](requirements-matrix.md)、[实际架构](architecture.md)、[本机操作](local-development.md#task-035-入库与验证)。验证对象是本地代码。TASK-035 验证时日常环境为 0013，未切换镜像、迁移数据库或发布新资料。后续升级见 [TASK-036](local-development.md#task-036-日常升级)。所有联调使用临时资源，浏览器为无头 Chromium。
 
 ## 在线协作与恢复
 

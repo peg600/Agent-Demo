@@ -245,7 +245,7 @@ node --env-file=.env --test --test-concurrency=1 tests/integration/agent-live.te
 
 ### 本机已启用环境
 
-前端由 Windows 宿主机上的 Vite 提供，后端采用同一镜像的 API 和两个 Worker。当前数据库已迁移到 0013。重启已配置好的本机环境时，从项目根目录执行以下命令。Vite 已启动时请跳过最后一行。不要同时启动另一套占用 3001 的宿主机 API。
+前端由 Windows 宿主机上的 Vite 提供，后端采用同一镜像的 API 和两个 Worker。本机数据库已在 [TASK-036](#task-036-日常升级) 迁移到 0014。重启已配置好的本机环境时，从项目根目录执行以下命令。Vite 已启动时请跳过最后一行。不要同时启动另一套占用 3001 的宿主机 API。
 
 ```powershell
 docker compose up -d --wait
@@ -338,7 +338,7 @@ node scripts/guardian-painting-batch.mjs --offline
 
 ## TASK-035 入库与验证
 
-工作区需要 0014。[迁移](../apps/api/drizzle/0014_ingestion_feedback.sql)新建动作表，增加修订关系并扩展拍品步骤。当前日常库仍运行 0013。升级前停止新入队，以旧版完成或安全处理旧策略下的 queued、processing、failed 项，并保留旧镜像、结构和仅在受限目录的备份。迁移遇到上述积压会中止，不改写旧任务策略、摘要或审核状态。隔离测试自动创建随机数据库、执行迁移、验证并回收。手动命令仅指向已迁移的本机专用测试库，使用 `GARD_E2E_DATABASE_URL`，不要同时打开 `GARD_RELEASE_LOCAL`。测试环境与日常环境的命令不能混用。
+工作区需要 0014。[迁移](../apps/api/drizzle/0014_ingestion_feedback.sql)新建动作表，增加修订关系并扩展拍品步骤。从 0013 升级前停止新入队，以旧版完成或安全处理旧策略下的 queued、processing、failed 项，并保留旧镜像、结构和仅在受限目录的备份。迁移遇到上述积压会中止，不改写旧任务策略、摘要或审核状态。隔离测试自动创建随机数据库、执行迁移、验证并回收。手动命令仅指向已迁移的本机专用测试库，使用 `GARD_E2E_DATABASE_URL`，不要同时打开 `GARD_RELEASE_LOCAL`。测试环境与日常环境的命令不能混用。
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -379,4 +379,12 @@ pnpm lots:release cleanup
 
 ### 在线回退
 
-先停新请求和新计划，保持兼容 Worker 直到新格式的在途分支排空，处理等待输入的运行并核对保留结果。停新版 Worker 后在同一目标库运行 `node --env-file=.env apps/api/dist/repositories/workflow-handoff.js`。确认取得独占锁再启动旧 Worker。持锁进程必须覆盖整个旧 Worker 生命周期。失联时立即停止旧 Worker，先核对锁和运行状态。恢复时先停所有旧 Worker，释放锁，再恢复新版 Worker 和入口，复查在途任务没有重复领取。隔离回放只使用历史调度代码，未在日常环境降级数据库或替换镜像。具体证据见[本轮验证](task035-validation.md)。
+先停新请求和新计划，保持兼容 Worker 直到新格式的在途分支排空，处理等待输入的运行并核对保留结果。停新版 Worker 后在同一目标库运行 `node --env-file=.env apps/api/dist/repositories/workflow-handoff.js`。确认取得独占锁再启动旧 Worker。持锁进程必须覆盖整个旧 Worker 生命周期。失联时立即停止旧 Worker，先核对锁和运行状态。恢复时先停所有旧 Worker，释放锁，再恢复新版 Worker 和入口，复查在途任务没有重复领取。[TASK-035 验证](task035-validation.md)在隔离库回放旧调度代码。TASK-036 在日常环境空队列下切换过应用镜像，未降级数据库。
+
+## TASK-036 日常升级
+
+本机 `gard-local` 运行 0014，`gard-agent:local` 与 `gard-agent:task036` 指向同一镜像，源码为 `5a6cc25`。常规重启按[本机已启用环境](#本机已启用环境)执行，不必重新导入来源或发布拍品。离线入库仍按需启动。
+
+- 从 0013 切换时，先检查运行和入库积压，保存旧应用镜像及 PostgreSQL 结构和完整备份。完整备份仅放在 `G:\Agent-Demo\backups`，验证归档目录和全流读取。停入口、排空并停止 Worker，复核备份后没有新写入才继续。
+- 本次通过指定新镜像、禁用重建的 Compose 一次性 `app-init` 执行迁移与检查点初始化。先核对迁移校验和、旧数据及发布指针，再启两个同版 Worker 并只读核验检索，最后启 API。切换前后用新连接分别检查 `/health/live`、`/health/ready` 和 `/api/auction-sessions`，避免复用已关闭的连接。
+- 旧镜像保留为 `gard-agent:before-task036`。本次恢复旧应用时已确认没有新任务和业务写入。以后若有新版任务，先按[在线回退](#在线回退)处理。回切镜像保留 0014，不能恢复旧数据。不得用旧备份直接覆盖当前库。
