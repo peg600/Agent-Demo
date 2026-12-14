@@ -1,0 +1,277 @@
+{
+  "eventId": "gd-2026-cn006",
+  "checkedOn": "2026-12-14",
+  "source": "https://www.cguardian.com/auctions/auction-result",
+  "lots": [
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060269",
+      "itemCode": 2609,
+      "artistName": "齐白石",
+      "title": "荷塘双凫",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2609",
+      "sha256": "251a139a97881584105732672b22fb86b918ce1b244f1d3a4d247ca936596bb5"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060196",
+      "itemCode": 2616,
+      "artistName": "张大千",
+      "title": "大吉岭一角·行书五言诗",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2616",
+      "sha256": "12249ea00df94fccf0e5cd9b9e9ac6c283087618fbccf5b5e0abdc04d3c1ba69"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060004",
+      "itemCode": 2617,
+      "artistName": "溥儒",
+      "title": "秋江千帆卷",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2617",
+      "sha256": "c8688c811619999dbc513b7320a92ff4aef628c64725950d84f74bd3ed80bc78"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060579",
+      "itemCode": 2624,
+      "artistName": "齐白石",
+      "title": "葡萄鼠趣",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2624",
+      "sha256": "b49ada9f91e317bed59f9d60166f6d3ed946dcb9301a0584b5b098879dbed80e"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060193",
+      "itemCode": 2632,
+      "artistName": "齐白石",
+      "title": "水族图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2632",
+      "sha256": "69c5b5b1761087660fe21da734f738c9984aee06f503f2ce75c48b349d9a2f84"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-024",
+      "lotId": "1126060572",
+      "itemCode": 2635,
+      "artistName": "吴昌硕",
+      "title": "梅石图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2635",
+      "sha256": "3cf33f1a18e1db5ad7508ac4094873ff751f5c294b2e103405ea0214e6489b18"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126061030",
+      "itemCode": 2696,
+      "artistName": "张瑞图",
+      "title": "行书何景明《登钓台四首 •其四》",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2696",
+      "sha256": "6165e8a9c4a7eda1e550e030273ce628b1c0d112a631ca097e48bb40a63dc8ec"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126060194",
+      "itemCode": 2700,
+      "artistName": "文徵明",
+      "title": "舟中怀顾璘诗意图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2700",
+      "sha256": "86c822cc6a1b7e36e297eecd7cff78ce448365e73f6d6d2ab43eb13b494fdf74"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126060603",
+      "itemCode": 2702,
+      "artistName": "石涛",
+      "title": "兰花",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2702",
+      "sha256": "c0317ba6b3a7cf19ff225f7340d80cae71f9f9dd8ce97025889658801fd65940"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126060600",
+      "itemCode": 2705,
+      "artistName": "朱耷",
+      "title": "牡丹蕉石图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2705",
+      "sha256": "c71ba00caa04f4336d932c29fd53d6249b6521a39ecb10ed86580df4ed350e66"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126060253",
+      "itemCode": 2713,
+      "artistName": "郑燮",
+      "title": "竹石图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2713",
+      "sha256": "9b06f2f80b40b11647755584dcb51ee3bc3ad6e835129c205d7d8d8ddaebe813"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-026",
+      "lotId": "1126062491",
+      "itemCode": 2725,
+      "artistName": "董其昌",
+      "title": "书画合璧册",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-026&auctionId=GD-2026-CN006&itemCode=2725",
+      "sha256": "9d0a30fce12acad4f0fb0e988037dd1a1c5a9c715e7257b79463c05fa1efa2a5"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126062338",
+      "itemCode": 3320,
+      "artistName": "齐白石",
+      "title": "秋篱菊色",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3320",
+      "sha256": "850ddf2e44c677713ff38973c6ecccab65c4cbd7fdade19ae9d5a0a0a9a1532d"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126062114",
+      "itemCode": 3321,
+      "artistName": "齐白石",
+      "title": "草塘群蟹",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3321",
+      "sha256": "8bab19308ca3ded2fa7ba1537ebe69f6ee381006b772f29b93fb8733e6784f36"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126062387",
+      "itemCode": 3324,
+      "artistName": "何香凝",
+      "title": "三秋枫菊",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3324",
+      "sha256": "fad6d69c3fbd5b8f45891199dfb5800d447590d63b6b5c15e37c414618e52ffd"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126061702",
+      "itemCode": 3326,
+      "artistName": "徐悲鸿",
+      "title": "小雀",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3326",
+      "sha256": "b0493635f981dc48c16fbd1d2932d0b79e84baab4c6ed1131b3836ea829b7fb6"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126061715",
+      "itemCode": 3332,
+      "artistName": "丰子恺",
+      "title": "贫贱江头自浣纱",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3332",
+      "sha256": "caaa1e965eec966a0ddce092504026dd9afff09c4104f22776e541b6b148e5d3"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-029",
+      "lotId": "1126061272",
+      "itemCode": 3345,
+      "artistName": "溥儒",
+      "title": "雪天楼阁图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-029&auctionId=GD-2026-CN006&itemCode=3345",
+      "sha256": "2c59fa032f7b1a62966683ef07ffc25018dfc675f9d402f30c6e55dc3ec9d50a"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126060715",
+      "itemCode": 3753,
+      "artistName": "翁同龢",
+      "title": "致子侄家书",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3753",
+      "sha256": "f82a667e1ace897fca0afb04b5e265cb87694ef9d45cd305497b5b5ea7aaa8c7"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126061710",
+      "itemCode": 3759,
+      "artistName": "方士庶",
+      "title": "层峦远岫图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3759",
+      "sha256": "2375e622106ba9c9efc56823838243ba3409bc160182363fb2e47e569b68348e"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126061714",
+      "itemCode": 3761,
+      "artistName": "王翚",
+      "title": "溪山雨霁图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3761",
+      "sha256": "e3492636758e05fec426e370f1a13b72656a16ae6bff047cf8acb19e07bd5479"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126060321",
+      "itemCode": 3766,
+      "artistName": "何绍基",
+      "title": "草书七言诗",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3766",
+      "sha256": "d15f62dc73a21f5885d0655bd6982819ebe2a91ecfb3fc8686a1de9c54c8071a"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126061032",
+      "itemCode": 3770,
+      "artistName": "乾隆帝",
+      "title": "行书九言联",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3770",
+      "sha256": "d43c59e3b4a2aaa244e31bcce1628b2c953aee1c385f27d431fcf5d374af90e9"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-030",
+      "lotId": "1126061103",
+      "itemCode": 3775,
+      "artistName": "赵之谦",
+      "title": "致孙憙信札",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-030&auctionId=GD-2026-CN006&itemCode=3775",
+      "sha256": "40e7ca01cb1a2c7dbd320f0491721ba98aad4926f1fc7e54e43354cc8ef9eeb8"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126061460",
+      "itemCode": 4153,
+      "artistName": "朱新建",
+      "title": "千山万山月",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4153",
+      "sha256": "76dd3c1654b2000fdd6f984f4a85c19c8b96f7c20b961d60429b3da4609d134c"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1125061991",
+      "itemCode": 4182,
+      "artistName": "李老十",
+      "title": "秋荷图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4182",
+      "sha256": "944afedf30a31ffc3ff695d268424d57fcf20ab78a8da2349059333f489af5b7"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126062258",
+      "itemCode": 4215,
+      "artistName": "黄永玉",
+      "title": "红荷",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4215",
+      "sha256": "d7370ee70a847d10c8d6b7feb42e53f435bb0b1d779b9f94cd78d7c8b393bd38"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126060062",
+      "itemCode": 4225,
+      "artistName": "袁运生",
+      "title": "彩牛图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4225",
+      "sha256": "f295b3a7b10afa440a70e6912b8b0847c97e9642f7fc5f359ae6ed0852e6879d"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126062564",
+      "itemCode": 4282,
+      "artistName": "石齐",
+      "title": "满山牛羊图",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4282",
+      "sha256": "db4095bac8af160c337d319361708b3b50ba3777e483598ecf2916a6437655a3"
+    },
+    {
+      "sessionId": "gd-2026-cn006-008-031",
+      "lotId": "1126061134",
+      "itemCode": 4283,
+      "artistName": "史国良",
+      "title": "幸福洒满黄金路",
+      "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-031&auctionId=GD-2026-CN006&itemCode=4283",
+      "sha256": "fd124c0d48b1ed60297f5febbb8a1ae73be75d3e56958ecaa7245dca55c732b5"
+    }
+  ]
+}
