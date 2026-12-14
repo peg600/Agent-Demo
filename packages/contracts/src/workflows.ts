@@ -86,3 +86,24 @@ export type AnswerSource = z.infer<typeof answerSourceSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type RunEvent = z.infer<typeof runEventSchema>;
 export type RunEventType = z.infer<typeof runEventTypeSchema>;
+
+const target = z.strictObject({
+  runId: z.uuid(),
+  taskId: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/),
+  version: z.int().positive(),
+});
+export const clarificationSchema = target.extend({
+  question: z.string().min(1).max(2000),
+  expiresAt: z.iso.datetime({ offset: true }),
+  choices: z
+    .array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(800) }))
+    .min(1)
+    .max(20),
+});
+export const clarificationChoiceRequestSchema = target.extend({ choiceId: z.uuid() });
+export const clarificationListResponseSchema = z.strictObject({
+  data: z.array(clarificationSchema),
+});
+export const clarificationChoiceResponseSchema = z.strictObject({ runId: z.uuid() });
+export type Clarification = z.infer<typeof clarificationSchema>;
+export type ClarificationChoiceRequest = z.infer<typeof clarificationChoiceRequestSchema>;

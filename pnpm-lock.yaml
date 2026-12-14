@@ -53,6 +53,9 @@ importers:
       '@fastify/rate-limit':
         specifier: 11.3.0
         version: 11.3.0
+      '@gard/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
       '@gard/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -115,6 +118,28 @@ importers:
         specifier: 4.23.15
         version: 4.23.15
 
+  apps/ingestion:
+    dependencies:
+      '@gard/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
+      '@gard/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+
   apps/web:
     dependencies:
       '@gard/contracts':
@@ -139,6 +164,12 @@ importers:
       vue-tsc:
         specifier: 3.3.14
         version: 3.3.14(typescript@6.0.3)
+
+  packages/agent-runtime:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/contracts:
     dependencies:
