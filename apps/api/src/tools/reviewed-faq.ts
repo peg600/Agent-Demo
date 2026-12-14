@@ -5,6 +5,11 @@ import { z } from 'zod';
 import { answerSourceSchema, type AnswerSource } from '@gard/contracts';
 import { checkAbort } from '../agent/errors.js';
 import { recordOperation } from '../adapters/tracing.js';
+import {
+  fromDatabase,
+  matchesRelease,
+  publishedDocuments,
+} from '../adapters/knowledge-releases.js';
 
 const reviewedFaqSchema = z
   .object({
@@ -99,7 +104,19 @@ export function createReviewedFaqLookup(env: NodeJS.ProcessEnv = process.env): R
       return null;
     }
     checkAbort(signal);
-    return matchReviewedFaq(data, question, new Date());
+    const match = matchReviewedFaq(data, question, new Date());
+    if (match && fromDatabase(env)) {
+      const { sources } = await publishedDocuments(env, signal);
+      if (
+        !sources.some(
+          (s) =>
+            matchesRelease(match.source, s) &&
+            (!s.scope || s.scope.kind === 'unknown' || s.scope.kind === 'general'),
+        )
+      )
+        return null;
+    }
+    return match;
   };
 }
 

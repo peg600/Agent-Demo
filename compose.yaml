@@ -36,6 +36,7 @@ x-service: &service
     RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
     RAGFLOW_DATASET_IDS: ${RAGFLOW_DATASET_IDS:-}
     KNOWLEDGE_SOURCES_PATH: ${KNOWLEDGE_SOURCES_PATH:-knowledge/sources.local.json}
+    KNOWLEDGE_RELEASES: ${COMPOSE_KNOWLEDGE_RELEASES:-file}
     KNOWLEDGE_FAQ_PATH: ${KNOWLEDGE_FAQ_PATH:-}
     RERANK_MODE: ${RERANK_MODE:-cross_encoder}
     RERANK_BASE_URL: ${COMPOSE_RERANK_BASE_URL:-http://tei-rerank}
@@ -77,8 +78,12 @@ services:
       retries: 6
   worker:
     <<: *service
+    env_file:
+      - path: ./.local/lot-reader.env
+        required: false
     environment:
       <<: *app-env
+      LOT_SEARCH_ENABLED: ${COMPOSE_LOT_SEARCH_ENABLED:-false}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     command: ["node", "apps/api/dist/worker.js"]
     stop_grace_period: 5m
