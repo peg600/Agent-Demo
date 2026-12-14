@@ -1,12 +1,12 @@
 # 嘉德智能客服多 Agent 协作方案与实施步骤
 
-设计稿 v3.3 · 2026-12-14 · DEC-025～031 · [首次交付](docs/history/TASK-029/r1-01-task.md) · [第二次交付](docs/history/TASK-030/r1-01-task.md) · [真实服务联调](docs/history/TASK-031/r1-01-task.md) · [第四次交付](docs/history/TASK-032/r1-01-task.md) · [拍品增量](docs/history/TASK-033/r1-01-task.md) · [全量需求矩阵](docs/requirements-matrix.md)
+设计稿 v3.3 · 2026-12-14 · DEC-025～032 · [首次交付](docs/history/TASK-029/r1-01-task.md) · [第二次交付](docs/history/TASK-030/r1-01-task.md) · [真实服务联调](docs/history/TASK-031/r1-01-task.md) · [第四次交付](docs/history/TASK-032/r1-01-task.md) · [拍品增量](docs/history/TASK-033/r1-01-task.md) · [全量需求矩阵](docs/requirements-matrix.md)
 
 **总体方向**　由主客服 Supervisor 统一协调拍卖业务、拍卖规则两个子 Agent。子 Agent 不互相调用。拍品只处理文字。暂不实现 `resolve_artist`，也不建设艺术家别名库、实体消歧或图片检索。
 
 **既有方向**　沿用 LangGraph 和轻量 Agent Runtime。在线由 Supervisor 和两个领域 Agent 处理对话，离线由 RAG 自动入库 Agent 处理知识。按 [DEC-029](docs/decisions.md#dec-029-联调选型与学习边界)，PDF 和 Word 采用 Docling，拍品共用 RAGFlow 的 Elasticsearch 实例。后台身份认证和人员权限分配移出本次学习范围。[DEC-030](docs/decisions.md#dec-030-查询澄清与预约并存) 确认在原答复下选择候选，同时保留预约草稿。
 
-**本版变更**　按 DEC-031 统一目标与验收口径。第 2～4 节描述在线协作，第 2.5 节描述 Runtime，第 5.6 节标记入库智能能力的来源与验证方式。第 7 节保留原 P1～P9、R1～R4、I1～I7，新增 I8 作为待实施的评测增强。当前离线应用已支持固定流程入库，尚未接通自主决策。下列各次交付记录按当时范围阅读。
+**本版变更**　按 DEC-031 统一目标与验收口径。第 2～4 节描述在线协作，第 2.5 节描述 Runtime，第 5.6 节标记入库智能能力的来源与验证方式。第 7 节保留原 P1～P9、R1～R4、I1～I7，新增 I8 作为评测增强。TASK-035 已接入受限决策、反馈、题集和对照复测。各项验证范围见[矩阵](docs/requirements-matrix.md)。下列各次交付记录按当时范围阅读。
 
 **文档用途**　依据 2026-12-14 用户改造指令更新，记录目标和分阶段验收。实际进展以[架构](docs/architecture.md)、[决策](docs/decisions.md)、[当前任务](docs/task.md)和[实施结果](docs/result.md)为准。接口示例与试验参数需按阶段验证。[TASK-028 结果](docs/history/TASK-028/r2-01-result.md)保留待验收状态。
 
@@ -455,7 +455,7 @@ R1 验证从空 dist 启动、类型检查、全工作区测试发现、依赖�
 
 ### 5.6 入库决策与质量反馈
 
-**设计目标与当前边界**　v3.2 已要求独立入库图、模型采样分类、受限工具、局部补救、证据抽取及抽样检索。v3.3 细化其验收方式，将自动出题与对照复测单列 I8。下表描述目标。当前 [文件 Worker](apps/ingestion/src/file-worker.ts) 和 [拍品命令](apps/ingestion/src/lot-cli.ts) 仍走固定路径，实际完成状态见[需求矩阵](docs/requirements-matrix.md)。
+**设计目标与当前边界**　v3.2 已要求独立入库图、模型采样分类、受限工具、局部补救、证据抽取及抽样检索。v3.3 细化其验收方式，将自动出题与对照复测单列 I8。下表描述目标。[文件图](apps/ingestion/src/document-agent.ts)和[拍品图](apps/ingestion/src/lot-queue.ts)对可信模板采用确定步骤，未知结构或证据缺口才触发受限决策。[检索反馈](apps/ingestion/src/feedback.ts)独立核验人工集与生成集。实际完成状态见[需求矩阵](docs/requirements-matrix.md)。
 
 | 能力与来源 | 何时允许模型做决定 | 需要观察的结果 |
 | --- | --- | --- |

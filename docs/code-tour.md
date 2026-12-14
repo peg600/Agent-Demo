@@ -2,7 +2,7 @@
 
 以 [齐白石《荷塘双凫》图录 2609](https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2609) 为例。可以从两个方向读代码。先看“为什么客服能查到这件拍品”，再看“客服如何把这件拍品和它所在专场的规则联系起来”。
 
-下文跟踪实际调用路径。读到“入库”时，可对照[设计 §5.6](../MULTI_AGENT_DESIGN.md#56-入库决策与质量反馈)与[需求矩阵](requirements-matrix.md)。现有入库流程由程序预先选定步骤，使用向量模型和共享 Runtime。离线模型自主选择工具、按反馈修改切片和复测仍待实现。
+下文跟踪实际调用路径。读到“入库”时，可对照[设计 §5.6](../MULTI_AGENT_DESIGN.md#56-入库决策与质量反馈)与[需求矩阵](requirements-matrix.md)。先分清三种步骤。程序核验来源、限制预算和控制发布。模型在给定证据和工具中选择下一步。检索结果与原文位置一起决定是否进入复测或人工复核。
 
 ## 先看应用和共享包
 
@@ -15,6 +15,17 @@
 | `apps/ingestion` | [lot-cli.ts](../apps/ingestion/src/lot-cli.ts)、[release.ts](../apps/ingestion/src/release.ts) | 离线运行，分别处理结构化拍品和规则文档。客服对话不能直接调用发布命令 |
 | `packages/contracts` | [lots.ts](../packages/contracts/src/lots.ts)、[knowledge.ts](../packages/contracts/src/knowledge.ts)、[workflows.ts](../packages/contracts/src/workflows.ts) | 用 Zod 校验拍品、知识、运行事件和选择请求。未知或不一致的数据在使用前被拒绝 |
 | `packages/agent-runtime` | [index.ts](../packages/agent-runtime/src/index.ts) | `defineTool` 定义工具，`createAgentRuntime` 约束工具范围、输入输出、调用次数、时间及取消。业务规则留在各应用里 |
+
+## 到哪里找 Agent 的判断
+
+| 想看什么 | 从这里开始 | 可核对的行为 |
+| --- | --- | --- |
+| 在线拆分与补依赖 | [planner.ts](../apps/api/src/agent/planner.ts)、[continuation.ts](../apps/api/src/agent/continuation.ts)、[workflow-task-repository.ts](../apps/api/src/repositories/workflow-task-repository.ts) | 简单请求走短路径，复杂任务校验依赖和参数。待澄清时释放槽位，恢复时检查来源与会话 |
+| 多个答案如何合并 | [synthesis.ts](../apps/api/src/agent/synthesis.ts)、[policy-graph.ts](../apps/api/src/agent/policy-graph.ts) | 先确认渠道、专场、角色、单件例外，再给出适用建议。证据缺失的拍品保留待确认 |
+| 拍品原文如何转为特征 | [lot-queue.ts](../apps/ingestion/src/lot-queue.ts)、[lot-features.ts](../apps/ingestion/src/lot-features.ts) | 结构列由程序读取。长描述分段抽取，校对原文引句和位置。推断只参与检索。版本摘要控制复用范围 |
+| 文件为何只重读一页 | [document-agent.ts](../apps/ingestion/src/document-agent.ts)、[ocr.py](../apps/ingestion/docling/ocr.py) | 从 inspect 进入 repair、structure。模型只选择动作，宿主限定页码和目标，工具失败时拒绝确认 |
+| 如何发现漏召回 | [feedback.ts](../apps/ingestion/src/feedback.ts)、[file-report.ts](../apps/ingestion/src/file-report.ts) | 分别评估人工和生成题。缺片段时仅允许同范围相邻合并，固定题目复测。有答案却答错时不改索引 |
+| 谁能让成果上线 | [action-journal.ts](../apps/ingestion/src/action-journal.ts)、[releases.ts](../apps/ingestion/src/releases.ts) | 持久化调用配额、恢复点和错误。候选、审核、生效指针分别核验。模型工具中没有发布操作 |
 
 ## 一件拍品如何变得可查
 

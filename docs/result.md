@@ -1,36 +1,36 @@
-# TASK-034 r1 · 设计基线、需求追踪与交付规范
+# TASK-035 r1 · 多 Agent 实施与验证
 
-2026-12-14，待验收。授权及范围见[本轮任务](task.md)，源码基线 `43cebde`。本轮仅修订文档和协作规则。未修改应用、测试、数据库或服务。
+2026-12-14，待验收。授权、任务编号、全部 50 个 ID 见[当前任务](task.md)和 [DEC-032](decisions.md#dec-032-按全量矩阵实施)。基线 `6c19484`，设计 v3.3，架构 v36 更新为 [v37](architecture.md)。保留 TASK-034 原任务和原结果的历史副本。当前工作区有未提交修改，未推送，未投放日常环境。保留用户工作区已有的未跟踪 PDF。
 
-**本轮结论**　已建立从设计条目到实现、证据和剩余条件的[需求矩阵](requirements-matrix.md)。当前入库能按固定步骤处理文件和拍品，尚缺模型选择工具、观察反馈和自主纠错的业务路径。线上查询、离线发布记录和 Runtime 单测均不能替代这些证据。项目整体仍未完成。
+## 交付范围
 
-## 文件与交接
+[需求矩阵](requirements-matrix.md)保留相对于基线的 82 个 ID 和原通过条件。原 32 项保留标注的历史与回归证据，本轮 50 项进入对应的场景验证。P 36 项、R 10 项、I1～I7 33 项、I8 3 项按列明场景已验证。部分实现、已实现待验证、未实现、受阻、已延期、已取消各 0 项。以上是需求行为的核验结果。任务尚未由用户验收，没有以模型每次都答对或生产可用作为结论。
 
-| 本地提交 | 变更 |
+| 路径与关键文件 | 行为 |
 | --- | --- |
-| `fd78414` | [协作规则](../AGENTS.md)、[协作流程](collaboration.md) 和 [DEC-031](decisions.md#dec-031-需求追踪与-agent-验收口径) 规定全量核对、偏差确认、证据与独立复核。[设计稿 v3.3](../MULTI_AGENT_DESIGN.md) 区分五项能力的原要求、细化和增补，统一检索异常处理。新增需求矩阵。保留 TASK-033 [原任务](history/TASK-033/r1-01-task.md)与[原结果](history/TASK-033/r1-01-result.md) |
-| 本文所在提交 | [README](../README.md)、[实际架构 v36](architecture.md)、[代码导读](code-tour.md)、[早期计划](implementation-plan.md) 区分目标、历史和现状。更新 [TASK-034 任务](task.md)及本文 |
+| `apps/api/src/agent/` 中的 [planner](../apps/api/src/agent/planner.ts)、[continuation](../apps/api/src/agent/continuation.ts)、[protocol](../apps/api/src/agent/protocol.ts)、[synthesis](../apps/api/src/agent/synthesis.ts)、各领域图、engine、worker 和 online-runtime | 受控拆分与规划校验、上一轮对象绑定、缺字段请求、动态补依赖、按渠道核实推荐、分批交付、预算与取消 |
+| `apps/api/src/repositories/` 中的 workflow、workflow-task、query-choices 和 [workflow-handoff](../apps/api/src/repositories/workflow-handoff.ts)，`apps/web` 的 ChatView、useConversations 和 Vite 配置 | 查询等待与表单并存、版本化候选、过期与重启、撤回后的预览及重试、旧协议交接和界面恢复 |
+| `apps/api/src/adapters/` 及 `tools/` 中的 knowledge-releases、ragflow、lot-client、lot-search、tracing、auctions、knowledge、reviewed-faq | 适用范围、章节与原文例外、跨页筛选、相似参考与结果限制分离、交付复核与跨进程计量 |
+| `packages/contracts/src/` 的 knowledge、lots，[共享 Runtime](../packages/agent-runtime/src/index.ts)、入库依赖清单和锁文件、[依赖检查](../scripts/check-dependencies.mjs) | 角色、渠道和单件范围、事实与推断契约、按证据变化判断重复调用、应用边界 |
+| [入库结构](../apps/api/src/db/ingestion-schema.ts)、[0014 迁移](../apps/api/drizzle/0014_ingestion_feedback.sql)和 Drizzle 元数据 | 登记调用前的配额和恢复点，关联文件修订，扩展拍品阶段。旧版队列有积压时阻止升级 |
+| `apps/ingestion/src/` 的 [daemon](../apps/ingestion/src/daemon.ts)、[action-journal](../apps/ingestion/src/action-journal.ts)、model、private-graph、queue-store、queue-worker 和 queue-snapshot | 独立进程、心跳、限流、停止与恢复。拒绝继承外部回调配置，按步骤核验摘要，不把原文放入状态日志 |
+| [文档图](../apps/ingestion/src/document-agent.ts)、[范围证据](../apps/ingestion/src/scope-evidence.ts)、[反馈图](../apps/ingestion/src/feedback.ts)、file-worker、file-report、document-index、ragflow-stage、release、`apps/ingestion/docling/` | 标题与条款、混排策略、局部 OCR、工具反馈、实际检索、分组评分、局部重建与版本审核。文件常驻进程从宿主机只向隔离容器传入当前文件字节 |
+| [拍品图](../apps/ingestion/src/lot-queue.ts)、[抽取](../apps/ingestion/src/lot-features.ts)、lot-cli、lot-local、lots 和 [releases](../apps/ingestion/src/releases.ts) | 批次断点、原文引句核实、冲突修订、复用向量、指标、ES 对账和迟到清理。拍品按批执行，恢复需提供原文件 |
+| `evals/benchmarks/`、[拍品评测](../scripts/lot-eval.mjs)、`tests/fixtures/guardian-autumn-2026/`、`tests/integration/`、`tests/e2e/support/dispatch-restart.mjs` 及各模块测试 | 标注、同题对照、联合负载、真实服务与受控反例。README、设计、任务、矩阵、决策、架构、代码导读、本机手册和环境模板已同步 |
 
-提交范围限定以上 13 份 Markdown 文件。Git 未配置提交身份，提交进程沿用基线作者，不改配置。未跟踪的旧导出物 `output/pdf/customer-agent-workflows.pdf` 保持原状。未推送远端或同步至 Work。
+## 验收证据
 
-## 全部需求与偏差
+[验证记录及复现命令](task035-validation.md)列出测试输入、决策路径、允许动作、分支、停止条件、模型与工具调用、真实和受控数据的边界。按对应场景复验，通过数不能替代未知场景评估。
 
-本轮盘点 P1～P9、R1～R4、I1～I8，未将任何业务需求因文档修订而视为新完成。原设计拆出 79 项，32 项已有对应场景证据，47 项开放。新增 I8 三项均未实现。共 82 项，已验证 32、部分实现 33、已实现待验证 4、未实现 12、受阻 1、已延期 0、已取消 0。每项条件和证据详见[矩阵](requirements-matrix.md)。这些数字只用于追踪，未按规模或重要性加权。
+- `pnpm check` 通过依赖检查、ESLint、类型检查、构建，Vitest 49 个文件共 500 项，公开样本 4 项。`pnpm format:check`、`git diff --check` 通过。两组独立 Node 评分测试合计 7/7。评估集结构 13 项通过，真实模型加固定夹具 13/13。
+- 另建无 node_modules、无 dist 的临时源码树，冻结锁文件、离线安装后递归构建，导入 API 和入库产物。独立构建 `gard-agent:check035`，在禁网只读容器核查 119367 条路径和模块入口，未含环境文件、备份、收件箱、测试、知识目录和入库应用。实际服务启动另由隔离联调覆盖。
+- 调度 28/28 含两项实模。补充撤回后的取消与重试后，常规调度复测 26/26。检查点 1/1，离线队列 6/6，Chromium 无头端到端 24/24。独立追踪探针 1/1。
+- 真实客服和文档问答 3/3，包括官方图录页。文件发布与反馈 6/6，拍品 7/7，联合检索 1/1。追加 36 轮客服与三批隔离发布，首答和完成 P95 分别为 2034、2485 ms。
+- 逐项核对矩阵的 21 个阶段、稳定 ID、原始通过条件、证据、状态合计、链接以及上轮归档。未同步到 Work。
 
-| 关键差距 | 影响与建议验证顺序 |
-| --- | --- |
-| I2-03、R4-02、I4-03～06 | 队列只执行指定工具，无法按观察结果换策略。先用已知模板与异常文件验证分流，再验证实际模型调用、局部重做、无改善停止和转复核 |
-| I3-03～04、I5-04～06 | 固定分段、结构化列及预制样本不能证明理解条款或图录。需验证跨页例外、人物角色、否定、出处及断点续传 |
-| I6-02～05、I8 | 首段回查不能覆盖其他条款。需验证语义审批失效、超时对账、撤回与清理，再对照人工固定题和自动题验证修复效果。原 I6 与新增 I8 分别验收 |
-| P4-04～06、P5-04～05 | 章节读取、角色渠道与多结果适用性综合仍不完整。P4-06 缺真实专场条款，不能把合成金额用于真实答复。其它功能可用隔离数据单独验证 |
-| P6-03～04、P8-02～03 | 查询澄清实际保存为成功结果附候选，和目标等待状态有差异。动态依赖仅支持拍场。需验证进程重启和并发恢复，重要状态变更先确认 |
-| P9、R2～R4、I7 | 真实服务的小样本记录无法推断整体容量或质量。需补分项用量、端到端对照、并发限速恢复和回退演练 |
+## 差异、失败及独立复核
 
-以往阶段按已交付路径汇报，未逐项反查设计，造成自主能力等缺口未充分呈现。没有找到用户同意取消上述目标的依据。以上是差距及验证建议，未另行授权开发或调整既有技术方案。
-
-## 验证与限制
-
-- **本轮通过**　`pnpm test` 运行 45 个 Vitest 文件，442 项通过，另有 4 项拍品样本测试通过。`pnpm eval -- --validate` 通过 13 条用例的结构检查。
-- **文档检查**　按设计 §7.1～7.3 对照基线与当前阶段，核对 20 个原阶段及 1 个增补。检查 82 个唯一 ID、必填列、状态枚举、已验证项证据链接和五行汇总。初查误计了设计开头的历史表，限定为实施步骤后核对通过。补齐 I7-01 的测试链接后复查。检查本轮 11 份现行文档的本地链接和标题锚点。两份归档按原文保存，与基线逐份核对，历史相对链接仍按归档前路径理解。执行 `git diff --check` 和分组暂存检查。
-- **未运行**　本轮未启动 Docker、执行迁移、调用真实模型、重跑浏览器、真实索引或负载测试。矩阵 H31～H33 均引用历史记录。文档结构检查不能证明业务逻辑正确。
-- **评审边界**　本次是主代理对源码、设计与证据的自查，未做独立架构评审。后续非简单架构交付仍需从原始设计独立复核遗漏和验证结论。
+- 原设计保留确定性模板路径。文件和拍品各有独立图，使用同一离线作业与调用记录。用 PostgreSQL 租约及摘要恢复，不依赖图保存完整原文。恢复期数据库中的私有产物可能含正文。终态清理和超期失败缓存策略见[本机手册](local-development.md#task-035-入库与验证)。人工作业材料及拍品缓存仍须受限保管。
+- 独立设计复核后，补齐跨分支的适用性判断、参考作者与结果条件分离、抽取否定范围、修订身份及固定基准退化保护。安全评审发现追踪外发、长期留存、旧作业积压、错关联、漏计工具额度、OCR 跨页范围冲突和未关联索引。已对离线图加保护，收紧工具状态和范围复查，增加迁移检查、终态清理、回执对账与并发引用保护，分别以单测、独立 PG 和真实索引复验。
+- 本机 RAGFlow 拒绝额外的 description 字段。最终采用先查无同名集、登记创建意图、按作业核对空集和引用再回收。并行构建时曾遇 PG 连接超时，另一次 ES 测试的本机 Docker 调用失败。隔离重跑通过，保留这些波动。Word 层级复测时实模曾漏判表格，已增加结构计数、冲突送审和反例，复测选择 use_tables。
+- 实模有时因证据不足直接停止。两组完整对照均改善了人工例外和自动题召回。首组修复后自动题仅答对 2/5，最终复测答对 3/5，仍有漏召回和误引，均转复核。下一步应扩大独立人工集，检查跨段证据和精确答案判定，禁止放宽审核来提高数字。单 Agent 对照一次 RUN_FAILED 原因未判明。实际部署升级、生产规模、长期满载及真实服务宕机未验证，未设置单价，不报告虚构金额。

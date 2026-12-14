@@ -335,3 +335,48 @@ node scripts/guardian-painting-batch.mjs --offline
 离线模式依赖本机 Git 已忽略的 `.local/task033-detail-图录号.json`，每件一份。没有本地缓存时，去掉 `--offline` 即按清单用无头浏览器访问官网公开详情。若遇 HTTP 403 或内容摘要变化，停止并核对来源。脚本只在全部核验成功后写入带时间戳的本地 JSON，不调用发布接口。
 
 如需在另一个已初始化的本机隔离库复现，在上一节选择好目标，先执行 `pnpm lots:release stage .local/guardian-painting-时间戳.json`，将路径换成实际输出。核对身份、摘要与逐项状态后，再用本批返回的版本 ID 分别执行 `approve`、`publish`。拍品的 `lotId`、图录号和发布版本 ID 各有用途，不能混用。
+
+## TASK-035 入库与验证
+
+工作区需要 0014。[迁移](../apps/api/drizzle/0014_ingestion_feedback.sql)新建动作表，增加修订关系并扩展拍品步骤。当前日常库仍运行 0013。升级前停止新入队，以旧版完成或安全处理旧策略下的 queued、processing、failed 项，并保留旧镜像、结构和仅在受限目录的备份。迁移遇到上述积压会中止，不改写旧任务策略、摘要或审核状态。隔离测试自动创建随机数据库、执行迁移、验证并回收。手动命令仅指向已迁移的本机专用测试库，使用 `GARD_E2E_DATABASE_URL`，不要同时打开 `GARD_RELEASE_LOCAL`。测试环境与日常环境的命令不能混用。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+docker build -t gard-docling:035 apps/ingestion/docling
+# OCR 和合成测试沿用 031 基础镜像。新安装时仅在本机没有 031 时创建该标签。
+docker image inspect gard-docling:031 --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0) { docker build -t gard-docling:031 apps/ingestion/docling }
+docker build -f apps/ingestion/docling/Dockerfile.ocr -t gard-docling-ocr:035 apps/ingestion/docling
+pnpm ingestion:release serve
+```
+
+服务在宿主机读取 `.local/ingestion-inbox/`，限定单级文件名、普通文件、每份 8 MiB，批次最多 100 份。PDF 最多 100 页，DOCX 最多 2000 个压缩条目、解压 32 MiB，最多 100 个解析块。只向禁网只读容器标准输入传入当前文件。OCR 使用本机中英文 Tesseract，仅重读被选中的 PDF 页。请按数据使用范围选择允许发给所配置模型的资料。不要启用 LangChain 调试、外部追踪或把收件箱、缓存和凭据放入镜像。
+
+在第二个终端使用同一库、同一项目路径。以下是互相独立的操作示例。只在明确需要时执行修订或清理。发布另按上一节逐项审核后执行。
+
+```powershell
+pnpm ingestion:release health
+pnpm ingestion:release enqueue batch.json
+pnpm ingestion:release status <jobId>
+pnpm ingestion:release pause
+pnpm ingestion:release resume
+pnpm ingestion:release retry <jobId> <failedItemId>
+pnpm ingestion:release revise <reviewItemId> correction.json
+pnpm ingestion:release cleanup
+pnpm lots:release enqueue sample
+pnpm lots:release resume <lotJobId> sample
+pnpm lots:release status <lotJobId>
+pnpm lots:release revise <reviewItemId> <one-corrected-row.json>
+pnpm lots:release cleanup
+```
+
+- 文件常驻服务每 5 秒更新一次心跳，超过 20 秒或进程不存在时健康检查失败。控制文件按数据库隔离，位于 `.local/ingestion-state/`。暂停阻止下一次领取，已领取项可完成。拍品按批执行，恢复需传原文件复核摘要。文件服务不会代替拍品批命令读取任意路径。
+- 文件清单为数组。每项沿用 `file/key/title/url/scope/effectiveAt/expiresAt`。可信来源可显式填写 `template` 为 `rules` 或 `notice`，漏填、`auto`、`mixed` 或出现异常时按需决策。只有人工核实为空页时才在 `blankPages` 填入从 1 开始的页码。`scope` 可限制 `role` 和 `channel`，专场可再限 `lotId`。限定词无法绑定则复核。
+- 自动或混排及用过模型的文件必须提供人工 `gold`，可信模板也可以提供以启用对照。每题给 `kind`、`query`、连续原文 `evidence` 数组及原文内的 `answer`，允许 paraphrase、exception、cross_reference、negation、unanswerable。无答案题的证据为空数组、答案为空串。不能凭自动题、自评或单次读回跳过审核。技术故障用 retry，内容问题修订同源单项并再次验证。修订不继承旧审核。
+- 动作表的临时恢复产物可能含原文，按资料同等级保护。文件暂存、送审和取消时清空动作缓存。cleanup 另清除终态及失败超过 7 天的动作缓存。收件箱、图录缓存、审核清单和备份由操作者单独管理。作业报告仅显示位置、摘要、计数和诊断。未配置每百万 Token 输入输出单价时费用为空。解析、模型、向量、索引的并发分别受同一数据库的锁限制，默认各 1。
+- 文件服务空闲时执行回收，拍品另运行 cleanup。晚到写入需再对账。文件创建前登记空集意图，丢回执时仅回收准确匹配且无文档、无发布引用的空集。拍品通过写入意图、版本摘要、引用和 ES 序号复核后清理。撤回先改生效指针，清理失败可重跑。
+
+### 在线回退
+
+先停新请求和新计划，保持兼容 Worker 直到新格式的在途分支排空，处理等待输入的运行并核对保留结果。停新版 Worker 后在同一目标库运行 `node --env-file=.env apps/api/dist/repositories/workflow-handoff.js`。确认取得独占锁再启动旧 Worker。持锁进程必须覆盖整个旧 Worker 生命周期。失联时立即停止旧 Worker，先核对锁和运行状态。恢复时先停所有旧 Worker，释放锁，再恢复新版 Worker 和入口，复查在途任务没有重复领取。隔离回放只使用历史调度代码，未在日常环境降级数据库或替换镜像。具体证据见[本轮验证](task035-validation.md)。

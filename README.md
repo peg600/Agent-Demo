@@ -7,7 +7,7 @@ An AI Customer Support Agent Demo
 
 ## 多 Agent 阅读入口
 
-[设计稿](MULTI_AGENT_DESIGN.md) 说明目标，[实际架构](docs/architecture.md) 说明代码当前如何运行。[需求矩阵](docs/requirements-matrix.md) 逐项列出实现入口、证据与差距。离线入库目前按固定步骤处理文件和拍品，尚未实现模型选择策略、反馈纠错及自动出题复测。
+[设计稿](MULTI_AGENT_DESIGN.md) 说明目标，[实际架构](docs/architecture.md) 说明代码当前如何运行。[需求矩阵](docs/requirements-matrix.md) 逐项列出实现入口、证据与差距。离线入库使用独立的文档和拍品图。可信模板直接校验，异常内容可触发模型选工具、局部补救和候选检索复测。发布仍需单独审核。工作区新增 0014，本机日常环境仍是 0013，操作前请读[升级说明](docs/local-development.md#task-035-入库与验证)。
 
 建议从 [《荷塘双凫》如何入库、检索和关联专场规则](docs/code-tour.md) 开始，跟随一次查询阅读 Supervisor、拍卖和规则 Agent、工具与数据存储。[TASK-033](docs/history/TASK-033/r1-01-result.md) 记录了本机发布的 35 件秋拍书画样本，5 个专场各 7 件。[拍品增量清单](tests/fixtures/guardian-autumn-2026/painting-30.json) 仅包含识别信息、官网链接与内容摘要。
 
