@@ -77,7 +77,10 @@ export const ingestionSteps = schema.table(
   (t) => [
     primaryKey({ columns: [t.itemId, t.attempt, t.stage] }),
     check('ingestion_step_attempt', sql`${t.attempt} > 0`),
-    check('ingestion_step_stage', sql`${t.stage} in ('segment','quality')`),
+    check(
+      'ingestion_step_stage',
+      sql`${t.stage} in ('segment','quality','lot_extract','lot_embed','lot_stage')`,
+    ),
     check(
       'ingestion_step_status',
       sql`${t.status} in ('running','completed','failed','interrupted','cancelled')`,
@@ -148,4 +151,33 @@ export const ingestionFiles = schema.table('ingestion_files', {
   releaseId: text('release_id').references(() => releaseVersions.id),
   datasetId: text('dataset_id'),
   disposedAt: time('disposed_at'),
+  supersedes: uuid('supersedes').references(() => ingestionItems.id),
 });
+
+// One append-only reservation per attempt, across restarts and lease takeovers.
+// The private artifact is not part of job status, diagnostics or model traces.
+export const ingestionActions = schema.table(
+  'ingestion_actions',
+  {
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => ingestionItems.id),
+    sequence: integer('sequence').notNull(),
+    attempt: integer('attempt').notNull(),
+    kind: text('kind').notNull(),
+    operation: text('operation').notNull(),
+    inputHash: text('input_hash').notNull(),
+    resultCode: text('result_code'),
+    artifact: jsonb('artifact'),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    startedAt: time('started_at').notNull().defaultNow(),
+    finishedAt: time('finished_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.itemId, t.sequence] }),
+    check('ingestion_action_kind', sql`${t.kind} in ('model','tool','event')`),
+    check('ingestion_action_identity', sql`${t.sequence}>0 AND ${t.attempt}>0`),
+    check('ingestion_action_terminal', sql`(${t.resultCode} IS NULL)=(${t.finishedAt} IS NULL)`),
+  ],
+);

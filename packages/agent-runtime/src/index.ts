@@ -47,6 +47,8 @@ export type ExecutionContext = {
   allowedTools: readonly string[];
   // The host atomically checks the lease and reserves one actual attempt.
   reserve(kind: CallKind): Promise<boolean>;
+  /** A host-controlled revision, never a model-provided reason for repeating a call. */
+  evidenceVersion?(): string;
   observe?(event: RuntimeObservation): void | Promise<void>;
 };
 export type AgentTool<I = unknown, O = unknown, N extends string = string> = {
@@ -255,6 +257,7 @@ export function createAgentRuntime<R, const Tools extends readonly AgentTool[]>(
     ]);
     const guarded = wrapModel(model, retryable);
     const history: { name: string; input: unknown; output: unknown }[] = [];
+    const revisions: string[] = [];
     for (let round = 0; round < maxRounds; round++) {
       const raw = await guarded.generate(
         'agent_decision',
@@ -265,13 +268,18 @@ export function createAgentRuntime<R, const Tools extends readonly AgentTool[]>(
       );
       const decision = validate(choices, raw, 'INVALID_OUTPUT');
       if (decision.type !== 'call_tool') return decision;
+      const revision = context.evidenceVersion?.() ?? '';
       if (
         history.some(
-          (past) => past.name === decision.name && isDeepStrictEqual(past.input, decision.input),
+          (past, i) =>
+            revisions[i] === revision &&
+            past.name === decision.name &&
+            isDeepStrictEqual(past.input, decision.input),
         )
       )
         throw new RuntimeError('DUPLICATE_CALL');
       const output = await call(decision.name, decision.input);
+      revisions.push(revision);
       history.push({ name: decision.name, input: decision.input, output });
     }
     throw new RuntimeError('ROUND_LIMIT');

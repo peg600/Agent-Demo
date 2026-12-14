@@ -66,8 +66,48 @@ export const lotVectorSchema = z
   .refine(
     (v) => v.some((n) => Math.fround(n) !== 0) && v.every((n) => Number.isFinite(Math.fround(n))),
   );
+
+// A field is always attached to the original catalogue paragraph. Offsets use
+// UTF-16, end exclusive. Ranking hints are never evidence for an answer.
+export const lotFeatureSchema = z
+  .strictObject({
+    kind: z.enum([
+      'inscription',
+      'seal',
+      'dedicatee',
+      'provenance',
+      'depiction',
+      'quantity',
+      'negation',
+      'age',
+      'theme',
+      'style',
+    ]),
+    value: z.string().min(1).max(500).regex(/\S/u),
+    passage: z.int().min(0).max(255),
+    start: z.int().min(0).max(11999),
+    end: z.int().min(1).max(12000),
+    quote: z.string().min(1).max(12000).regex(/\S/u),
+    basis: z.enum(['fact', 'inference']),
+  })
+  .refine(
+    (f) =>
+      f.end - f.start === f.quote.length &&
+      (f.basis === 'inference'
+        ? ['theme', 'style'].includes(f.kind)
+        : !['theme', 'style'].includes(f.kind) && f.quote.includes(f.value)),
+  );
+export const lotExtractionSchema = z.strictObject({
+  strategy: name,
+  model: name.nullable(),
+  features: z.array(lotFeatureSchema).max(1024),
+});
+export type LotExtraction = z.infer<typeof lotExtractionSchema>;
+export type LotFeature = z.infer<typeof lotFeatureSchema>;
+
 export const lotDocumentSchema = lotRowSchema
   .safeExtend({
+    extraction: lotExtractionSchema.optional(),
     contentHash: version,
     recordVersion: version,
     catalogueText: z.string().max(102000),
@@ -78,7 +118,11 @@ export const lotDocumentSchema = lotRowSchema
   .refine(
     (doc) =>
       (doc.embeddingKey === null) === (doc.vector === null) &&
-      (doc.embeddingModel === null) === (doc.vector === null),
+      (doc.embeddingModel === null) === (doc.vector === null) &&
+      (!doc.extraction ||
+        doc.extraction.features.every(
+          (f) => doc.passages[f.passage]?.quote.slice(f.start, f.end) === f.quote,
+        )),
   );
 
 export const lotRefSchema = z.strictObject({ lotId: lotIdSchema, recordVersion: version });
@@ -92,6 +136,9 @@ export const lotQuerySchema = z
     creationYear: creationYear.optional(),
     text: text.optional(),
     semanticText: text.optional(),
+    similarityText: text.optional(),
+    excludeItemCodes: z.array(itemCode).max(50).optional(),
+    offset: z.int().min(0).max(4999).optional(),
     exclude: z.array(lotIdSchema).max(50).default([]),
     limit: z.int().min(1).max(20).default(5),
   })
@@ -118,19 +165,31 @@ function normalize(value: string) {
 // Identical canonical form on stage and read. The digest is injected so the
 // contract package stays independent of the worker and the Node crypto module.
 export function lotFingerprint(
-  row: LotRow,
+  row: LotRow & { extraction?: LotExtraction | undefined },
   embedding: Pick<LotEmbedding, 'model' | 'dimensions'> | undefined,
   sha256: (text: string) => string,
 ) {
   const contentHash = sha256(JSON.stringify(rowFields.parse(row)));
   const model = embedding ? [embedding.model, embedding.dimensions] : null;
-  const recordVersion = sha256(JSON.stringify([contentHash, strategy, model]));
+  // Preserve legacy hashes. Extraction and embedding revisions are independent.
+  const extraction = row.extraction ? lotExtractionSchema.parse(row.extraction) : undefined;
+  const recordVersion = sha256(
+    JSON.stringify(
+      extraction ? [contentHash, strategy, model, extraction] : [contentHash, strategy, model],
+    ),
+  );
   const catalogueText = row.passages.map((p) => normalize(p.quote)).join('\n');
+  const spans =
+    extraction?.features.filter(
+      (f) => f.basis === 'fact' && ['depiction', 'quantity', 'negation'].includes(f.kind),
+    ) ?? [];
   const artwork = [
     row.title,
-    ...row.passages
-      .filter((p) => p.kind === 'depiction' || p.kind === 'description')
-      .map((p) => p.quote),
+    ...(spans.length
+      ? [...new Set(spans.map((f) => f.quote))]
+      : row.passages
+          .filter((p) => p.kind === 'depiction' || p.kind === 'description')
+          .map((p) => p.quote)),
   ]
     .map(normalize)
     .join('\n');

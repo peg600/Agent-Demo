@@ -1,15 +1,30 @@
 import { z } from 'zod';
 import { auctionIdSchema } from './auctions.js';
+import { lotIdSchema } from './lots.js';
+
+// An omitted dimension has no additional restriction. A restricted document
+// may only be used when the corresponding question dimension is established.
+export const policyAudienceSchema = z.strictObject({
+  role: z.enum(['buyer', 'seller']).optional(),
+  channel: z.enum(['onsite', 'online', 'phone', 'written', 'instant', 'simulcast']).optional(),
+});
+export type PolicyAudience = z.infer<typeof policyAudienceSchema>;
 
 export const sessionScopeSchema = z.strictObject({
   kind: z.literal('session'),
   eventId: auctionIdSchema,
   sessionId: auctionIdSchema,
+  lotId: lotIdSchema.optional(),
+  ...policyAudienceSchema.shape,
 });
 export const knowledgeScopeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unknown') }),
-  z.strictObject({ kind: z.literal('general') }),
-  z.strictObject({ kind: z.literal('event'), eventId: auctionIdSchema }),
+  z.strictObject({ kind: z.literal('general'), ...policyAudienceSchema.shape }),
+  z.strictObject({
+    kind: z.literal('event'),
+    eventId: auctionIdSchema,
+    ...policyAudienceSchema.shape,
+  }),
   sessionScopeSchema,
 ]);
 export type KnowledgeScope = z.infer<typeof knowledgeScopeSchema>;

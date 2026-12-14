@@ -220,6 +220,27 @@ describe('structured model decisions', () => {
     expect(generate).toHaveBeenCalledOnce();
   });
 
+  it('allows one repeated selection only after a host evidence change', async () => {
+    let version = 0;
+    const ctx = context({ evidenceVersion: () => String(version) });
+    const changed = {
+      ...lookup,
+      execute: async () => {
+        version++;
+        return { title: 'session' };
+      },
+    };
+    const step = { type: 'call_tool', name: 'lookup', input: scope };
+    const finish = { type: 'finish', result: { answer: 'updated' } };
+    const runtime = createAgentRuntime(
+      { ...definition, limits: { ...definition.limits, maxToolCalls: 2 } },
+      ctx,
+      [changed],
+    );
+    await expect(runtime.run(modelReturning(step, step, finish), '', {})).resolves.toEqual(finish);
+    expect(version).toBe(2);
+  });
+
   it('uses a bounded decision loop with validated calls, finish and help', async () => {
     const reserve = vi.fn(async () => true);
     const runtime = createAgentRuntime(definition, context({ reserve }), [lookup]);
