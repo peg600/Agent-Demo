@@ -13,10 +13,10 @@ from gard.db.connections import check
 from gard.digests import chunk_hash, digest, document_id, lot_fingerprint
 from gard.probes import valid_vector, validate_chunk
 from gard.schemas.lots import LotDocument
+from gard.targets import lot_targets
 
 MODEL = {"model": "Qwen/Qwen3-Embedding-0.6B", "dimensions": 1024}
-INDEX = "gard_python_lots_stage_v1"
-ALIAS = "gard_python_lots_read"
+INDEX, ALIAS = lot_targets(os.getenv("GARD_DATABASE", "gard_python_qa"))
 
 
 def exchange(action, **data):
@@ -254,6 +254,7 @@ class Documents:
         ref, meta = row["ref"], row["metadata"]
         check(meta.get("owner") == "gard-python", "Protected release")
         if row["kind"] == "lot":
+            check(meta.get("index") == INDEX, "Wrong database index")
             return bool(await get_lot(document_id(ref)))
         _, dataset = await self.owned(meta["itemId"])
         check(dataset == ref["datasetId"], "Unknown document")
@@ -274,6 +275,7 @@ class Documents:
         meta, ref = row["metadata"], row["ref"]
         check(meta.get("owner") == "gard-python", "Protected release")
         if row["kind"] == "lot":
+            check(meta.get("index") == INDEX, "Wrong database index")
             return await es("remove", id=document_id(ref))
         _, dataset = await self.owned(meta["itemId"])
         if dataset:

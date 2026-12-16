@@ -10,7 +10,7 @@ import httpx
 
 from gard.db.online import open_pool
 
-from .indexes import Documents
+from .indexes import INDEX, Documents
 from .release import Releases
 from .store import Store
 from .worker import enqueue, work
@@ -71,7 +71,11 @@ async def main(cmd, *args):
 
                     async def orphan(ref):
                         return await docs.remove(
-                            {"metadata": {"owner": "gard-python"}, "kind": "lot", "ref": ref}
+                            {
+                                "metadata": {"owner": "gard-python", "index": INDEX},
+                                "kind": "lot",
+                                "ref": ref,
+                            }
                         )
 
                     return {

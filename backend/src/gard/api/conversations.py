@@ -7,12 +7,18 @@ from time import monotonic
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
-from gard.privacy import model_history, redact as redact
-from gard.schemas import ConversationListQuery, CreateConversation, MessageListQuery, SendMessage
+from gard.schemas import (
+    ConversationListQuery,
+    CreateConversation,
+    MessageListQuery,
+    SendMessage,
+    SendMessageResponse,
+)
 from psycopg.types.json import Jsonb
 
+from gard.privacy import model_history
+
 from .common import (
-    COOKIE,
     Problem,
     active_run,
     authenticate,
@@ -25,9 +31,11 @@ from .common import (
     many,
     one,
     owned,
+    public,
     query,
     response,
     transaction,
+    visitor_cookie,
 )
 
 router = APIRouter()
@@ -102,7 +110,7 @@ async def visitor(req: Request):
         )
     result = response({"data": {"expiresAt": iso(expires)}}, 201)
     result.set_cookie(
-        COOKIE,
+        visitor_cookie(),
         token,
         max_age=SESSION_SECONDS,
         path="/",
@@ -189,9 +197,6 @@ async def history(req: Request, cid: str):
     )
 
 
-
-
-
 def sent(row, duplicate):
     data = message(row)
     processing = (
@@ -200,7 +205,15 @@ def sent(row, duplicate):
         else ("queued" if data["runId"] else "not_configured")
     )
     return response(
-        {"data": data, "runId": data["runId"], "duplicate": duplicate, "processing": processing},
+        public(
+            SendMessageResponse,
+            {
+                "data": data,
+                "runId": data["runId"],
+                "duplicate": duplicate,
+                "processing": processing,
+            },
+        ),
         200 if duplicate else 202 if processing == "queued" else 201,
     )
 
@@ -224,54 +237,140 @@ async def reject_untargeted(db, key, content):
             )
 
 
+async def before_send(db, key, model):
+    previous = await one(
+        db,
+        """SELECT * FROM app.messages
+        WHERE conversation_id=%s AND client_message_id=%s""",
+        (key, model.client_message_id),
+    )
+    if previous:
+        if previous["content"] != model.content:
+            raise conflict()
+        return sent(previous, True)
+    await reject_untargeted(db, key, model.content)
+    if await one(
+        db,
+        """SELECT id FROM app.workflow_runs WHERE conversation_id=%s
+        AND status IN ('queued','running')""",
+        (key,),
+    ):
+        raise active_run()
+    return None
+
+
+async def insert_message(db, key, seq, model, *, run_id=None, follow_up=None, clarified=False):
+    return await one(
+        db,
+        """INSERT INTO app.messages
+        (id,conversation_id,client_message_id,role,content,sequence,created_at,run_id,chat_follow_up,output_key)
+        VALUES (%s,%s,%s,'user',%s,%s,now(),%s,%s,%s) RETURNING *""",
+        (
+            uuid4(),
+            key,
+            model.client_message_id,
+            model.content,
+            seq,
+            run_id,
+            follow_up,
+            "chat.clarify" if clarified else "final",
+        ),
+    )
+
+
+async def record_dispatch(db, session, key, seq, model, route, deadline):
+    from gard.repositories import forms
+
+    notice = None
+    if route and route["kind"] == "resume":
+        if "consent" in route["fields"]:
+            raise Problem(422, "FORM_VALIDATION", "联系同意需要单独确认。")
+        try:
+            # Invalid fields must not suppress an independent read-only question.
+            async with db.transaction():
+                item = await insert_message(
+                    db, key, seq, model, run_id=route["runId"], follow_up=route.get("question")
+                )
+                await forms.queue_chat_resume(
+                    db, session, key, model.client_message_id, route, deadline=deadline
+                )
+                return item, None
+        except Problem as exc:
+            if exc.status != 422 or not route.get("question"):
+                raise
+            notice = "本次预约补充未保存。" + str(exc) + "我会继续处理你提出的问题。"
+    if route and route["kind"] == "clarify":
+        return await insert_message(db, key, seq, model, clarified=True), route["reply"]
+    recent = await model_history(db, key, seq)
+    question = route["question"] if route else model.content
+    stored = await insert_message(db, key, seq, model, follow_up=question if notice else None)
+    run_id = uuid4()
+    await db.execute(
+        """INSERT INTO app.workflow_runs
+          (id,conversation_id,user_message_id,input,history,created_at,updated_at,response_deadline_at,execution_mode)
+          VALUES (%s,%s,%s,%s,%s,now(),now(),%s,%s)""",
+        (
+            run_id,
+            key,
+            stored["id"],
+            question,
+            Jsonb(recent),
+            deadline,
+            "read_only" if route else "standard",
+        ),
+    )
+    await db.execute("UPDATE app.messages SET run_id=%s WHERE id=%s", (run_id, stored["id"]))
+    return {**stored, "run_id": run_id}, notice
+
+
 @router.post("/api/conversations/{cid}/messages")
 async def send(req: Request, cid: str):
+    from gard.repositories import forms
+
+    # A routing decision, including any model call, consumes the same response budget.
+    deadline = datetime.now(UTC) + timedelta(seconds=15)
+
     authenticate(req)
     key = identity(cid)
     model = await body(req, SendMessage)
+    async with authorized(req) as (db, session):
+        await owned(db, session, key)
+        if previous := await before_send(db, key, model):
+            return previous
+        context = await forms.chat_context(db, session, key)
+    # No open database transaction or connection is held during a routing decision.
+    route = None
+    if context:
+        from gard.agents.forms import get_chat_route
+
+        route = await get_chat_route(model.content, context)
     async with authorized(req, write=True) as (db, session):
+        if context:
+            await db.execute(
+                """SELECT r.id FROM app.workflow_runs r JOIN app.conversations c
+                  ON c.id=r.conversation_id WHERE r.id=%s AND c.id=%s AND c.visitor_id=%s
+                  FOR UPDATE OF r""",
+                (context["runId"], key, session["visitor_id"]),
+            )
         current = await owned(db, session, key, lock=True)
-        previous = await one(
-            db,
-            """SELECT * FROM app.messages
-            WHERE conversation_id=%s AND client_message_id=%s""",
-            (key, model.client_message_id),
-        )
-        if previous:
-            if previous["content"] != model.content:
-                raise conflict()
-            return sent(previous, True)
-        await reject_untargeted(db, key, model.content)
-        active = await one(
-            db,
-            """SELECT id FROM app.workflow_runs WHERE conversation_id=%s
-            AND status IN ('queued','running')""",
-            (key,),
-        )
-        if active:
-            raise active_run()
+        if previous := await before_send(db, key, model):
+            return previous
+        if await forms.chat_context(db, session, key) != context:
+            raise Problem(409, "FORM_INTERRUPT_CONFLICT", "预约状态已更新，请核对最新草稿后重试。")
         seq = current["next_sequence"]
-        if seq >= 2147483647:
+        stored, notice = await record_dispatch(db, session, key, seq, model, route, deadline)
+        count = 2 if notice else 1
+        if seq + count > 2147483647:
             raise Problem(409, "CONVERSATION_FULL", "该会话已达到消息数量上限，请新建会话。")
-        recent = await model_history(db, key, seq)
-        stored = await one(
-            db,
-            """INSERT INTO app.messages
-            (id,conversation_id,client_message_id,role,content,sequence,created_at)
-            VALUES (%s,%s,%s,'user',%s,%s,now()) RETURNING *""",
-            (uuid4(), key, model.client_message_id, model.content, seq),
-        )
-        run_id = uuid4()
+        if notice:
+            await db.execute(
+                """INSERT INTO app.messages(id,conversation_id,role,content,sequence,created_at)
+                  VALUES (%s,%s,'assistant',%s,%s,now())""",
+                (uuid4(), key, notice, seq + 1),
+            )
         await db.execute(
-            """INSERT INTO app.workflow_runs
-            (id,conversation_id,user_message_id,input,history,created_at,updated_at,response_deadline_at)
-            VALUES (%s,%s,%s,%s,%s,now(),now(),now()+interval '15 seconds')""",
-            (run_id, key, stored["id"], model.content, Jsonb(recent)),
+            """UPDATE app.conversations SET next_sequence=next_sequence+%s,
+            message_count=message_count+%s,updated_at=greatest(updated_at,now()) WHERE id=%s""",
+            (count, count, key),
         )
-        await db.execute("UPDATE app.messages SET run_id=%s WHERE id=%s", (run_id, stored["id"]))
-        await db.execute(
-            """UPDATE app.conversations SET next_sequence=next_sequence+1,
-            message_count=message_count+1,updated_at=greatest(updated_at,now()) WHERE id=%s""",
-            (key,),
-        )
-        return sent({**stored, "run_id": run_id}, False)
+        return sent(stored, False)

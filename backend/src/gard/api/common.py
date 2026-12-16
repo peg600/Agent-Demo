@@ -14,8 +14,12 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-COOKIE = "gard_visitor"
 MAX_BODY = 1_048_576
+
+
+def visitor_cookie():
+    # HTTP cookies are scoped to the host, not the port of the Node or Python UI.
+    return "gard_python_visitor" if os.getenv("GARD_ISOLATED_COOKIE") == "1" else "gard_visitor"
 
 
 class Problem(Exception):
@@ -68,7 +72,9 @@ def identity(value):
         key = UUID(value)
     except (ValueError, TypeError):
         raise invalid() from None
-    if str(key) != value.lower() or key.version not in range(1, 9):
+    if str(key) != value.lower() or (
+        key.version not in range(1, 9) and key.int not in (0, 2**128 - 1)
+    ):
         raise invalid()
     return key
 
@@ -106,7 +112,7 @@ def authenticate(req: Request, *, optional=False):
         len(req.headers.getlist("origin")) != 1 or req.headers.get("origin") not in trusted
     ):
         raise Problem(403, "ORIGIN_REJECTED", "请求来源不受信任。")
-    token = req.cookies.get(COOKIE, "")
+    token = req.cookies.get(visitor_cookie(), "")
     if not re.fullmatch("[A-Za-z0-9_-]{43}", token):
         if optional:
             return None

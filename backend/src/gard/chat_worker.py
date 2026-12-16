@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from time import monotonic
 
 from gard.adapters.deepseek import DeepSeek
-from gard.agents import catalogue, policy, supervisor, synthesis
+from gard.agents import catalogue, forms, policy, supervisor, synthesis
 from gard.db.online import open_pool
 from gard.repositories.dispatch import Dispatch
 from gard.runtime import Fault, Owner, Runtime
@@ -64,6 +64,12 @@ async def process(pool, queue, claim):
                 result = await synthesis.synthesize(
                     task, scoped_runtime(queue, claim, "supervisor"), deps
                 )
+            case "consultation":
+                result = await forms.execute_form(
+                    pool, claim, scoped_runtime(queue, claim, "supervisor")
+                )
+                if "waiting" in result:
+                    return await queue.pause(claim, result["waiting"])
             case "clarify":
                 message = task["question"]
                 result = {

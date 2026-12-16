@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from gard.db.online import open_pool
+from gard.runtime import Fault
 from psycopg import Error
 from psycopg_pool import PoolTimeout
 
@@ -132,6 +133,7 @@ def create_app(pool_factory=open_pool, *, idle_seconds=120):
     server.add_exception_handler(Problem, error_response)
     server.add_exception_handler(Error, database_error)
     server.add_exception_handler(PoolTimeout, database_error)
+    server.add_exception_handler(Fault, database_error)
     server.include_router(catalogue.router)
     server.include_router(conversations.router)
     server.include_router(runs.router)

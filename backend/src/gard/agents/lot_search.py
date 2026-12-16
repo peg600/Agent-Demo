@@ -4,18 +4,21 @@ import math
 import os
 import unicodedata
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Annotated
 
 import httpx
+from pydantic import Field
+
 from gard.digests import document_id, lot_fingerprint
 from gard.probes import ALIAS, INDEX, valid_vector
 from gard.runtime import Fault, Tool
 from gard.schemas import AuctionId, LotDocument, LotPassage, LotQuery, LotRef, LotSummary, WireModel
 from gard.schemas.lots import Search
-from pydantic import Field
+from gard.targets import lot_targets
 
-PY_ALIAS = "gard_python_lots_read"
-PY_INDEX = "gard_python_lots_stage_v1"
+PY_INDEX, PY_ALIAS = lot_targets(os.getenv("GARD_DATABASE", "gard_python_qa"))
 MODEL = "Qwen/Qwen3-Embedding-0.6B"
 WINDOW = 40
 FIELDS = ("eventId", "sessionId", "title", "artistName", "itemCode", "creationYear")
@@ -234,11 +237,25 @@ def _hint(item, text):
     )
 
 
+_reserve = ContextVar("lot_search_reserve", default=None)
+
+
+@contextmanager
+def search_budget(reserve):
+    """Keep the caller's lease callback out of the tool payload and the graph state."""
+    token = _reserve.set(reserve)
+    try:
+        yield
+    finally:
+        _reserve.reset(token)
+
+
 class Snapshot:
     def __init__(self, versions, sessions):
         self.versions = versions
         self.sessions = sessions
         self.docs = {}
+        self.first_request = True
 
     async def fetch(self, ids, q, sessions=None, vector=None, terms=None, *, hydrate=True):
         ranks = {}
@@ -255,6 +272,13 @@ class Snapshot:
                 "_source": hydrate,
             }
             allowed_ids = set(keys)
+            # Runtime.call reserves the first request. Each extra alias, ranking
+            # channel and hydration window must acquire a fresh global grant.
+            if not self.first_request:
+                reserve = _reserve.get()
+                if not reserve or not await reserve("tool"):
+                    raise Fault("BUDGET_EXHAUSTED")
+            self.first_request = False
             for hit in await _search(index, body):
                 key = hit["_id"]
                 score = hit["_score"]

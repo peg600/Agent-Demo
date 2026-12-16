@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("dispatch","api","ingestion","qa","integration","rehearsal")][string]$Suite = "qa",
+    [ValidateSet("dispatch","api","forms","ingestion","qa","integration","rehearsal")][string]$Suite = "qa",
     [string[]]$Cases = @("tests")
 )
 $ErrorActionPreference="Stop"

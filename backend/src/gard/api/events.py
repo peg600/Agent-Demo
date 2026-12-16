@@ -118,6 +118,8 @@ async def page(req, key, after, conversation):
 
 async def stream(req, key, conversation):
     cursor = query(req, RunEventsQuery).after
+    if len(req.headers.getlist("last-event-id")) > 1:
+        raise invalid()
     if "last-event-id" in req.headers:
         try:
             cursor = RunEventsQuery.model_validate({"after": req.headers["last-event-id"]}).after

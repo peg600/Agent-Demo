@@ -624,7 +624,8 @@ async def answer(task: dict, runtime: Runtime, dependencies=()):
         return {"result": await session_detail(task, runtime, row)}
 
     async def search(state):
-        return {"result": await lot_answer(task, runtime, state)}
+        with lots.search_budget(runtime.reserve):
+            return {"result": await lot_answer(task, runtime, state)}
 
     def next_step(state):
         if not state["result"]:

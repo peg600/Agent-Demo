@@ -1,12 +1,28 @@
 """Public run snapshots and cancellation. All reads verify visitor ownership."""
 
+from uuid import uuid4
+
 from fastapi import APIRouter, Request
-from gard.schemas.http import Clarification, RunEvent, WorkflowRun
+from gard.runtime import Fault
+from gard.schemas import WireModel
+from gard.schemas.common import Nonnegative, OptionalField, TaskId, Uuid
+from gard.schemas.http import (
+    ClarificationChoiceRequest,
+    ClarificationChoiceResponse,
+    ClarificationListResponse,
+    FormDraftResponse,
+    ResumeForm,
+    ResumeRunResponse,
+    RunEvent,
+    WorkflowRun,
+    WorkflowRunResponse,
+)
 from pydantic import Field
 
 from .common import (
     Empty,
     Problem,
+    active_run,
     authenticate,
     authorized,
     body,
@@ -35,6 +51,8 @@ SELECT r.id,r.conversation_id,r.user_message_id,r.created_at,r.updated_at,r.resp
         AND EXISTS (SELECT FROM app.messages m WHERE m.id=r.user_message_id
         AND m.chat_follow_up IS NOT NULL)) AS retry_follow_up,
     CASE WHEN r.status IN ('failed','waiting_input') AND r.task_tool_calls<8
+    AND r.runtime_tool_calls<24 AND r.runtime_model_calls<16
+    AND r.pending_resume IS NULL AND r.error_code IS DISTINCT FROM 'FORM_RECOVERY_PAUSED'
     AND NOT EXISTS (SELECT FROM app.idempotency_requests i WHERE i.run_id=r.id
         AND i.scope='chat.retry' AND i.visitor_id=c.visitor_id OFFSET 2 LIMIT 1)
     THEN (SELECT jsonb_agg(jsonb_build_object('taskId',t.task_id,'question',
@@ -187,18 +205,155 @@ async def cancel(req: Request, rid: str):
 
 @router.get("/api/conversations/{cid}/clarifications")
 async def pending(req: Request, cid: str):
+    from gard.repositories import choices
+
     key = identity(cid)
-    async with authorized(req) as (db, session):
+    # Live lot evidence is checked with FOR SHARE on the release heads.
+    async with authorized(req, write=True) as (db, session):
         await owned(db, session, key)
-        rows = await many(
-            db,
-            """SELECT t.clarification FROM app.workflow_tasks t JOIN app.workflow_runs r
-            ON r.id=t.run_id WHERE r.conversation_id=%s AND r.status IN ('completed','waiting_input','failed')
-            AND r.pending_resume IS NULL AND t.status IN ('succeeded','waiting_input')
-            AND (t.clarification->>'expiresAt')::timestamptz>now()
-            AND t.clarification->>'runId'=r.id::text AND t.clarification->>'taskId'=t.task_id
-            AND t.clarification->>'version'=t.choice_version::text
-            ORDER BY r.created_at DESC,t.display_order LIMIT 100""",
-            (key,),
+        result = await choices.list_choices(db, key)
+        return response(public(ClarificationListResponse, {"data": result}))
+
+
+@router.post("/api/conversations/{cid}/clarifications")
+async def choose(req: Request, cid: str):
+    from gard.repositories import choices
+
+    authenticate(req)
+    key = identity(cid)
+    value = await body(req, ClarificationChoiceRequest)
+    async with authorized(req, write=True) as (db, session):
+        current = await run(db, session, identity(value.run_id), lock=True)
+        if current["conversationId"] != str(key):
+            raise missing_run()
+        await owned(db, session, key, lock=True)
+        try:
+            rid = await choices.choose(db, key, value.wire())
+        except Fault as error:
+            if error.code == "RUN_ACTIVE":
+                raise active_run() from None
+            if error.code == "CLARIFICATION_EXPIRED":
+                raise Problem(
+                    409, error.code, "该选项已使用、过期或资料已更新，请刷新后重新查询。"
+                ) from None
+            raise
+        return response(public(ClarificationChoiceResponse, {"runId": str(rid)}), 202)
+
+
+@router.get("/api/runs/{rid}/form")
+async def form(req: Request, rid: str):
+    from gard.repositories import forms
+
+    async with authorized(req) as (db, session):
+        draft = await forms.draft(db, session, identity(rid))
+        return response(public(FormDraftResponse, {"data": draft}))
+
+
+@router.post("/api/runs/{rid}/resume")
+async def resume(req: Request, rid: str):
+    from gard.repositories import forms
+
+    authenticate(req)
+    model = await body(req, ResumeForm)
+    async with authorized(req, write=True) as (db, session):
+        payload = await forms.resume(db, session, identity(rid), model)
+        return response(public(ResumeRunResponse, payload), 200 if payload["duplicate"] else 202)
+
+
+class RetryForm(WireModel):
+    request_id: Uuid
+    expected_sequence: Nonnegative
+
+
+class RetryQuestion(WireModel):
+    request_id: Uuid
+    task_id: OptionalField[TaskId] = None
+
+
+@router.post("/api/runs/{rid}/retry-form")
+async def retry_form(req: Request, rid: str):
+    from gard.repositories import forms
+
+    authenticate(req)
+    model = await body(req, RetryForm)
+    async with authorized(req, write=True) as (db, session):
+        current = await forms.retry_form(
+            db, session, identity(rid), model.request_id, model.expected_sequence
         )
-        return response({"data": [public(Clarification, row["clarification"]) for row in rows]})
+        return response(
+            public(WorkflowRunResponse, {"data": current}),
+            202 if current["status"] == "queued" else 200,
+        )
+
+
+async def schedule_retry(db, session, key, model):
+    from gard.repositories import dispatch
+
+    current = await run(db, session, key, lock=True)
+    visitor = session["visitor_id"]
+    binding = "task:" + model.task_id if model.task_id else model.request_id
+    prior = await one(
+        db,
+        """SELECT request_hash FROM app.idempotency_requests
+        WHERE visitor_id=%s AND run_id=%s AND scope='chat.retry' AND request_id=%s""",
+        (visitor, key, model.request_id),
+    )
+    if prior:
+        if prior["request_hash"] and prior["request_hash"] != binding:
+            raise Problem(409, "QUESTION_RETRY_CONFLICT", "这次重试已用于另一项问题。")
+        return current
+    if not current["retryableQuestion"] or (
+        model.task_id and not any(t["taskId"] == model.task_id for t in current["retryableTasks"])
+    ):
+        raise Problem(409, "QUESTION_NOT_RETRYABLE", "这项回答当前无法重试。")
+    cid = identity(current["conversationId"])
+    await owned(db, session, cid, lock=True)
+    if (
+        await one(
+            db,
+            """SELECT FROM app.workflow_runs WHERE conversation_id=%s
+                     AND status IN ('queued','running')""",
+            (cid,),
+        )
+        is not None
+    ):
+        raise active_run()
+    if current["retryableTasks"]:
+        # Re-read under the parent run lock so concurrent requests cannot overdraw the same quota.
+        prior_count = await one(
+            db,
+            """SELECT count(*) AS total FROM app.idempotency_requests
+                  WHERE visitor_id=%s AND run_id=%s AND scope='chat.retry'""",
+            (visitor, key),
+        )
+        if prior_count["total"] >= 3:
+            raise Problem(409, "QUESTION_RETRY_LIMIT", "这项回答的重试次数已达到上限。")
+        if not await dispatch.retry(db, key, model.task_id):
+            raise Problem(409, "TASK_RETRY_CONFLICT", "任务状态已变化，请刷新后重试。")
+    else:
+        # A standalone, read-only form follow-up may have failed before planning any task.
+        await db.execute(
+            """UPDATE app.workflow_runs SET status='queued',attempts=0,checkpoint_id=%s,
+              error_code=NULL,error_message=NULL,updated_at=greatest(updated_at,clock_timestamp()),
+              response_deadline_at=clock_timestamp()+interval '15 seconds' WHERE id=%s""",
+            (str(uuid4()), key),
+        )
+    await db.execute(
+        """INSERT INTO app.idempotency_requests
+          (id,visitor_id,run_id,scope,request_id,request_hash,result,created_at)
+          VALUES (%s,%s,%s,'chat.retry',%s,%s,'{}'::jsonb,clock_timestamp())""",
+        (uuid4(), visitor, key, model.request_id, binding),
+    )
+    return await run(db, session, key)
+
+
+@router.post("/api/runs/{rid}/retry-question")
+async def retry_question(req: Request, rid: str):
+    authenticate(req)
+    value = await body(req, RetryQuestion)
+    async with authorized(req, write=True) as (db, session):
+        current = await schedule_retry(db, session, identity(rid), value)
+        return response(
+            public(WorkflowRunResponse, {"data": current}),
+            202 if current["status"] in ("queued", "running") else 200,
+        )

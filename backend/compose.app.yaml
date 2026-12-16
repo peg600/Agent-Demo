@@ -17,6 +17,7 @@ x-python: &python
     GARD_DATABASE: ${GARD_DATABASE:?Use the isolated launcher}
     GARD_MIGRATION_CONTAINER: "1"
     GARD_MODEL_IN_WORKER: "1"
+    GARD_ISOLATED_COOKIE: "1"
     GARD_WEB_ORIGIN: http://127.0.0.1:5174
     PYTHONPATH: /project/backend/src:/opt/deps
     PYTHONUNBUFFERED: "1"
@@ -29,7 +30,7 @@ services:
     <<: *python
     command: ["python","-m","gard.launch","api"]
     ports: ["127.0.0.1:3002:3002"]
-    secrets: [GARD_SESSION_SECRET]
+    secrets: [GARD_SESSION_SECRET,DEEPSEEK_API_KEY]
     healthcheck:
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:3002/health/ready',timeout=3)"]
       interval: 5s

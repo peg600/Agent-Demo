@@ -11,8 +11,9 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const [original,db,cmd,...args]=process.argv.slice(2);
 if (!original || resolve(original)===resolve(root) || !['ingestion','integration','rehearsal'].includes(db))throw Error('Provide Node checkout and isolated database');
 const service='gard-local-es01-1';
-const index='gard_python_lots_stage_v1';
-const alias='gard_python_lots_read';
+const prefix=db==='ingestion'?'gard_python':'gard_python_'+db;
+const index=prefix+'_lots_stage_v1';
+const alias=prefix+'_lots_read';
 function request(method,suffix,body){
  const r=spawnSync('docker',['exec','-i',service,'sh','-c','exec curl -q -u "elastic:$ELASTIC_PASSWORD" "$@"','curl','--noproxy','*','-sS','--max-time','20','-X',method,'-w','\\n%{http_code}',
  ...(body?['-H','Content-Type: application/json','--data-binary','@-']:[]),'http://127.0.0.1:9200/'+index+suffix],
@@ -29,7 +30,7 @@ function initialize(){
  const current=request('GET','/_alias');
  if(current){
   const data=current[index];
-  if(!data || Object.keys(current).length!==1 || !Object.hasOwn(data.aliases,alias)) throw Error('Unexpected index owner');
+  if(!data || Object.keys(current).length!==1 || !Object.hasOwn(data.aliases,alias) || request('GET','/_mapping')?.[index]?.mappings?._meta?.owner!=='gard-python') throw Error('Unexpected index owner');
   return;
  }
  const terms={type:'keyword'};
@@ -48,6 +49,7 @@ if(cmd==='init-es'){
  initialize();
  console.log('Private Python index ready');
 }else{
+ if(['work','daemon','publish','cleanup'].includes(cmd))initialize();
  const inbox=join(root,'.local/inbox');
  mkdirSync(inbox,{recursive:true});
  const daily=parseEnv(readFileSync(join(original,'.env'),'utf8'));

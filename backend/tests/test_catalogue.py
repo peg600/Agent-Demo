@@ -306,6 +306,21 @@ async def test_hydrate_only_fixed_windows(pool, monkeypatch):
     ] == [(False, 50), (True, 40), (True, 10)]
 
 
+async def test_global_budget_stops_before_second_es_request(pool, monkeypatch):
+    stub(monkeypatch, record(2608), record(2609, python=True))
+    rt = runtime(pool)
+    rt.reserve.side_effect = [True, False]
+    with pytest.raises(Fault, match="BUDGET_EXHAUSTED"):
+        await catalogue.answer(task(lot={"mode": "list"}), rt)
+    assert lots._search.await_count == 1
+    assert rt.reserve.await_count == 2
+    other = runtime(pool)
+    answer = await catalogue.answer(task(lot={"mode": "list", "semanticText": "山水"}), other)
+    assert answer["data"]["total"] == 2
+    # One embedding, two aliases in two rank channels, and session verification.
+    assert other.reserve.await_count == 6 and other.calls == 3
+
+
 async def test_reject_mismatched_versions(pool, monkeypatch):
     head, hit = record(2608, python=True)
     for changed in (

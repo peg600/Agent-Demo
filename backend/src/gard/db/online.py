@@ -9,7 +9,8 @@ from psycopg_pool import AsyncConnectionPool
 from .connections import OWNER, check, target_config
 
 DATABASES = frozenset(
-    "gard_python_" + s for s in ("dispatch", "api", "ingestion", "qa", "integration", "rehearsal")
+    "gard_python_" + s
+    for s in ("dispatch", "api", "forms", "ingestion", "qa", "integration", "rehearsal")
 )
 
 

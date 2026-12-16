@@ -83,6 +83,12 @@ def explicit_lot(question):
 
 
 def shortcut(question, mode):
+    named = re.fullmatch(
+        r"(?:请|帮我)?(?:查|查一下|查询|查看)?[“「‘]([^”」’]{1,80})[”」’](?:专场|拍场)(?:的)?(?:详情|时间|预展|地址|场地)[?？。]?",
+        question,
+    )
+    if named:
+        return [task("auction", question, intent="session_detail", q=named[1])]
     if item := explicit_lot(question):
         return [item]
     if re.fullmatch(
@@ -124,7 +130,7 @@ def checked(proposal, question, mode):
     codes = {
         int(m[1])
         for m in re.finditer(
-            r"(?:图录号?|编号|拍品号|LOT)\s*[：:#]?\s*([1-9]\d{0,8})(?!\d)", question, re.I
+            r"(?:图录号?|编号|拍品号|LOT)\s*[：:#]?\s*([1-9]\d{0,8})(?!\d)", question, re.IGNORECASE
         )
     }
     titles = set(re.findall("《([^《》]{1,80})》", question))
@@ -160,7 +166,7 @@ async def plan(claim, runtime, pool=None):
         if direct := shortcut(question, mode):
             return {"plans": checked({"tasks": direct}, question, mode)}
         named = re.fullmatch(
-            r"(?:请问)?(?:中国嘉德)?((?:20\d{2}年)?[春秋](?:季拍卖会|拍))?[“「‘]([^”」’]{1,80})[”」’](?:专场|拍场)(?:的)?(?:保证金|佣金|提货|规则|竞投|须知)[^，,；;。？！]{0,18}[?？。]?",
+            r"(?:请问)?(?:中国嘉德)?((?:20\d{2}年)?[春秋](?:季拍卖会|拍))?[“「‘]([^”」’]{1,80})[”」’](?:专场|拍场)(?:的)?(?:线上|网上|网络|现场|电话)?(?:竞买)?(?:保证金|佣金|提货|规则|竞投|须知)[^，,；;。？！]{0,18}[?？。]?",
             question,
         )
         if named and consultation_intent(question) == "none":

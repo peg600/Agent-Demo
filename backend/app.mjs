@@ -42,7 +42,7 @@ for (const key of ['LOT_ES_USER', 'LOT_ES_PASSWORD', 'DEEPSEEK_API_KEY', 'RAGFLO
 // The existing role is read-only on the original alias. Do not broaden it.
 function temporaryReader(){
   const body={name:"gard-python-local-reader", expiration:"8h",role_descriptors:{
-    python_reader:{cluster:[],indices:[{names:["gard_python_lots_read"],privileges:["read"]}]}
+    python_reader:{cluster:[],indices:[{names:["gard_python_"+db+"_lots_read"],privileges:["read"]}]}
   }};
   const response=spawnSync('docker',['exec','-i','gard-local-es01-1','sh','-c',
     'exec curl -q --noproxy "*" --silent --fail -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:9200/_security/api_key'

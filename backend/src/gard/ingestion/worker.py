@@ -21,6 +21,15 @@ from .feedback import feedback
 INBOX = Path("/input")
 
 
+def document_version(source, data):
+    return action_hash(
+        [
+            "document-feedback-v3",
+            files.source_digest(source, data, os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash")),
+        ]
+    )
+
+
 async def enqueue(store, kind, filename, *, supersedes=None):
     if kind == "lots":
         async with store.pool.connection() as db:
@@ -76,9 +85,7 @@ async def enqueue(store, kind, filename, *, supersedes=None):
             items.append(
                 {
                     "sourceKey": "file:python-" + digest(source["key"]),
-                    "contentHash": files.source_digest(
-                        source, data, os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash")
-                    ),
+                    "contentHash": document_version(source, data),
                     "input": {"kind": "document", "source": source},
                 }
             )
@@ -101,7 +108,7 @@ def make_runtime(store, c):
         timeout=95.0,
         max_tools=48,
         max_rounds=16,
-        prompt="ingestion-v2",
+        prompt="document-feedback-v3" if c["input"]["kind"] == "document" else "ingestion-v2",
     )
 
 
@@ -163,8 +170,7 @@ async def document(store, c, runtime, documents):
     source = c["input"]["source"]
     data = files.read_file(INBOX, source["file"])
     check(
-        c["contentHash"]
-        == files.source_digest(source, data, os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash"))
+        c["contentHash"] == document_version(source, data)
         and c["sourceKey"] == "file:python-" + digest(source["key"]),
         "Original changed",
     )
