@@ -6,7 +6,6 @@ from uuid import UUID
 from bench import load_cases, pg
 from live import CASES, Visitor
 
-load_cases()
 CASES.update(
     {
         "detail": ("请查一下齐白石的《有余图》详情", "有余图"),
@@ -53,6 +52,7 @@ def inspect(name, plans):
 
 
 if __name__ == "__main__":
+    load_cases()
     ok = True
     for name in ("detail", "painting-and-pickup", "recommend", "remote"):
         row = Visitor().ask(name)

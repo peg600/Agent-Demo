@@ -1,0 +1,409 @@
+{
+  "baseline": [
+    {
+      "clientMs": 9447,
+      "queueMs": 36.394,
+      "planningMs": 7296.57,
+      "afterPlanMs": 2106.724,
+      "firstPreviewMs": 7390.278,
+      "assertions": [
+        true,
+        true,
+        true
+      ],
+      "status": "completed",
+      "models": 3,
+      "tools": 9,
+      "total": 9439.688,
+      "attempts": []
+    },
+    {
+      "clientMs": 12857,
+      "queueMs": 27.095,
+      "planningMs": 12707.832,
+      "afterPlanMs": 114.071,
+      "firstPreviewMs": 12793.808,
+      "assertions": [
+        true,
+        true,
+        true
+      ],
+      "status": "completed",
+      "models": 1,
+      "tools": 6,
+      "total": 12848.998,
+      "attempts": []
+    }
+  ],
+  "replay": [
+    {
+      "clientMs": 10047,
+      "queueMs": 65.267,
+      "planningMs": 8043.442,
+      "afterPlanMs": 1922.584,
+      "firstPreviewMs": 8168.863,
+      "assertions": [
+        true,
+        true,
+        true
+      ],
+      "status": "completed",
+      "models": 3,
+      "tools": 8,
+      "total": 10031.293,
+      "attempts": [
+        {
+          "agent": "policy",
+          "name": "search_policies",
+          "durationMs": 78,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "cross_encoder",
+          "durationMs": 31,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "knowledge_ranking",
+          "durationMs": 718,
+          "attempt": 1,
+          "status": "ok",
+          "input_tokens": 882,
+          "output_tokens": 30
+        },
+        {
+          "agent": "policy",
+          "name": "policy_evidence_layout",
+          "durationMs": 1067,
+          "attempt": 1,
+          "status": "ok",
+          "input_tokens": 1065,
+          "output_tokens": 17
+        },
+        {
+          "agent": "supervisor",
+          "name": "customer_plan_v2",
+          "durationMs": 8026,
+          "attempt": 1,
+          "status": "ok",
+          "input_tokens": 1907,
+          "output_tokens": 1621
+        },
+        {
+          "agent": "auction",
+          "name": "search_lots",
+          "durationMs": 30,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "auction",
+          "name": "verify_lot_sessions",
+          "durationMs": 13,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 6,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 6,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 4,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 7,
+          "attempt": 1,
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "clientMs": null,
+      "queueMs": 118.2,
+      "planningMs": null,
+      "afterPlanMs": null,
+      "firstPreviewMs": null,
+      "assertions": [
+        false,
+        false,
+        false
+      ],
+      "status": "failed",
+      "models": 1,
+      "tools": 0,
+      "total": 15016.44,
+      "attempts": [
+        {
+          "agent": "supervisor",
+          "name": "customer_plan_v2",
+          "durationMs": 14871,
+          "attempt": 1,
+          "status": "TIMEOUT"
+        }
+      ]
+    },
+    {
+      "clientMs": 15017,
+      "queueMs": 110.385,
+      "planningMs": null,
+      "afterPlanMs": null,
+      "firstPreviewMs": null,
+      "assertions": [
+        false,
+        false,
+        false
+      ],
+      "status": "failed",
+      "models": 1,
+      "tools": 0,
+      "total": 15007.602,
+      "attempts": [
+        {
+          "agent": "supervisor",
+          "name": "customer_plan_v2",
+          "durationMs": 14886,
+          "attempt": 1,
+          "status": "TIMEOUT"
+        }
+      ]
+    },
+    {
+      "clientMs": 15018,
+      "queueMs": 52.36,
+      "planningMs": null,
+      "afterPlanMs": null,
+      "firstPreviewMs": null,
+      "assertions": [
+        false,
+        false,
+        false
+      ],
+      "status": "failed",
+      "models": 1,
+      "tools": 0,
+      "total": 15007.633,
+      "attempts": [
+        {
+          "agent": "supervisor",
+          "name": "customer_plan_v2",
+          "durationMs": 14942,
+          "attempt": 1,
+          "status": "TIMEOUT"
+        }
+      ]
+    },
+    {
+      "clientMs": 12178,
+      "queueMs": 39.227,
+      "planningMs": 11999.534,
+      "afterPlanMs": 129.308,
+      "firstPreviewMs": 12101.31,
+      "assertions": [
+        true,
+        true,
+        true
+      ],
+      "status": "completed",
+      "models": 1,
+      "tools": 5,
+      "total": 12168.069,
+      "attempts": [
+        {
+          "agent": "supervisor",
+          "name": "customer_plan_v2",
+          "durationMs": 11989,
+          "attempt": 1,
+          "status": "ok",
+          "input_tokens": 1907,
+          "output_tokens": 1303
+        },
+        {
+          "agent": "auction",
+          "name": "search_lots",
+          "durationMs": 28,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "auction",
+          "name": "verify_lot_sessions",
+          "durationMs": 7,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 4,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_scoped_policies",
+          "durationMs": 13,
+          "attempt": 1,
+          "status": "ok"
+        },
+        {
+          "agent": "policy",
+          "name": "search_policies",
+          "durationMs": 70,
+          "attempt": 1,
+          "status": "ok"
+        }
+      ]
+    }
+  ],
+  "plannerOnly": [
+    {
+      "effort": "high",
+      "ms": 15016,
+      "status": "TIMEOUT",
+      "checks": [
+        false,
+        false,
+        false
+      ],
+      "types": [],
+      "attempts": [
+        {
+          "durationMs": 14993,
+          "status": "TIMEOUT",
+          "input_tokens": null,
+          "output_tokens": null
+        }
+      ]
+    },
+    {
+      "effort": "none",
+      "ms": 3535,
+      "status": "ok",
+      "checks": [
+        true,
+        false,
+        true
+      ],
+      "types": [
+        "auction",
+        "auction",
+        "knowledge"
+      ],
+      "attempts": [
+        {
+          "durationMs": 3529,
+          "status": "ok",
+          "input_tokens": 1882,
+          "output_tokens": 514
+        }
+      ]
+    },
+    {
+      "effort": "none",
+      "ms": 1910,
+      "status": "ok",
+      "checks": [
+        true,
+        false,
+        true
+      ],
+      "types": [
+        "auction",
+        "knowledge"
+      ],
+      "attempts": [
+        {
+          "durationMs": 1906,
+          "status": "ok",
+          "input_tokens": 1882,
+          "output_tokens": 370
+        }
+      ]
+    },
+    {
+      "effort": "high",
+      "ms": 11585,
+      "status": "ok",
+      "checks": [
+        true,
+        true,
+        true
+      ],
+      "types": [
+        "auction",
+        "knowledge",
+        "knowledge"
+      ],
+      "attempts": [
+        {
+          "durationMs": 11580,
+          "status": "ok",
+          "input_tokens": 1907,
+          "output_tokens": 1392
+        }
+      ]
+    },
+    {
+      "effort": "high",
+      "ms": 15012,
+      "status": "TIMEOUT",
+      "checks": [
+        false,
+        false,
+        false
+      ],
+      "types": [],
+      "attempts": [
+        {
+          "durationMs": 15009,
+          "status": "TIMEOUT",
+          "input_tokens": null,
+          "output_tokens": null
+        }
+      ]
+    },
+    {
+      "effort": "none",
+      "ms": 1214,
+      "status": "ok",
+      "checks": [
+        true,
+        true,
+        true
+      ],
+      "types": [
+        "auction",
+        "knowledge",
+        "knowledge"
+      ],
+      "attempts": [
+        {
+          "durationMs": 1209,
+          "status": "ok",
+          "input_tokens": 1882,
+          "output_tokens": 336
+        }
+      ]
+    }
+  ]
+}
