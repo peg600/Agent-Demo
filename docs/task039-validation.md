@@ -5,7 +5,7 @@
 ## 契约与可靠性
 
 - `./backend/verify.ps1 -NodeReplay -Docling -Live` 按文件名分组。新增文件未分组或非预期跳过视为失败。M1、QA、调度、预约、API、入库分别覆盖独立库。交叉检查 TypeScript 编译、原 Zod 的 18 个契约和 70 个合法载荷。旧 Fastify 与 Python 对照 13 步 HTTP，运行流 13 条，会话流 14 条，断点后各 7 条。固定轨迹使用可控业务结果和真实 PG，单独用真实服务验证浏览器。
-- 同一运行最多 5 项、2 槽，领取与模型、工具配额分账。真实 PG 的并发争抢、锁等待过期、重试、撤回与交付竞争，以及 API 受理后的统一 15 秒期限见 test_dispatch、test_api、test_runtime。前端与 API 独立重启证据见[实施记录](result.md) M2、M5、M7。
+- 同一运行最多 5 项、2 槽，领取与模型、工具配额分账。真实 PG 的并发争抢、锁等待过期、重试、撤回与交付竞争，以及 API 受理后的统一 15 秒期限见 test_dispatch、test_api、test_runtime。前端与 API 独立重启证据见[实施记录](history/TASK-039/r1-01-result.md) M2、M5、M7。
 - 两个 Worker 的角色、引用、用量及重试按摘要关联。test_observe 用三个独立解释器和受控 HTTP 接收器检查 trace、父任务与尝试。现场未向日常 Langfuse 写数据。并行进程真实 Token 取自隔离 Worker，初测用的 Node 镜像未输出该明细，末节补测另外采集。没有提供价格，不计算金额。
 
 ## 同题对照

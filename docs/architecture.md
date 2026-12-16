@@ -1,10 +1,14 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 40，更新于 2026-12-16。关联 DEC-001 至 DEC-035、TASK-039 r1。按 [DEC-033](decisions.md#dec-033-推送与本机日常库升级)，本机 `gard-local` 已迁移至 0014。API 和两个 Worker 运行从 `5a6cc25` 构建的同一镜像。见[日常升级](local-development.md#task-036-日常升级)与 [TASK-035 实施记录](history/TASK-035/r1-01-result.md)。
+文档版本 41，更新于 2026-12-16。关联 DEC-001 至 DEC-036、TASK-040 r1。按 [DEC-036](decisions.md#dec-036-python-日常切换与时延分析) 完成日常切换，原 Node.js 的 [0014 和镜像](local-development.md#task-036-日常升级)作为回退点。
+
+## Python 日常环境
+
+Vue 5173 代理到回环 3001。独立 Compose 项目 gard-daily 将 3001 映射到 API 内部 3002，另有两个在线 Worker。gard-daily-db 的 PostgreSQL 19 不开放宿主端口，按 DEC-006 绑定 G 盘项目 data/postgres-python-daily。独立密码、访客 Cookie、运行队列、工作流检查点、入库目录与新拍品索引。发布与目录四表来自停写快照。旧记录留在原库。共用原 RAGFlow、ES、TEI，原文档与拍品只读。API、Worker 将摘要经 OTLP/HTTP 送到原本机 Langfuse。见[日常手册](../backend/README.md)及[实施记录](result.md)。
 
 ## Python 隔离验证环境
 
-按 [DEC-034](decisions.md#dec-034-python-并行迁移与首轮范围)、[DEC-035](decisions.md#dec-035-python-后续阶段) 和[迁移计划](../PYTHON_MIGRATION_PLAN.md)，主工作树继续运行 Node.js。Python 分支使用 [backend](../backend/README.md) 独立启动。对照证据见[迁移矩阵](python-matrix.md)、[验收记录](task039-validation.md)和[本轮结果](result.md)。后文按原版本保留 Node 细节。
+按 [DEC-034](decisions.md#dec-034-python-并行迁移与首轮范围)、[DEC-035](decisions.md#dec-035-python-后续阶段) 和[迁移计划](../PYTHON_MIGRATION_PLAN.md)，TASK-039 时主工作树仍运行 Node.js。Python 分支使用 [backend](../backend/README.md) 独立启动。对照证据见[迁移矩阵](python-matrix.md)、[验收记录](task039-validation.md)和[本轮结果](history/TASK-039/r1-01-result.md)。后文按原版本保留 Node 细节。
 
 | 边界 | 实际实现 |
 | --- | --- |
@@ -13,7 +17,7 @@
 | 在线 | 两个 Python Worker 轮询领取，租约共享预算。主控生成受限任务，拍品、拍场、规则各取有效资料，缺项时申请受限依赖，综合判断仅选择有依据的项。预约图保存独立检查点，草稿与澄清并行。首发、回放和定向重试使用同一顺序 |
 | 入库 | 离线 CLI 及独立 Worker。宿主 Node 脚本传递文件和凭据，Docling 与 OCR 禁网隔离。Python 决策图、工具与 PG 动作日志控制局部修复、证据抽取和题集复测，操作员另行审核发布。RAGFlow 用独立候选集，ES 用按数据库分开的索引和别名，原资料只读 |
 | 共享 | CPython 3.13.15、uv、psycopg、HTTPX、LangGraph、模型适配和调用预算。保留现有 DeepSeek、TEI、RAGFlow 及 ES。遥测默认只输出脱敏元数据，远端需独立配置。评测与部署命令见手册 |
-| 演练 | gard-python-app 与 gard-python-baseline 在 3002、3003 轮流启动，使用各自队列和检查点。演练后恢复 Python 联调库。未更改本机日常默认版本，未把联调数据作为切换快照 |
+| 演练 | gard-python-app 与 gard-python-baseline 在 3002、3003 轮流启动，使用各自队列和检查点。演练后恢复 Python 联调库。TASK-040 切换时未复用联调库 |
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 

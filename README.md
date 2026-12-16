@@ -1,7 +1,7 @@
 # Agent-Demo
 An AI Customer Support Agent Demo
 
-> **Python 迁移分支**　[隔离启动与演练](backend/README.md) · [82 项对照表](docs/python-matrix.md) · [本轮实测](docs/task039-validation.md)。Python 使用 5174 / 3002，以下原说明与说明书描述 Node.js 日常版本。
+> **Python 日常版本**　[打开客服](http://127.0.0.1:5173/chat) · [启停与恢复](backend/README.md) · [82 项对照表](docs/python-matrix.md) · [日常迁移结果](docs/result.md) · [组合推荐耗时](docs/task040-latency.md)。本机 5173 / 3001 使用 Python，5174 / 3002 用于隔离验证。以下原说明与说明书按 Node.js 基线保留，日常操作以 Python 手册为准。
 
 **多 Agent 项目说明书**　[阅读 PDF](output/pdf/project-handbook.pdf) · [打开网页版](docs/project-handbook.html)
 
@@ -11,7 +11,7 @@ An AI Customer Support Agent Demo
 
 技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 OpenAI Node SDK 调用 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [拍场与预约验收](docs/history/TASK-020/r1-01-result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
 
-[Python 迁移计划](PYTHON_MIGRATION_PLAN.md) 说明基线保留、隔离验证和各阶段验收。Node.js 继续在本分支运行。
+[Python 迁移计划](PYTHON_MIGRATION_PLAN.md) 说明基线保留、隔离验证和各阶段验收。Node.js 回退版本在 main 与 node-v1.0 保留。
 
 ## 多 Agent 阅读入口
 

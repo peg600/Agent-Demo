@@ -1,12 +1,12 @@
-# Python 迁移矩阵 · TASK-039 r1
+# Python 迁移矩阵 · TASK-040 r1
 
-沿用[原 82 项](requirements-matrix.md)、[决策](decisions.md#dec-035-python-后续阶段)、[计划](../PYTHON_MIGRATION_PLAN.md)和原矩阵七种状态。M1 交接基线为 bc66f39。每行展示原目标及 Node 样本，Python 的判断只取本轮与未变的 M1 对照证据。下面的“已验证”只覆盖列明的验收边界，不能据此推算项目完成度或推断已上线。
+沿用[原 82 项](requirements-matrix.md)、[决策](decisions.md#dec-035-python-后续阶段)、[计划](../PYTHON_MIGRATION_PLAN.md)和原矩阵七种状态。M1 交接基线为 bc66f39。每行展示原目标及 Node 样本，保留 M1 和 TASK-039 基线，按 [TASK-040](result.md) 的新证据复核。下面的“已验证”只覆盖列明的验收边界，不能据此推算项目完成度或推断已上线。
 
 **运行方法**　[后端手册](../backend/README.md)列出依赖和额外实验。模块相对 [backend/src/gard](../backend/src/gard)，测试名对应 [backend/tests](../backend/tests) 的 test_名称.py。从工作树根运行 `./backend/verify.ps1 -NodeReplay -Docling -Live`，按文件自动分库并拒绝漏组或跳过。各行另注实测入口见 [acceptance](../backend/acceptance)。[本轮结果](result.md)、[分组与反例](task039-validation.md)、[首轮计量](task039-metrics.json)和[追加计量](task039-recheck.json)记录命令、异常与复测。原样本列中 U、H、F 等均为历史证据。
 
 **验收边界**　P1-03、P1-04、P9-04 按 DEC-034 从空运行表开始，使用隔离模拟旧协议、重启、原位重试与旧镜像回退验证，不迁移真实旧记录。P9-03 历史三种策略以 Node 版本复现，追加 Python 对照。I7 的容量限于本机指定负载。I8 以正确识别退化并阻止发布为通过条件，实际题集并未全部答对。
 
-**行状态**　P 36 项、R 10 项、I 36 项。已验证 82 项。没有未实现、部分实现、已实现待验证、受阻、已延期或已取消行。另有跨阶段待办，见本轮结果的切换条件。
+**行状态**　P 36 项、R 10 项、I 36 项。已验证 81 项，P2-03 部分实现。已实现待验证、未实现、受阻、已延期、已取消各 0 项。TASK-039 曾在单轮验收中全部通过。本轮同题五次出现三次超时，重新打开该项。计量与原因见[复盘](task040-latency.md)。
 
 ## P1
 
@@ -23,7 +23,7 @@
 | --- | --- | --- | --- | --- | --- |
 | P2-01 | §2.1、§2.4 主控共用规划，限制只读权限、计划规模和显式预约意图 | `agents/supervisor`、`agents/forms` · supervisor、contracts、forms | U [coordination.test.ts](../apps/api/src/agent/coordination.test.ts)、[form-engine.test.ts](../apps/api/src/agent/form-engine.test.ts) 校验只读投影、缺少意图和条件预约。H32 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 复核调度 | 已验证 | 模式、预约意图、规模与条件草稿校验 |
 | P2-02 | §2.1 对缺失专场绑定的计划只纠正一次，不能退回通用费率 | `agents/supervisor` · supervisor、coordination | U [coordination.test.ts](../apps/api/src/agent/coordination.test.ts) 缺范围时纠正，仍不明确则保留独立问题并请求澄清 | 已验证 | 一次纠偏，仍缺绑定不查通用规则，保留独立分支 |
-| P2-03 | §2.1 简单问题走快速路径，复杂请求不丢约束 | `agents/supervisor` · supervisor、coordination | H35 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 三组实模对照覆盖 8/8 意图约束。最新详情 1467 ms、简单双问 287 ms，依赖对照分别为 1626、5243 ms。 | 已验证 | intents.py 原四问逐条检查 1+2+3+3 项。首轮远程超时，限定直达条件后四问完成，九条均满足，复杂推荐 12857 ms |
+| P2-03 | §2.1 简单问题走快速路径，复杂请求不丢约束 | `agents/supervisor` · supervisor、coordination | H35 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 三组实模对照覆盖 8/8 意图约束。最新详情 1467 ms、简单双问 287 ms，依赖对照分别为 1626、5243 ms。 | 部分实现 | TASK-039 原四题 9 条约束通过，组合推荐 12857 ms。TASK-040 同一推荐题五次仅两次完成。三次主控规划超时，0 个工具启动。详见[时间线](task040-latency.md)。需改进规划后按原题及语义反例复验 |
 | P2-04 | §2.1 通过已核实引用处理跨轮指代，拒绝串用其他会话对象 | `agents/continuation` · coordination | H35 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 只接受同会话、可见、未失效的已发布选择，指代不明或越界时拒绝补全。 | 已验证 | 同会话已核实引用，异会话、失效版本、歧义均拒绝。实测署款追问 |
 
 ## P3
@@ -84,10 +84,10 @@
 
 | ID | 来源与预期 | Python 模块 · 测试 | Node 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
-| P9-01 | §7.5 跨进程追踪角色、父任务、尝试、决策、结果、耗时和 Token | `observe`、`chat_worker`、`api/conversations` · observe、runtime | H35 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 三进程共用 traceId、独立 span，受控接收端核对重试、角色、耗时与用量，未打开日常遥测。 | 已验证 | 真实一个请求在 API 与两个 Worker 分别产生 1、4、4 条关联记录。受控接收端另核验父任务、尝试、耗时与用量 |
-| P9-02 | §7.5 报告规划与依赖、串用、澄清、引用支持、无依据回答及整轮完成率 | `agents/supervisor`、`agents/policy` · coordination、policy | H35 [task035.json](../evals/benchmarks/task035.json) 3 题各 2 次，Supervisor 路由及依赖 6/6，绑定、澄清、引用各 2/2，串用 0/6，保证金无依据回答 0/2。 | 已验证 | bench.py 首轮复测 6/6 路由与依赖。同上限补测修复后 9/9，绑定、澄清、支持和拒答各 3/3，适用范围无串用 |
-| P9-03 | §7.5 同题对照旧流程、单 Agent 与 Supervisor 的时延、质量、成本和资源 | `agents/supervisor` · supervisor | H35 [task035.json](../evals/benchmarks/task035.json) 同题三组各 6 轮，目标通过 0、1、6。报告列首答及完成分位数、重复、超时、资源与 Token，未配置单价。 | 已验证 | history.mjs 三组各 6 次，目标达成 4/0/6，另测同上限的 Python 与 Node 主控。成本按 Token，无单价 |
-| P9-04 | §6、§7.1 验证回退时旧 Worker 不抢新版任务，保留在途结果 | `repositories/dispatch`、`db/online` · dispatch、targets | H35 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 演练排空、独占锁和旧 Worker 领取。使用真实旧仓库模块，未切换日常镜像。见回退步骤。H36 空队列下恢复旧应用并再次切换，未演练日常在途任务。 | 已验证 | Node 只连独立对照库，互斥锁阻止未排空回退。演练先停旧进程，再切换。旧镜像恢复后 3 次详情通过 |
+| P9-01 | §7.5 跨进程追踪角色、父任务、尝试、决策、结果、耗时和 Token | `observe`、`chat_worker`、`api/conversations` · observe、runtime | H35 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 三进程共用 traceId、独立 span，受控接收端核对重试、角色、耗时与用量，未打开日常遥测。 | 已验证 | TASK-040 检出旧格式被本机拒收，改用 OTLP。三进程受控测试和 trace-daily.ps1 实机复验，合成提货请求收录六条父子记录。未检查每种模型用量的计费 |
+| P9-02 | §7.5 报告规划与依赖、串用、澄清、引用支持、无依据回答及整轮完成率 | `agents/supervisor`、`agents/policy` · coordination、policy | H35 [task035.json](../evals/benchmarks/task035.json) 3 题各 2 次，Supervisor 路由及依赖 6/6，绑定、澄清、引用各 2/2，串用 0/6，保证金无依据回答 0/2。 | 已验证 | 保留 039 同资源上限九次对照。040 的组合推荐单独记录三条约束与超时，见[补测](task040-timings.json)，不将“模型已返回”计作约束齐全 |
+| P9-03 | §7.5 同题对照旧流程、单 Agent 与 Supervisor 的时延、质量、成本和资源 | `agents/supervisor` · supervisor | H35 [task035.json](../evals/benchmarks/task035.json) 同题三组各 6 轮，目标通过 0、1、6。报告列首答及完成分位数、重复、超时、资源与 Token，未配置单价。 | 已验证 | 039 历史三组与双版本同条件样本保留。040 补充主控 high 与 none 各三次的耗时、用量和三条约束，均仅一次完整满足。无价格数据 |
+| P9-04 | §6、§7.1 验证回退时旧 Worker 不抢新版任务，保留在途结果 | `repositories/dispatch`、`db/online` · dispatch、targets | H35 [task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 演练排空、独占锁和旧 Worker 领取。使用真实旧仓库模块，未切换日常镜像。见回退步骤。H36 空队列下恢复旧应用并再次切换，未演练日常在途任务。 | 已验证 | 039 两轮隔离回退，040 旧库无活跃任务后停 API 和两名 Worker，日常独立库确认两个持锁进程，旧容器停止。未故障注入实际日常回退 |
 
 ## R1
 
@@ -125,7 +125,7 @@
 | --- | --- | --- | --- | --- | --- |
 | I1-01 | §5.1、§5.5 按业务键和版本映射原资料，同网址不同来源可区分 | `db/snapshot`、`digests` · compatibility、database | U [source-plan.test.ts](../apps/ingestion/src/source-plan.test.ts)、[shadow-store.test.ts](../apps/ingestion/src/shadow-store.test.ts) 核对摘要、有效期、不可变记录与回滚。H32 导入 21 个来源 86 片段，19 个生效、2 个过期 | 已验证 | 白名单四表逐项核对，版本按业务键区分，19 份生效文档 |
 | I1-02 | §5.5 只读生效版本，撤回或失效后禁止新引用 | `agents/policy`、`repositories/dispatch` · database、dispatch | H32 [release-live.test.mjs](../tests/integration/release-live.test.mjs)、[task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 覆盖候选隔离、替换、撤回后预览。U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts) 阻止失效证据 | 已验证 | 未批准、过期、撤回、错误指针拒绝，M5 实际撤回 |
-| I1-03 | §5.5 数据库不可用时禁止回退到旧清单，迁移前后逐项对齐 | `db/snapshot`、`agents/faq` · database、policy、dispatch、api | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 正式读库时断开 PG 连接无文件降级，FAQ 生成后撤回不交付。隔离导入 21 份、19 份当期有效，重复导入为零。H36 迁移前后发布指针未变，读库核验 19 份生效资料。 | 已验证 | 关闭真实应用连接池后无法取得发布清单，无旧清单回退。另测 FAQ 交付前撤回及 M1 对照 |
+| I1-03 | §5.5 数据库不可用时禁止回退到旧清单，迁移前后逐项对齐 | `db/snapshot`、`agents/faq` · database、policy、dispatch、api | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 正式读库时断开 PG 连接无文件降级，FAQ 生成后撤回不交付。隔离导入 21 份、19 份当期有效，重复导入为零。H36 迁移前后发布指针未变，读库核验 19 份生效资料。 | 已验证 | 039 关闭真实连接池后拒绝旧清单。040 停写后比对四表逐行摘要、有效期和指针，35 件、19 份、84 片段一致。原索引保持可读 |
 
 ## I2
 

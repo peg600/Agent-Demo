@@ -1,6 +1,6 @@
 # 嘉德智能客服后端 Python 迁移计划
 
-> 2026-12-16 · [DEC-035](docs/decisions.md#dec-035-python-后续阶段) 已将实施范围从首轮 M0～M1 扩展到后续 M2～M7。下文“本轮”及首轮交接示例保留为原计划记录。执行现状见 [TASK-039](docs/result.md)，日常环境仍保留。
+> 2026-12-16 · [DEC-036](docs/decisions.md#dec-036-python-日常切换与时延分析) 授权推送独立 Python 分支并执行第 6 节本机日常切换。[本轮结果](docs/result.md)与[运维手册](backend/README.md)记录现状。下文及示例中“本轮”是首轮历史限制，原 main 和旧数据保留。
 
 2026-12-16 · 设计稿 v2 · 源码基线 `db02cf6` · 架构 v38 · 设计 v3.3 · PostgreSQL 0014
 

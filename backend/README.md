@@ -1,6 +1,34 @@
 # Python 迁移复现手册
 
-在 `codex/python-backend` 的工作树根目录使用 PowerShell 7。以下命令针对本机 Docker Desktop 的 Linux x86_64 容器。保留原 Node 工作树与日常服务。M0、M1 是基线准备。已准备好本机工作树可从第 4 节开始。
+在 `codex/python-backend` 工作树根目录使用 PowerShell 7.4 及以上。2026-12-16 起本机日常为 Python 5173 / 3001，隔离联调为 5174 / 3002。保留 Node 原工作树、容器、数据和凭据来源。见 [TASK-040 实施记录](../docs/result.md) 与[性能复盘](../docs/task040-latency.md)。
+
+## 日常启停与恢复
+
+[本机咨询](http://127.0.0.1:5173/chat) 经 Vite 到日常 API。原项目路径固定为 `G:\Agent-Demo`。保留 gard-local 的 PostgreSQL、RAGFlow、ES 和 TEI，以及本机 Langfuse。旧 Node API、Worker、入库与清理脚本保持停止。不要从主工作树启动 app profile 或另一套 5173。
+
+```powershell
+$old = 'G:\Agent-Demo'
+node backend/app.mjs status $old daily
+Invoke-RestMethod http://127.0.0.1:5173/health/ready
+node backend/ingest.mjs $old daily health
+```
+
+已启用的日常库使用 `gard-daily-db`，没有对宿主开放端口。应用为 `gard-daily`，API 与两名 Worker 共用 `gard-python:daily-040`。容器配置了 unless-stopped。电脑重启后，Docker Desktop 启动且依赖就绪时先看状态，缺少 Vite 才运行 `./backend/daily-web.ps1`。如果应用已停，按顺序恢复，启动前确保没有活跃的离线写入。up 会重建应用容器。
+
+```powershell
+node backend/daily-db.mjs
+node backend/app.mjs up $old daily
+./backend/daily-web.ps1
+Invoke-RestMethod http://127.0.0.1:3001/health/ready
+```
+
+- 日常数据绑定 `G:\Agent-Demo\data\postgres-python-daily`。专用密码和仅对 `gard_python_daily_lots_read` 有读权限的 ES 密钥保存在此工作树忽略的 `.local/daily.env`、`.local/daily-lots.key`。后者长期有效，区别于联调的临时凭据。保留原工作树 `.env` 与原图录只读账户。不得提交、另发或覆盖这些文件，不要清理本工作树。凭据与已有数据不匹配先恢复原配置。
+- 新资料用独立 `.local/daily-inbox`。第 6 节的测试样例只在隔离库操作。正式入口为 `node backend/ingest.mjs $old daily <命令>`，按需运行。只对 Python 自有候选审核、发布和撤回，不直接替换或清理迁入的 35 件、19 份原资产。日常用独立 Cookie，旧会话和预约在旧库保留。
+- `./backend/acceptance/trace-daily.ps1` 用无头浏览器创建合成会话，检查拍品、刷新、两类游标、提货版本引用及本机 Langfuse v2 父子记录。需要日常已启用 Langfuse。不会提交预约。普通健康检查无需创建会话。
+- 首次切换已执行。以下仅供审计，日常重启不要重跑迁移。先通过第 1～5 节的隔离验收，执行 `./backend/build.ps1 -Daily`、`node backend/daily-db.mjs`，依次用 `node backend/run.mjs <步骤> $old daily` 完成 schema、checkpoints、ready。以 `node backend/daily-backup.mjs` 在 G 盘原项目 backups 创建旧库备份并验证全流。预检 `./backend/daily-cutover.ps1` 通过后才可加 `-SwitchDaily`。脚本在旧入口停止后再备份并校验，核对空运行表和四表快照，执行真实健康检查。若失败，先停止 Python 应用，恢复原 Node 容器。若失败库已有验收写入，保留该库并准备新空目录再重试，禁止清表。
+- 正式回退前停止新请求与发布、清理，核对在途、等待输入、已提交预约和 Python 新发布，单独保存并对账，不能直接切旧库代替数据恢复。确认排空后 `node backend/app.mjs stop $old daily`，核对 3001 释放，`docker start gard-local-worker-1 gard-local-worker-2` 和 `docker start gard-local-api-1`，验证两个健康入口和详情。5173 可继续代理。原库看不到 Python 新会话或新发布。禁止删除卷、索引和原始文件。
+
+以下为隔离环境复现说明。M0、M1 是基线准备，已准备好联调环境时从第 4 节开始。
 
 ## 1. 创建独立环境
 
@@ -157,4 +185,4 @@ node backend/ingest.mjs $old ingestion actions $job
 
 ## 7. 切换和回退演练
 
-先确认 3002 及 5174 可用，暂停隔离发布、清理和其他验收操作。执行 `./backend/rehearse.ps1 -Original $old`。首轮要求运行表与检查点为空。再演练可用 `-ReuseDrill` 复用空闲副本，不会清库。脚本比对四表摘要、复核外部资产，先验旧镜像，停止两套对照应用后启动 Python 演练库，验证两类健康、Vue、引用、点选和预约重启，再用旧镜像回退，最后恢复 integration。各阶段只操作 gard-python-app、gard-python-baseline，日常仍用 gard-local。中断后先核对进程、队列和外部候选，再按第 4 节恢复。日常切换前另按[计划第 6 节](../PYTHON_MIGRATION_PLAN.md)核验备份与最新快照，严禁直接改端口复用测试写入。
+先确认 3002 及 5174 可用，暂停隔离发布、清理和其他验收操作。执行 `./backend/rehearse.ps1 -Original $old`。首轮要求运行表与检查点为空。再演练可用 `-ReuseDrill` 复用空闲副本，不会清库。脚本比对四表摘要、复核外部资产，先验旧镜像，停止两套对照应用后启动 Python 演练库，验证两类健康、Vue、引用、点选和预约重启，再用旧镜像回退，最后恢复 integration。各阶段只操作 gard-python-app、gard-python-baseline，不操作日常 gard-daily。中断后先核对进程、队列和外部候选，再按第 4 节恢复。日常切换前另按[计划第 6 节](../PYTHON_MIGRATION_PLAN.md)核验备份与最新快照，严禁直接改端口复用测试写入。

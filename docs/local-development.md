@@ -1,5 +1,7 @@
 # 嘉德客服本地开发与启动手册
 
+> **TASK-040 后的日常环境**　使用 [Python 启停手册](../backend/README.md)。以下记录供原 Node 版本及共享基础设施查阅，切勿同时启动旧 app 或向原库发布。
+
 本手册从项目根目录 `G:\Agent-Demo` 使用 PowerShell 7。隔离 PostgreSQL 与 Chromium 的预约流程已验证，RAGFlow 的本地向量与中文检索已在临时数据集通过。本机日常环境已通过真实 DeepSeek、RAGFlow 与拍品 ES 联调。当前启动和发布步骤见 [TASK-032](#task-032-版本发布与在线检索)。早期阶段的机器状态按当时记录保留。前后端依赖见 [开发环境](development-toolchain.md)，工作流配置及初始化见 [知识问答模块](knowledge-workflow.md)。
 
 ## 机器与资源安排
