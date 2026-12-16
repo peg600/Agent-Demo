@@ -17,6 +17,15 @@ wheels = [
 ]
 
 [[package]]
+name = "annotated-doc"
+version = "0.0.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/7d/bdbf3062e5dae31da8b3de1e3269110beb93d268df4a7f6d22b167c6cee0/annotated_doc-0.0.7.tar.gz", hash = "sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5", size = 10764, upload-time = "2026-11-18T11:06:55.181Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl", hash = "sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6", size = 5286, upload-time = "2026-11-18T11:06:54.096Z" },
+]
+
+[[package]]
 name = "annotated-types"
 version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -94,6 +103,15 @@ wheels = [
 ]
 
 [[package]]
+name = "click"
+version = "8.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/45/37/edbf1b0707709013c0cf2e8317e03d97ed29bf4cac709fe328904ae92a38/click-8.5.1.tar.gz", hash = "sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4", size = 399151, upload-time = "2026-11-06T17:37:01.021Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl", hash = "sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37", size = 126163, upload-time = "2026-11-06T17:36:59.287Z" },
+]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -112,16 +130,49 @@ wheels = [
 ]
 
 [[package]]
+name = "et-xmlfile"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/38/af70d7ab1ae9d4da450eeec1fa3918940a5fafb9055e934af8d6eb0c2313/et_xmlfile-2.0.0.tar.gz", hash = "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54", size = 17234, upload-time = "2024-10-25T17:25:40.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", size = 18059, upload-time = "2024-10-25T17:25:39.051Z" },
+]
+
+[[package]]
+name = "fastapi"
+version = "0.168.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/dd/09a609d780b34e6d4350036f00422574139c3f242bba8436affae96d3f87/fastapi-0.168.1.tar.gz", hash = "sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28", size = 567140, upload-time = "2026-12-14T18:08:47.448Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f9/3a/6a75da06cb28e7e59588d6b856e5456b08a7cebf0e6009a7283b52e8e04d/fastapi-0.168.1-py3-none-any.whl", hash = "sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e", size = 164335, upload-time = "2026-12-14T18:08:46.096Z" },
+]
+
+[[package]]
 name = "gard-backend"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "fastapi" },
     { name = "httpx" },
+    { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
+    { name = "openpyxl" },
     { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "pydantic" },
     { name = "python-dotenv" },
+    { name = "python-multipart" },
     { name = "rfc8785" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -134,11 +185,17 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.15,<2" },
+    { name = "fastapi", specifier = ">=0.120,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "langgraph", specifier = ">=1,<2" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3,<4" },
+    { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "python-dotenv", specifier = ">=1,<2" },
+    { name = "python-multipart", specifier = ">=0.0.22,<1" },
     { name = "rfc8785", specifier = ">=0.1.4,<1" },
+    { name = "uvicorn", specifier = ">=0.35,<1" },
 ]
 
 [package.metadata.requires-dev]
@@ -298,6 +355,23 @@ wheels = [
 ]
 
 [[package]]
+name = "langgraph"
+version = "1.3.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langchain-core" },
+    { name = "langgraph-checkpoint" },
+    { name = "langgraph-prebuilt" },
+    { name = "langgraph-sdk" },
+    { name = "pydantic" },
+    { name = "xxhash" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/69/76/c4a71101803e5e8921f8ba3645a03541cf0b7bbccf2018774f02322342ff/langgraph-1.3.3.tar.gz", hash = "sha256:971ad22dcb0c3e613ca58f1a1d63a1baa7661cec108ef23eb10b573e0ca5a978", size = 830129, upload-time = "2026-12-12T00:30:13.588Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/dd/fe72eec73d29c6fffb36c9b5d82540094362712cdb807c0d3a91dc7cda62/langgraph-1.3.3-py3-none-any.whl", hash = "sha256:33a43da1c942fa2bb8df911108fc879037663d181736f1ad2b417fb6c3f2cb94", size = 279323, upload-time = "2026-12-12T00:30:12.165Z" },
+]
+
+[[package]]
 name = "langgraph-checkpoint"
 version = "4.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -323,6 +397,35 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a4/0c/4fb4b960ea31a77f8f2bf53ca8d0ef7a561a97d5753923a34dc372e56526/langgraph_checkpoint_postgres-3.3.0.tar.gz", hash = "sha256:2c32417f477bd3cc2ec6bef3cb431e80ddb27efcc6980ca32fc887d54e0e854b", size = 153822, upload-time = "2026-12-10T17:27:04.355Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/c8/7a217a3143305fe1fbb539d51dce9c6484bc8cd0e359169a3f9a369934be/langgraph_checkpoint_postgres-3.3.0-py3-none-any.whl", hash = "sha256:e53af9d85a5164ce70de8f5937edd8c68371d74eee1e1b8d64dbff7d2ad00249", size = 56290, upload-time = "2026-12-10T17:27:03.335Z" },
+]
+
+[[package]]
+name = "langgraph-prebuilt"
+version = "1.1.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langchain-core" },
+    { name = "langgraph-checkpoint" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/51/e44110cba9383391e5fd41ff3a5832712f988bb9152a95f6ccb8e7b89bba/langgraph_prebuilt-1.1.3.tar.gz", hash = "sha256:7ee72332e925000e3d24d2d491dd0ebb9d3a44dbffe650185943b730a832cf6d", size = 183612, upload-time = "2026-11-19T05:26:06.632Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bc/f3/f1d3426c239dc7eca37e1e49586f7559cc224d3a12933e22e0070a4e8e13/langgraph_prebuilt-1.1.3-py3-none-any.whl", hash = "sha256:7b55eb1c2004348b73b9af9e2f81e5f3eda47dcf13d885ccb4195538426c55ce", size = 42512, upload-time = "2026-11-19T05:26:05.396Z" },
+]
+
+[[package]]
+name = "langgraph-sdk"
+version = "0.4.17"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "langchain-core" },
+    { name = "langchain-protocol" },
+    { name = "meteorjson" },
+    { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/c9/a42b8875312dc2a694aea5a774f79d0f06b4d5753b2392dc72e4070233d3/langgraph_sdk-0.4.17.tar.gz", hash = "sha256:aab5b3e41c06c98f3d5e226506f7acb8605e88386c1c5289e57c51e5d425d4fa", size = 368525, upload-time = "2026-12-12T00:27:29.469Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a1/68/bb3ff8ecfc4160a74f4c1da911881f015f9a91dce53d63b224c9c585da8e/langgraph_sdk-0.4.17-py3-none-any.whl", hash = "sha256:e73b9e9bc5724fd721a39cfe7e4cb8f2d9660595e2c6eb59bb878d271e725561", size = 172662, upload-time = "2026-12-12T00:27:28.428Z" },
 ]
 
 [[package]]
@@ -407,6 +510,30 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/a7/be36db2904b8837320536209cd55788baa404d3512dd8fdac9bd94a4ce0b/meteorjson-3.13.0-cp313-cp313-win32.whl", hash = "sha256:84409861e31fbdfce6699705a4235fdc6cf85ba09e8437d229a221fe0c8d248c", size = 123573, upload-time = "2026-12-09T17:05:57.899Z" },
     { url = "https://files.pythonhosted.org/packages/dd/4c/ac2023fa2f03a99c030c6693220f8db6ed02465f8b23ac112d8ad4c30e77/meteorjson-3.13.0-cp313-cp313-win_amd64.whl", hash = "sha256:da3c4f66f8423c666a3ae182ef8280daf19879545e0317ab66b8562c8aeababf", size = 122933, upload-time = "2026-12-09T17:05:59.089Z" },
     { url = "https://files.pythonhosted.org/packages/13/8a/199532f3c4718371b9fc56c07e7ec5c74a4f4aa4ca36cb96e384d38afe54/meteorjson-3.13.0-cp313-cp313-win_arm64.whl", hash = "sha256:34bd740d7f22bf4e46ba5246c055eeca5374a56a4437bb8368eb6d7efb22e6ae", size = 125794, upload-time = "2026-12-09T17:06:00.542Z" },
+]
+
+[[package]]
+name = "openpyxl"
+version = "3.1.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "et-xmlfile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3d/f9/88d94a75de065ea32619465d2f77b29a0469500e99012523b91cc4141cd1/openpyxl-3.1.5.tar.gz", hash = "sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050", size = 186464, upload-time = "2024-06-28T14:03:44.161Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl", hash = "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2", size = 250910, upload-time = "2024-06-28T14:03:41.161Z" },
+]
+
+[[package]]
+name = "opentelemetry-api"
+version = "1.46.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7d/b0/99de1d44362c8cafb4ea383f28274fd5af2c06ca538983c912e1f9a6ec67/opentelemetry_api-1.46.1.tar.gz", hash = "sha256:070965952c8c5c5fe4784b19c1a413aaa9d4f9e0651bc3cbac4aa8a74888acd9", size = 85301, upload-time = "2026-12-04T21:26:03.53Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl", hash = "sha256:d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5", size = 65371, upload-time = "2026-12-04T21:25:41.64Z" },
 ]
 
 [[package]]
@@ -584,6 +711,15 @@ wheels = [
 ]
 
 [[package]]
+name = "python-multipart"
+version = "0.0.34"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/c0/c753d487a83d873f6946cee6cbc26cea3fe59a476ad0de99a14938a2fbd8/python_multipart-0.0.34.tar.gz", hash = "sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a", size = 52456, upload-time = "2026-11-16T10:40:38.261Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/0e/090c52b122d8ec5fa37942c1410fea9cf04ce98bca0c84dde7f0aa11594d/python_multipart-0.0.34-py3-none-any.whl", hash = "sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91", size = 32585, upload-time = "2026-11-16T10:40:37.119Z" },
+]
+
+[[package]]
 name = "pyyaml"
 version = "6.0.5"
 source = { registry = "https://pypi.org/simple" }
@@ -694,6 +830,18 @@ wheels = [
 ]
 
 [[package]]
+name = "starlette"
+version = "1.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
 name = "tenacity"
 version = "9.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -774,6 +922,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5b/68/4799cc92763294b685e951669d2594dfcad8bd8ff45d3280c9836c0550e5/uuid_utils-0.20.0-cp310-abi3-win32.whl", hash = "sha256:92e9b04017f943003b35aeffecd7b3212471b14f6543aa172569419671d5d059", size = 180994, upload-time = "2026-11-27T20:26:01.596Z" },
     { url = "https://files.pythonhosted.org/packages/c4/f5/d889436bc7e1bf840fbcfbd5dc9eb654733f5cc147b138cd57d576742247/uuid_utils-0.20.0-cp310-abi3-win_amd64.whl", hash = "sha256:a9b5b90d2e07e18272d94f416c49b5fdc6fef52d9f1cab52605dc4dac2f3e749", size = 185890, upload-time = "2026-11-27T20:26:02.892Z" },
     { url = "https://files.pythonhosted.org/packages/42/f1/169b65408e6cda509b6b76bfd702a0499645cf6af9d8464f23763f4091a1/uuid_utils-0.20.0-cp310-abi3-win_arm64.whl", hash = "sha256:1a707355b3eeb0c9d8296b8799ad1539dfdeff2046af4b755f16bfc9122383c7", size = 183505, upload-time = "2026-11-27T20:26:04.547Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.57.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5d/3c/8c3871968aa2fd6ecbc8c446ac285bff7f370ffa2c7d0d83c92ef822e6d7/uvicorn-0.57.0.tar.gz", hash = "sha256:f5e31b22f98a13f276241bfc971f639e6fc97b7e34019d9056f99e9eeac3f276", size = 118937, upload-time = "2026-12-14T12:57:29.15Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/52/10/be7ba43079ce8f0d73c4b33a084dcec26e8d99b1ca898158ccbf033e70fd/uvicorn-0.57.0-py3-none-any.whl", hash = "sha256:b43db6f4fd31710c256e4f026f06c04a3a299e41941894a5ceba3b96c137e374", size = 89545, upload-time = "2026-12-14T12:57:27.763Z" },
 ]
 
 [[package]]

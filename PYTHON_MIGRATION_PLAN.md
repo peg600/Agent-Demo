@@ -1,5 +1,7 @@
 # 嘉德智能客服后端 Python 迁移计划
 
+> 2026-12-16 · [DEC-035](docs/decisions.md#dec-035-python-后续阶段) 已将实施范围从首轮 M0～M1 扩展到后续 M2～M7。下文“本轮”及首轮交接示例保留为原计划记录。执行现状见 [TASK-039](docs/result.md)，日常环境仍保留。
+
 2026-12-16 · 设计稿 v2 · 源码基线 `db02cf6` · 架构 v38 · 设计 v3.3 · PostgreSQL 0014
 
 **目标**　将 HTTP API、在线 Worker、轻量 Agent Runtime、离线入库和评测迁到 Python。保留 Vue 3 客户端和现有测试语料。采用一次性停机切换，新系统从空会话开始。旧运行记录不导入新库。本轮按 [DEC-034](docs/decisions.md#dec-034-python-并行迁移与首轮范围) 仅授权 M0～M1，不清理源数据。

@@ -1,0 +1,61 @@
+name: gard-python-app
+x-python: &python
+  image: python:3.13.15-slim-bookworm@sha256:2325bb286ec344af3e5898cc224b5844e2707ac6e26b1632516fd3edc84a5e26
+  # Compose populates environment-backed secrets before dropping privileges.
+  # All project and dependency mounts stay read-only.
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  user: "65534:65534"
+  working_dir: /project/backend
+  volumes:
+    - ./src:/project/backend/src:ro
+    - ./baseline:/project/backend/baseline:ro
+    - ../.local/migration.env:/project/.local/migration.env:ro
+    - ../.local/linux-packages:/opt/deps:ro
+  tmpfs: ["/tmp:size=64m,noexec,nosuid"]
+  environment: &env
+    GARD_DATABASE: ${GARD_DATABASE:?Use the isolated launcher}
+    GARD_MIGRATION_CONTAINER: "1"
+    GARD_MODEL_IN_WORKER: "1"
+    GARD_WEB_ORIGIN: http://127.0.0.1:5174
+    PYTHONPATH: /project/backend/src:/opt/deps
+    PYTHONUNBUFFERED: "1"
+    PYTHONDONTWRITEBYTECODE: "1"
+    DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL}
+    DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL}
+  networks: [app]
+services:
+  api:
+    <<: *python
+    command: ["python","-m","gard.launch","api"]
+    ports: ["127.0.0.1:3002:3002"]
+    secrets: [GARD_SESSION_SECRET]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:3002/health/ready',timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *python
+    command: ["python","-m","gard.launch","worker"]
+    networks: [app,retrieval]
+    secrets: [DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY]
+    stop_grace_period: 20s
+networks:
+  app:
+    external: true
+    name: gard-python_default
+  retrieval:
+    external: true
+    name: gard-local_ragflow
+secrets:
+  GARD_SESSION_SECRET:
+    environment: GARD_SESSION_SECRET
+  DEEPSEEK_API_KEY:
+    environment: DEEPSEEK_API_KEY
+  LOT_ES_USER:
+    environment: LOT_ES_USER
+  LOT_ES_PASSWORD:
+    environment: LOT_ES_PASSWORD
+  RAGFLOW_API_KEY:
+    environment: RAGFLOW_API_KEY
