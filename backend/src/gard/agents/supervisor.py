@@ -147,13 +147,19 @@ def shortcut(question, mode):
     return None
 
 
-def independent_fallback(question, mode):
+def independent_fallback(question, mode, *, protect_relative=False):
     # Discard the invalid proposal. Derive surviving branches only from
     # explicit independent clauses in the original user request.
     safe = [task("clarify", PROMPT)]
     for part in re.split("另外|另问|顺便", question)[1:]:
         clause = part.strip("，,、 。")
         direct = shortcut(clause, "read_only")
+        if protect_relative:
+            pickup = compound.GENERAL.fullmatch("另外" + clause.rstrip("?？"))
+            if pickup:
+                direct = [task("knowledge", pickup["question"])]
+            if compound.RELATIVE.search(clause):
+                continue
         if (
             direct
             and len(safe) < 5
@@ -209,6 +215,15 @@ def compound_clarification(clauses, question, mode):
     return checked({"tasks": items}, question, mode)
 
 
+def require_relative_scope(question, plans):
+    """Even an unsupported qualifier cannot turn a relative fee into a general FAQ."""
+    for term in set(compound.RELATIVE.findall(question)):
+        topic = TOPICS[0] if term == "保证金" else TOPICS[1]
+        rules = [p for p in plans if p["type"] == "knowledge" and re.search(topic, p["question"])]
+        if not rules or any(not rule.get("bindings") for rule in rules):
+            raise Fault("INVALID_PLAN")
+
+
 def require_compound_scope(clauses, plans):
     """A full planner fallback cannot drop the scope or absorb an independent question."""
     term = "佣金" if "佣金" in clauses.rule else "保证金"
@@ -257,8 +272,9 @@ class State(TypedDict, total=False):
 async def plan(claim, runtime, pool=None):
     question = claim["input"].strip()
     mode = claim["executionMode"]
-    candidate = os.getenv("GARD_SUPERVISOR_VARIANT") == "B" and not claim.get("history")
-    clauses = compound.parse(question) if candidate else None
+    candidate = os.getenv("GARD_SUPERVISOR_VARIANT") == "B"
+    clauses = compound.parse(question) if candidate and not claim.get("history") else None
+    relative = candidate and bool(compound.RELATIVE.search(question))
 
     async def fast(state):
         if pool is not None and (previous := await continuation_plan(pool, claim)):
@@ -319,6 +335,8 @@ async def plan(claim, runtime, pool=None):
                 retry=False,
             )
             plans = checked(value.wire(), question, mode)
+            if relative:
+                require_relative_scope(question, plans)
             if clauses:
                 require_compound_scope(clauses, plans)
             return {"plans": plans}
@@ -332,7 +350,7 @@ async def plan(claim, runtime, pool=None):
             if retry:
                 if clauses:
                     return {"plans": compound_clarification(clauses, question, mode)}
-                return {"plans": independent_fallback(question, mode)}
+                return {"plans": independent_fallback(question, mode, protect_relative=relative)}
             return {"attempt": 1}
 
     graph = StateGraph(State)

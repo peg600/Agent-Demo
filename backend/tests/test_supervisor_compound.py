@@ -145,6 +145,41 @@ async def test_other_subject_uses_full_planner(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("term", ["对应保证金", "相应的佣金"])
+@pytest.mark.parametrize("repaired", [False, True])
+async def test_unmatched_filter_cannot_disable_binding(term, repaired, monkeypatch):
+    monkeypatch.setenv("GARD_SUPERVISOR_VARIANT", "B")
+    question = f"推荐两件齐白石作品，查{term}，另外一般能否委托提货？"
+
+    def proposal(bound):
+        return {
+            "tasks": [
+                supervisor.task(
+                    "auction",
+                    "推荐两件齐白石作品",
+                    lot={"mode": "recommend", "artistName": "齐白石", "limit": 2},
+                ),
+                supervisor.task(
+                    "knowledge",
+                    "保证金" if "保证金" in term else "佣金",
+                    "B",
+                    ["A"] if bound else [],
+                ),
+                supervisor.task("knowledge", "一般能否委托提货", "C"),
+            ]
+        }
+
+    model = runtime(side_effect=[proposal(False), proposal(repaired)])
+    tasks = await supervisor.plan(claim(question), model)
+    assert model.model.generate.await_count == 2
+    if repaired:
+        assert tasks[0]["arguments"]["lot"]["limit"] == 2
+        assert tasks[1]["bindings"][0]["fromTask"] == tasks[0]["taskId"]
+    else:
+        assert [t["type"] for t in tasks] == ["clarify", "knowledge"]
+    assert "提货" in tasks[-1]["question"] and not tasks[-1]["dependsOn"]
+
+
 async def test_history_stays_on_original_path(monkeypatch):
     monkeypatch.setenv("GARD_SUPERVISOR_VARIANT", "B")
     q = {**claim(CASES[0]["question"]), "history": [{"role": "user", "content": "只看近现代"}]}
