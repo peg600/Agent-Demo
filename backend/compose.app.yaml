@@ -39,7 +39,7 @@ services:
     <<: *python
     command: ["python","-m","gard.launch","worker"]
     networks: [app,retrieval]
-    secrets: [DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY]
+    secrets: [DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY,PYTHON_ES_API_KEY]
     stop_grace_period: 20s
 networks:
   app:
@@ -57,5 +57,7 @@ secrets:
     environment: LOT_ES_USER
   LOT_ES_PASSWORD:
     environment: LOT_ES_PASSWORD
+  PYTHON_ES_API_KEY:
+    environment: PYTHON_ES_API_KEY
   RAGFLOW_API_KEY:
     environment: RAGFLOW_API_KEY

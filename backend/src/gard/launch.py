@@ -10,6 +10,7 @@ def main(role):
     for path in Path("/run/secrets").iterdir():
         if path.name in {
             "DEEPSEEK_API_KEY",
+            "PYTHON_ES_API_KEY",
             "LOT_ES_USER",
             "LOT_ES_PASSWORD",
             "RAGFLOW_API_KEY",

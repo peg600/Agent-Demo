@@ -61,6 +61,10 @@ def validate(schema, value, code="INVALID_OUTPUT"):
 
 
 def wire(value):
+    if isinstance(value, list | tuple):
+        return [wire(item) for item in value]
+    if isinstance(value, dict):
+        return {key: wire(item) for key, item in value.items()}
     return (
         value.model_dump(mode="json", by_alias=True, exclude_unset=True)
         if isinstance(value, BaseModel)

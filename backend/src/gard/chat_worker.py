@@ -4,15 +4,15 @@ import asyncio
 import json
 import os
 import signal
+import traceback
 from datetime import UTC, datetime
 from time import monotonic
 
 from gard.adapters.deepseek import DeepSeek
-from gard.agents import catalogue, supervisor
+from gard.agents import catalogue, policy, supervisor, synthesis
 from gard.db.online import open_pool
 from gard.repositories.dispatch import Dispatch
 from gard.runtime import Fault, Owner, Runtime
-from gard.schemas import validate_answer
 
 
 def trace(event):
@@ -47,18 +47,36 @@ def scoped_runtime(queue, claim, role, tools=()):
 async def process(pool, queue, claim):
     task = claim.get("task")
     if not task:
-        plans = await supervisor.plan(claim, scoped_runtime(queue, claim, "supervisor"))
+        plans = await supervisor.plan(claim, scoped_runtime(queue, claim, "supervisor"), pool)
         return await queue.dispatch(claim, plans)
-    if task["type"] == "auction":
-        result = await catalogue.answer(
-            task, scoped_runtime(queue, claim, "auction", catalogue.tools(pool))
-        )
-    else:
-        result = {"answer": "请补充拍卖会、专场名称或拍品图录号。", "sources": []}
-    return await queue.complete(
-        claim,
-        validate_answer(result, task_id=task["taskId"], allow_legacy=task["type"] == "clarify"),
-    )
+    deps = claim["dependencies"]
+    try:
+        match task["type"]:
+            case "auction":
+                result = await catalogue.answer(
+                    task, scoped_runtime(queue, claim, "auction", catalogue.tools(pool)), deps
+                )
+            case "knowledge":
+                result = await policy.answer(
+                    task, scoped_runtime(queue, claim, "policy", policy.tools(pool)), deps
+                )
+            case "synthesis":
+                result = await synthesis.synthesize(
+                    task, scoped_runtime(queue, claim, "supervisor"), deps
+                )
+            case "clarify":
+                message = task["question"]
+                result = {
+                    "answer": message
+                    if message.startswith(("请补充", "请确认", "请重新指定"))
+                    else supervisor.PROMPT,
+                    "sources": [],
+                }
+            case _:
+                raise Fault("UNSUPPORTED_TASK")
+    except synthesis.NeedsDependency as need:
+        return await queue.request_dependency(claim, need.request)
+    return await queue.complete(claim, result)
 
 
 async def execute(pool, queue, claim):
@@ -73,7 +91,19 @@ async def execute(pool, queue, claim):
         await work
     except Exception as exc:  # noqa: BLE001 - fail the leased task, never log user data
         code = exc.code if isinstance(exc, Fault) else "EXECUTION_ERROR"
-        trace({"status": code, "errorClass": type(exc).__name__, "runId": str(claim["runId"])})
+        frames = traceback.extract_tb(exc.__traceback__)
+        trace(
+            {
+                "status": code,
+                "errorClass": type(exc).__name__,
+                "runId": str(claim["runId"]),
+                "where": [
+                    f"{os.path.basename(f.filename)}:{f.lineno}"
+                    for f in frames
+                    if "/gard/" in f.filename
+                ][-5:],
+            }
+        )
         await queue.fail(claim, code, retryable=getattr(exc, "retryable", False))
     finally:
         if not work.done():

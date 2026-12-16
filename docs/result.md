@@ -13,3 +13,9 @@
 - `backend/src/gard/ingestion/` 中的 Agent、解析、反馈、队列和发布服务由 `backend/ingest.mjs` 启动。仅挂只读输入并按作业开放能力，Docling/OCR 在禁网子容器执行。运行 `./backend/check.ps1 -Suite ingestion -Cases tests/test_ingestion_agent.py,tests/test_ingestion_store.py,tests/test_ingestion_files.py` 共 32 项通过，覆盖接管、部分重试、取消、版本竞争、受限工具与原题集复测。固定响应的反馈、预算与回归阻断用例仅证明分支。另以 `GARD_TEST_DOCLING=1` 运行 `node --test backend/docling/bridge.test.mjs`，两项通过，真实往返 PDF、Word 与局部 OCR。
 - 使用 `backend/ingestion-samples` 合成资料。结构拍品 990039001 因嵌套向量步骤被挡，修正步骤归属校验后重试复用已核实抽取。TEI、独立 ES 索引、读回、审核、发布、撤回通过。非模板 990039002 走真实 DeepSeek 的 extract_lot_features 与 verify_lot_evidence，第 1 轮证据有效，输入 499、输出 125 Token，止于待审。
 - 首版提货规则 af7b53ea 使用真实模型在条款和表格策略中选择 use_clauses，第二轮确认。隔离 RAGFlow 的人工题 1/1，自动题 1/2，答案不符且无改善，进入复核，无法发布。关联原项修订后 75c42660 采用规则模板，人工题 1/1，自动题 2/2，独立审核、发布、撤回均通过。两次输入有变化，不能据此推算同题自动修复改善率。原资料没有写入。
+
+## M4 · 在线规划、子图和判断
+
+- `backend/src/gard/agents/` 新增主控、跨轮指代、拍品与拍场、规则和综合判断。主控在专场绑定失败时只纠正一次。只读任务不能生成预约。通用规则与指定场次分开检索。额外依赖通过受限请求交由 M5 调度，模型无法指定内部 ID 或直接改写结论。
+- `check.ps1` 在 qa 运行 test_supervisor、test_runtime、test_coordination、test_policy 共 41 项，在 api 运行 test_catalogue 10 项通过。含 PG 当前版本、跨会话引用拒绝、模拟固定排序、冲突、邻近条款、例外和证据不足。原 ES 账号访问新别名实测 403。仅对新别名签发八小时 read 密钥，重新 up 可以轮换。
+- 首轮真实联调发现嵌套引用序列化异常，以及输入 7 位图录号时去敏后模型错用上件作品。修正 Runtime 序列化、明确编号直查与规划条件核验，补充署款指代与原文不足提示。在 3002 上执行 `backend/acceptance/live.py lot follow missing rule similar model sessions`，七问均完成，原错例改为无匹配。实测 2608、同一拍品追问、5 场书画、提货规则文档及版本、相似首件 2632 和模型规划。无头浏览器再验刷新和两条事件流通过。实模结果是一次样本，自动匹配只查关键词，作用域与版本交由专项断言核查。

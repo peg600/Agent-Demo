@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const [command, original, db = 'integration'] = process.argv.slice(2);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const actions = new Map([
-  ['up', ['up', '--wait', '--pull', 'never', '--scale', 'worker=2']],
+  ['up', ['up', '--force-recreate', '--wait', '--pull', 'never', '--scale', 'worker=2']],
   ['restart', ['restart', 'api', 'worker']],
   ['status', ['ps']],
   ['stop', ['stop', 'api', 'worker']],
@@ -39,6 +39,20 @@ for (const key of ['LOT_ES_USER', 'LOT_ES_PASSWORD', 'DEEPSEEK_API_KEY', 'RAGFLO
   if (!value) throw new Error('Missing ' + key);
   env[key] = value;
 }
+// The existing role is read-only on the original alias. Do not broaden it.
+function temporaryReader(){
+  const body={name:"gard-python-local-reader", expiration:"8h",role_descriptors:{
+    python_reader:{cluster:[],indices:[{names:["gard_python_lots_read"],privileges:["read"]}]}
+  }};
+  const response=spawnSync('docker',['exec','-i','gard-local-es01-1','sh','-c',
+    'exec curl -q --noproxy "*" --silent --fail -u "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:9200/_security/api_key'
+  ],{input:JSON.stringify(body),encoding:'utf8',windowsHide:true,timeout:10000});
+  if(response.status!==0) throw Error('Cannot create restricted Python test alias reader');
+  const {encoded}=JSON.parse(response.stdout);
+  if(!encoded) throw Error('Missing temporary key');
+  return encoded;
+}
+env.PYTHON_ES_API_KEY=command==='up' ? temporaryReader() : 'unused';
 const result = spawnSync(
   'docker',
   ['compose', '-p', 'gard-python-app', '-f', 'backend/compose.app.yaml', ...actions.get(command)],
