@@ -7,6 +7,9 @@ from time import monotonic
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
+from psycopg.types.json import Jsonb
+
+from gard.privacy import model_history
 from gard.schemas import (
     ConversationListQuery,
     CreateConversation,
@@ -14,9 +17,6 @@ from gard.schemas import (
     SendMessage,
     SendMessageResponse,
 )
-from psycopg.types.json import Jsonb
-
-from gard.privacy import model_history
 
 from .common import (
     Problem,

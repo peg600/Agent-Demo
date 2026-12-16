@@ -7,13 +7,14 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+
 from gard.db.connections import check
 from gard.db.online import configure, settings
 from gard.digests import action_hash
 from gard.runtime import Fault
 from gard.schemas.lots import LotRef
-from psycopg import AsyncConnection
-from psycopg.types.json import Jsonb
 
 from .release import _dataset_lock, lock_source, many, one, stage_candidate, transaction
 
@@ -270,20 +271,43 @@ class Store:
             )
             return active and bool(updated.rowcount)
 
-    async def dispose_cancelled(self, remove, recover=None):
+    async def _detached(self, recover):
+        # Unknown datasets must remain eligible for late acknowledgements. Keyset
+        # pagination prevents a page of those records from hiding newer orphans.
+        cursor = None
         async with transaction(self.pool) as db:
-            rows = await many(
-                db,
-                """SELECT i.id::text AS item,f.dataset_id FROM app.ingestion_files f
-               JOIN app.ingestion_items i ON i.id=f.item_id JOIN app.ingestion_jobs j ON j.id=i.job_id
-               WHERE j.strategy=%s AND i.source_key LIKE 'file:python-%%' AND f.release_id IS NULL AND f.disposed_at IS NULL
-               AND (i.status='cancelled' OR (i.status='needs_review' AND EXISTS (
-                   SELECT 1 FROM app.ingestion_files linked JOIN app.ingestion_items child ON child.id=linked.item_id
-                   WHERE linked.supersedes=i.id AND child.status='staged'))) ORDER BY i.updated_at LIMIT 100""",
-                (self.strategy,),
-            )
+            until = (await one(db, "SELECT clock_timestamp() AS cutoff"))["cutoff"]
+        while True:
+            async with transaction(self.pool) as db:
+                rows = await many(
+                    db,
+                    """SELECT i.id::text AS item,f.dataset_id,i.updated_at FROM app.ingestion_files f
+                   JOIN app.ingestion_items i ON i.id=f.item_id JOIN app.ingestion_jobs j ON j.id=i.job_id
+                   WHERE j.strategy=%s AND i.source_key LIKE 'file:python-%%' AND f.release_id IS NULL AND f.disposed_at IS NULL
+                   AND (%s OR f.dataset_id IS NOT NULL)
+                   AND i.updated_at<=%s AND (%s::uuid IS NULL OR (i.updated_at,i.id)>(%s,%s::uuid))
+                   AND (i.status='cancelled' OR (i.status='needs_review' AND EXISTS (
+                       SELECT 1 FROM app.ingestion_files linked JOIN app.ingestion_items child ON child.id=linked.item_id
+                       WHERE linked.supersedes=i.id AND child.status='staged')))
+                   ORDER BY i.updated_at,i.id LIMIT 100""",
+                    (
+                        self.strategy,
+                        recover is not None,
+                        until,
+                        cursor and cursor["item"],
+                        cursor and cursor["updated_at"],
+                        cursor and cursor["item"],
+                    ),
+                )
+            for row in rows:
+                yield row
+            if len(rows) < 100:
+                return
+            cursor = rows[-1]
+
+    async def dispose_cancelled(self, remove, recover=None):
         count = 0
-        for row in rows:
+        async for row in self._detached(recover):
             item = row["item"]
             dataset = row["dataset_id"] or (await recover(item) if recover else None)
             if not dataset:
@@ -308,9 +332,71 @@ class Store:
                     count += 1
         return count
 
-    async def stage(self, c, stage, inputs, call):
+    async def quality(self, c, snapshot=None):
+        """Each save commits one complete, replayable milestone under the current lease."""
+        key = action_hash(
+            [self.strategy, "quality-v1", c["itemId"], c["sourceKey"], c["contentHash"]]
+        )
+        async with transaction(self.pool) as db:
+            if not await self._held(db, c):
+                raise Fault("CANCELLED")
+            owner = await one(
+                db,
+                "SELECT dataset_id FROM app.ingestion_files WHERE item_id=%s AND release_id IS NULL AND disposed_at IS NULL FOR UPDATE",
+                (c["itemId"],),
+            )
+            check(owner is not None, "Invalid document owner")
+            reading = snapshot is None
+            if reading:
+                row = await one(
+                    db,
+                    """SELECT input_hash,output FROM app.ingestion_steps
+                    WHERE item_id=%s AND stage='quality' AND status='completed' ORDER BY attempt DESC LIMIT 1""",
+                    (c["itemId"],),
+                )
+                if not row:
+                    return None
+                payload = _restore(row["output"])
+                check(row["input_hash"] == key == payload["key"], "Different quality input")
+                snapshot = payload["snapshot"]
+            check(
+                owner["dataset_id"] and snapshot["target"]["datasetId"] == owner["dataset_id"],
+                "Unowned quality snapshot",
+            )
+            if reading:
+                return snapshot
+            # The schema forbids non-null output on a running step. Replace the
+            # last complete milestone of this attempt, preserving older attempts.
+            saved = await db.execute(
+                """INSERT INTO app.ingestion_steps
+                (item_id,attempt,stage,input_hash,status,output,finished_at)
+                VALUES (%s,%s,'quality',%s,'completed',%s,clock_timestamp())
+                ON CONFLICT (item_id,attempt,stage) DO UPDATE
+                SET output=EXCLUDED.output,finished_at=EXCLUDED.finished_at
+                WHERE app.ingestion_steps.input_hash=EXCLUDED.input_hash AND app.ingestion_steps.status='completed'""",
+                (c["itemId"], c["attempt"], key, _artifact({"key": key, "snapshot": snapshot})),
+            )
+            check(saved.rowcount == 1, "Quality checkpoint conflict")
+
+    async def stage(self, c, stage, inputs, call, *, validate=None):
         check(stage in STEPS, "Unknown stage")
         key = action_hash([self.strategy, c["contentHash"], stage, inputs])
+        if stage == "lot_extract":
+            check(
+                validate is not None and c["sourceKey"].startswith("lot:"),
+                "Verified extraction required",
+            )
+            # An embedding version change invalidates indexing, not the extraction.
+            key = action_hash([self.strategy, c["sourceKey"], stage, inputs])
+            # Serialize identical rows from concurrent jobs without holding a business
+            # transaction during model inference. Closing the connection drops the lock.
+            async with await AsyncConnection.connect(**settings()) as guard:
+                await configure(guard)
+                await guard.execute("SELECT pg_advisory_lock(hashtextextended(%s,151305))", (key,))
+                return await self._stage(c, stage, inputs, call, key, validate)
+        return await self._stage(c, stage, inputs, call, key, validate)
+
+    async def _stage(self, c, stage, inputs, call, key, validate):
         if stage == "lot_stage":
             ref = LotRef.model_validate(inputs)
             check(c["sourceKey"] == "lot:" + ref.lot_id, "Lot source mismatch")
@@ -328,7 +414,35 @@ class Store:
                     (c["itemId"], stage, key),
                 )
                 if saved:
-                    return _restore(saved["output"])
+                    value = _restore(saved["output"])
+                    if validate:
+                        validate(value)
+                    return value
+                if stage == "lot_extract":
+                    prior = await one(
+                        db,
+                        """SELECT s.output FROM app.ingestion_steps s
+                        JOIN app.ingestion_items i ON i.id=s.item_id
+                        JOIN app.ingestion_jobs j ON j.id=i.job_id
+                        JOIN app.ingestion_files f ON f.item_id=i.id
+                        WHERE s.stage='lot_extract' AND s.input_hash=%s AND s.status='completed'
+                          AND i.source_key=%s AND j.strategy=%s AND i.id<>%s
+                          AND i.status NOT IN ('cancelled','needs_review') AND j.cancelled_at IS NULL
+                          AND f.input->'row'=%s AND f.input->>'kind'='lot'
+                          AND s.output->'value'->'review'='null'::jsonb
+                        ORDER BY s.finished_at DESC LIMIT 1""",
+                        (key, c["sourceKey"], self.strategy, c["itemId"], Jsonb(c["input"]["row"])),
+                    )
+                    if prior:
+                        value = _restore(prior["output"])
+                        validate(value)
+                        await db.execute(
+                            """INSERT INTO app.ingestion_steps
+                            (item_id,attempt,stage,input_hash,status,output,finished_at)
+                            VALUES (%s,%s,'lot_extract',%s,'completed',%s,clock_timestamp())""",
+                            (c["itemId"], c["attempt"], key, _artifact(value)),
+                        )
+                        return value
             started = await db.execute(
                 """INSERT INTO app.ingestion_steps (item_id,attempt,stage,input_hash,status)
                 SELECT %s,%s,%s,%s,'running' WHERE NOT EXISTS (SELECT FROM app.ingestion_steps
@@ -341,6 +455,8 @@ class Store:
             if not await self.renew(c):
                 raise Fault("CANCELLED")
             result = await call()
+            if validate:
+                validate(result)
             output = _artifact(result)
         except BaseException:
             async with transaction(self.pool) as db:

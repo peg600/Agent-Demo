@@ -22,6 +22,7 @@ async def main(cmd, *args):
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_BASE_URL",
         "DEEPSEEK_CHAT_MODEL",
+        "PYTHON_ES_API_KEY",
         "RAGFLOW_API_KEY",
         "RAGFLOW_DATASET_IDS",
     ):
@@ -44,6 +45,10 @@ async def main(cmd, *args):
                 return {"jobId": await enqueue(store, cmd, file)}
             case "revise", (kind, file, prior) if kind in {"lots", "documents"}:
                 return {"jobId": await enqueue(store, kind, file, supersedes=prior)}
+            case "probe", () if os.environ["GARD_DATABASE"] == "gard_python_ingestion":
+                from .probe import examine
+
+                return await examine(store, docs)
             case "health", ():
                 return await store.health()
             case "status", (job,):
@@ -65,8 +70,11 @@ async def main(cmd, *args):
                 await releases.publish(key, docs.verify)
             case "withdraw", (key,):
                 await releases.withdraw(key)
-            case "cleanup", (kind,) if kind in {"lot", "document"}:
-                count = await releases.cleanup(kind, docs.remove)
+            case "cleanup", (kind, *source) if kind in {"lot", "document"} and (
+                not source or kind == "lot" and len(source) == 1
+            ):
+                key = source[0] if source else None
+                count = await releases.cleanup(kind, docs.remove, source_key=key)
                 if kind == "lot":
 
                     async def orphan(ref):
@@ -80,7 +88,7 @@ async def main(cmd, *args):
 
                     return {
                         "releases": count,
-                        "unlinked": await releases.cleanup_lot_orphans(orphan),
+                        "unlinked": await releases.cleanup_lot_orphans(orphan, source_key=key),
                     }
 
                 async def detached(item, dataset):

@@ -8,6 +8,8 @@ import re
 from datetime import UTC
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
+
 from gard.digests import digest
 from gard.runtime import Fault
 from gard.schemas import (
@@ -17,7 +19,6 @@ from gard.schemas import (
     ResumeForm,
     consultation_permitted,
 )
-from psycopg.types.json import Jsonb
 
 from . import dispatch
 

@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from gard.agents import policy
+
+from gard.agents import faq, policy
 from gard.agents.synthesis import NeedsDependency, eligibility_task
 from gard.digests import chunk_hash
 from gard.runtime import Fault, Owner, Runtime
@@ -383,3 +384,144 @@ async def test_batch_budget_and_outage(fixture):
     pending.cancel()
     with pytest.raises(asyncio.CancelledError):
         await pending
+
+
+@pytest.fixture
+def reviewed(tmp_path, monkeypatch, fixture):
+    root = tmp_path / "knowledge"
+    root.mkdir()
+    path = root / "reviewed.json"
+    monkeypatch.setattr(faq, "ROOT", root)
+    monkeypatch.setenv("KNOWLEDGE_FAQ_PATH", "knowledge/reviewed.json")
+    entry = {
+        "questions": ["什么是拍卖预展？", "预展说明"],
+        "answer": "经审核的预展说明。",
+        "details": "可在预展期间查看拍品。",
+        "approved": True,
+        "effectiveAt": "2020-01-01T00:00:00Z",
+        "expiresAt": "2099-01-01T00:00:00Z",
+        "source": {
+            "id": "guide-0",
+            "documentId": "guide",
+            "title": "竞买须知",
+            "url": None,
+            "version": "v1",
+            "excerpt": "预展用于查看拍品。",
+        },
+    }
+    fixture.add("guide", entry["source"]["excerpt"], scope={"kind": "general"})
+
+    def save(*entries):
+        path.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+
+    save(entry)
+    return SimpleNamespace(path=path, entry=entry, save=save)
+
+
+def test_reviewed_independent_scope_and_approval_window(reviewed):
+    independent = faq.is_simple_knowledge_question
+    assert independent("请问在哪里查看拍卖图录？") and independent("拍卖预展是什么意思？")
+    for q in ("怎么看？", "最近有哪些拍卖预展", "保证金怎么退？", "图录在哪里看，帮我预约"):
+        assert not independent(q)
+    now = datetime.fromisoformat("2026-01-01T00:00:00Z")
+    entry = reviewed.entry
+    assert faq.match(" 什么是拍卖预展?！ ", now).wire() == entry
+    assert not faq.match("什么是拍卖预展？另外帮我预约", now)
+    for entries in (
+        [entry, entry],
+        [entry | {"approved": False}],
+        [entry | {"effectiveAt": "2028-01-01T00:00:00Z"}],
+        [entry | {"expiresAt": "2026-01-01T00:00:00Z"}],
+        [entry | {"extra": "invalid"}],
+        [entry | {"source": entry["source"] | {"url": "javascript:invalid"}}],
+        [entry | {"answer": "a" * 1801}],
+        [entry | {"questions": [""]}],
+    ):
+        reviewed.save(*entries)
+        assert not faq.match("预展说明", now)
+
+
+def test_reviewed_file_never_escapes_mount(reviewed, tmp_path, monkeypatch):
+    now = datetime.fromisoformat("2026-01-01T00:00:00Z")
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(reviewed.path.read_bytes())
+    alias = reviewed.path.parent / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    for path in (
+        outside,
+        alias / outside.name,
+        reviewed.path.parent / ".." / outside.name,
+        reviewed.path.parent,
+    ):
+        monkeypatch.setenv("KNOWLEDGE_FAQ_PATH", str(path))
+        assert not faq.match("预展说明", now)
+    monkeypatch.setenv("KNOWLEDGE_FAQ_PATH", str(reviewed.path))
+    reviewed.path.write_text(
+        " " * faq.MAX_BYTES + outside.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    assert not faq.match("预展说明", now)
+    reviewed.path.unlink()
+    reviewed.path.symlink_to(outside)
+    assert not faq.match("预展说明", now)
+
+
+async def test_reviewed_only_after_runtime_grant_and_on_exact_question(
+    reviewed, fixture, monkeypatch
+):
+    f = fixture
+    query = task(" 什么是拍卖预展？ ", False)
+    with pytest.raises(Fault, match="BUDGET_EXHAUSTED"):
+        await f.run(query, grant=False)
+    assert not f.calls
+    result = await f.run(query)
+    assert result["answer"] == "经审核的预展说明。\n\n可在预展期间查看拍品。"
+    assert result["sources"] == [reviewed.entry["source"]]
+    f.active.reserve.assert_awaited_once_with("tool")
+    assert [event["name"] for event in f.active.events] == ["reviewed_faq"]
+    assert not f.calls and not f.model.generate.await_count
+    f.search = lambda _: []
+    await f.run()
+    assert not any(event["name"] == "reviewed_faq" for event in f.active.events)
+    monkeypatch.delenv("KNOWLEDGE_FAQ_PATH")
+    assert (await f.run(query))["outcome"] == "insufficient_evidence"
+    assert [event["name"] for event in f.active.events] == ["search_policies"]
+
+
+async def test_reviewed_revalidates_scope_version_original_and_database(
+    reviewed, fixture, monkeypatch
+):
+    f = fixture
+    query = task("预展说明", False)
+    f.search = lambda _: []
+    for patch in (
+        {"excerpt": "伪造原文"},
+        {"id": "other"},
+        {"title": "别的规则"},
+        {"version": "别的版本"},
+        {"documentId": "another"},
+        {"url": "https://example.org"},
+    ):
+        reviewed.save(reviewed.entry | {"source": reviewed.entry["source"] | patch})
+        assert (await f.run(query))["outcome"] == "insufficient_evidence"
+        assert [e["name"] for e in f.active.events] == ["reviewed_faq", "search_policies"]
+    reviewed.save(reviewed.entry)
+    for scope in (
+        SCOPE,
+        {"kind": "general", "channel": "online"},
+        {"kind": "general", "role": "buyer"},
+    ):
+        f.rows[0]["ref"]["scope"] = scope
+        assert (await f.run(query))["outcome"] == "insufficient_evidence"
+    reviewed.save(reviewed.entry | {"questions": ["竞买人预展说明"]})
+    assert (await f.run(task("竞买人预展说明", False)))["outcome"] == "answered"
+    reviewed.save(reviewed.entry)
+    f.rows[0]["ref"]["scope"] = {"kind": "general"}
+    published = await policy._manifest(f.pool)
+    monkeypatch.setattr(policy, "_manifest", AsyncMock(side_effect=[published, {}]))
+    with pytest.raises(Fault, match="KNOWLEDGE_SOURCES"):
+        await f.run(query)
+    monkeypatch.setattr(
+        policy, "_manifest", AsyncMock(side_effect=RuntimeError("database offline"))
+    )
+    with pytest.raises(RuntimeError, match="database offline"):
+        await f.run(query)

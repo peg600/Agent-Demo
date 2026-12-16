@@ -64,27 +64,60 @@ class Visitor:
             rid = json.load(response)["runId"]
         first = None
         events = []
-        with self.request(f"runs/{rid}/events?after=0") as stream:
-            for raw in stream:
-                if not raw.startswith(b"data:"):
-                    continue
-                data = json.loads(raw[5:])
-                kind = data["type"]
-                events.append(kind)
-                if first is None and kind in (
-                    "answer.preview",
-                    "run.completed",
-                    "run.waiting_input",
-                ):
-                    first = elapsed()
-                if kind in ("run.completed", "run.failed", "run.cancelled", "run.waiting_input"):
-                    break
+        cursor = 0
+        chosen = False
+        for attempt in range(2):
+            with self.request(f"runs/{rid}/events?after={cursor}") as stream:
+                for raw in stream:
+                    if not raw.startswith(b"data:"):
+                        continue
+                    data = json.loads(raw[5:])
+                    kind = data["type"]
+                    cursor = data["seq"]
+                    events.append(kind)
+                    if first is None and (
+                        kind.startswith("answer.preview")
+                        or kind in ("run.completed", "run.waiting_input")
+                    ):
+                        first = elapsed()
+                    if kind in (
+                        "run.completed",
+                        "run.failed",
+                        "run.cancelled",
+                        "run.waiting_input",
+                    ):
+                        break
+            if case != "ambiguous-hall" or chosen or attempt:
+                break
+            path = self.chat + "/clarifications"
+            options = [o for o in self.call(path)["data"] if o["runId"] == rid]
+            choice = next(
+                ((o, c) for o in options for c in o["choices"] if "古代" in c["label"]), None
+            )
+            if not choice:
+                break
+            item, candidate = choice
+            self.call(
+                path,
+                {
+                    "runId": rid,
+                    "taskId": item["taskId"],
+                    "version": item["version"],
+                    "choiceId": candidate["id"],
+                },
+            )
+            chosen = True
         end = elapsed()
         state = self.call(f"runs/{rid}")["data"]
         messages = self.call(self.chat + "/messages")["data"]
         selected = [m for m in messages if m["role"] == "assistant" and m.get("runId") == rid]
         reply = "\n".join(m["content"] for m in selected)
         sources = [s for m in selected for s in m.get("sources", [])]
+        if case == "rule" and not any(
+            s.get("version") and s.get("documentId") and re.search(pattern, s["excerpt"])
+            for s in sources
+        ):
+            raise ValueError("Missing rule evidence")
         if case == "online" and not any(
             (s["url"] or "").endswith("#page=9") and "5000元起" in s["excerpt"] and s["version"]
             for s in sources
@@ -92,7 +125,16 @@ class Visitor:
             raise ValueError("Missing source, version or evidence")
         if case in ("counter", "other", "scope") and ("5000" in reply or sources):
             raise ValueError("Unsupported scope")
+        match = bool(re.search(pattern, reply))
+        if case == "ambiguous-hall":
+            match = chosen and match
+        if case == "painting-and-pickup":
+            match = match and "提货授权书" in reply and "代理人证件" in reply and bool(sources)
+        if case == "unpublished-deposit":
+            match = match and not re.search(r"\d+\s*元", reply) and not sources
         outcome = {
+            "chosen": chosen,
+            "previews": sum(t.startswith("answer.preview") for t in events),
             "case": case,
             "run": rid,
             "status": state["status"],
@@ -101,7 +143,7 @@ class Visitor:
             "endMs": end,
             "events": len(events),
             "sources": len(sources),
-            "match": bool(re.search(pattern, reply)),
+            "match": match,
         }
         if detail:
             outcome.update(

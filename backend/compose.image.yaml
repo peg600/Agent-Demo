@@ -1,0 +1,12 @@
+# Image-based acceptance deployment. Source and dependencies come from the image.
+x-image: &image
+  image: gard-python:039
+  volumes: !override
+    - ../knowledge:/project/knowledge:ro
+    - ../tests/fixtures:/project/tests/fixtures:ro
+    - ../.local/migration.env:/project/.local/migration.env:ro
+services:
+  api:
+    <<: *image
+  worker:
+    <<: *image

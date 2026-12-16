@@ -6,6 +6,7 @@ from typing import Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field, ValidationError
 
+from gard.db.connections import check
 from gard.digests import digest
 from gard.runtime import Fault, Runtime
 from gard.schemas import WireModel
@@ -251,17 +252,156 @@ async def assess(runtime, blocks, candidate, questions, human_count, search):
         "human": _metrics(rows[:human_count]),
         "generated": _metrics(rows[human_count:]),
         "setHash": digest(["feedback-v1", [q.wire() for q in questions]]),
-        "target": digest([candidate.get("digest"), candidate["locations"]]),
+        "target": _target_hash(candidate),
     }
     return rows, report
 
 
-async def feedback(runtime: Runtime, blocks, candidate, gold, *, search, replace):
+def _target_hash(candidate):
+    # Restore the adapter's wire order after a PostgreSQL JSONB round trip.
+    locations = [
+        {key: loc[key] for key in ("chunkId", "location", "hash", "chapter") if key in loc}
+        for loc in candidate["locations"]
+    ]
+    return digest([candidate["digest"], locations])
+
+
+def _revised(blocks, candidate, intent):
+    """An intent authorizes exactly one host-verified adjacent merge, never arbitrary text."""
+    pair = intent["pair"]
+    check(type(pair) is int and 0 <= pair < len(blocks) - 1, "Invalid repair pair")
+    left, right = blocks[pair : pair + 2]
+    removed = [s["chunkId"] for s in candidate["locations"][pair : pair + 2]]
+    check(can_merge(left, right) and intent["removed"] == removed, "Changed repair scope")
+    merged = {
+        "location": left["location"] + "+" + right["location"],
+        "text": left["text"] + "\n" + right["text"],
+    }
+    if left.get("chapter"):
+        merged["chapter"] = left["chapter"]
+    revised = blocks[:pair] + [merged] + blocks[pair + 2 :]
+    check(
+        intent["before"] == digest(blocks)
+        and intent["after"] == digest(revised)
+        and not segments.quality(revised),
+        "Changed repair digest",
+    )
+    return revised
+
+
+def _restore_feedback(saved, blocks, target, gold):
+    """Check both the original receipt and the frozen cohorts before any external replay."""
+    phase = saved["phase"]
+    check(
+        phase in {"questions", "assessed", "replacing", "replaced", "complete"}
+        and target == saved["target"]
+        and _mapped(blocks, target),
+        "Changed quality target",
+    )
+    questions = [Question.model_validate(q) for q in saved["questions"]]
+    expected = [Question.model_validate(q) for q in gold]
+    question_hash = digest(["feedback-v1", [q.wire() for q in questions]])
+    check(
+        expected
+        and questions[: len(expected)] == expected
+        and len(questions) > len(expected)
+        and question_hash == saved["setHash"]
+        and all(valid_evidence(blocks, q) for q in questions),
+        "Changed quality questions",
+    )
+    intent, updated = saved["intent"], saved["updated"]
+    check(
+        bool(intent)
+        == (phase in {"replacing", "replaced"} or (phase == "complete" and bool(updated)))
+        and bool(updated) == (phase == "replaced" or (phase == "complete" and bool(intent))),
+        "Incomplete repair snapshot",
+    )
+    revised = _revised(blocks, target, intent) if intent else blocks
+    if intent:
+        check(all(valid_evidence(revised, q) for q in questions), "Changed repair evidence")
+    if updated:
+        check(
+            _mapped(revised, updated)
+            and all(updated[k] == target[k] for k in ("datasetId", "documentId")),
+            "Different replacement receipt",
+        )
+    reports, rows = saved["reports"], saved["rows"]
+    expected_reports = 0 if phase == "questions" else 2 if updated and phase == "complete" else 1
+    check(
+        len(reports) == expected_reports and len(rows) == (len(questions) if reports else 0),
+        "Incomplete quality assessment",
+    )
+    for index, report in enumerate(reports):
+        check(
+            report["setHash"] == question_hash
+            and report["target"] == _target_hash(updated if index else target)
+            and len(report["items"]) == len(questions),
+            "Different assessment target",
+        )
+    if reports:
+        check(
+            reports[-1]["human"] == _metrics(rows[: len(expected)])
+            and reports[-1]["generated"] == _metrics(rows[len(expected) :])
+            and all(
+                item["passed"] == row["passed"]
+                and item["queryHash"] == digest(q.query)
+                and item["answerHash"] == digest(q.answer)
+                for item, row, q in zip(reports[-1]["items"], rows, questions, strict=True)
+            ),
+            "Changed assessment",
+        )
+    done = bool(rows) and all(row["passed"] for row in rows)
+    check((done or bool(saved["review"])) == (phase == "complete"), "Invalid quality outcome")
+    return {
+        "questions": questions,
+        "rows": rows,
+        "reports": reports,
+        "done": done,
+        "review": saved["review"],
+        "blocks": revised if updated else blocks,
+        "candidate": updated or target,
+    }
+
+
+async def feedback(
+    runtime: Runtime, blocks, candidate, gold, *, search, replace, checkpoint=None, saved=None
+):
     """Use a scoped search port and replace only the two host-selected chunk IDs."""
     private_runtime(runtime)
-    decisions = []
-    reports = []
+    decisions = saved["decisions"][:] if saved else []
+    reports = saved["reports"][:] if saved else []
     original = {"blocks": blocks, "candidate": candidate}
+    state = {**original, "questions": [], "reports": [], "rows": [], "review": None, "done": False}
+    intent = updated = None
+    start = "generate"
+    if saved:
+        state = _restore_feedback(saved, blocks, candidate, gold)
+        intent, updated = saved["intent"], saved["updated"]
+        start = {
+            "questions": "evaluate",
+            "assessed": "repair",
+            "replacing": "apply",
+            "replaced": "apply",
+            "complete": END,
+        }[saved["phase"]]
+
+    async def save(phase, state):
+        if checkpoint:
+            questions = [q.wire() for q in state["questions"]]
+            await checkpoint(
+                {
+                    "phase": phase,
+                    "target": candidate,
+                    "intent": intent,
+                    "updated": updated,
+                    "questions": questions,
+                    "setHash": digest(["feedback-v1", questions]),
+                    "rows": state["rows"],
+                    "reports": reports[:],
+                    "review": state["review"],
+                    "decisions": decisions[:],
+                }
+            )
 
     async def generate(state):
         if not gold or len(gold) > 20:
@@ -269,7 +409,10 @@ async def feedback(runtime: Runtime, blocks, candidate, gold, *, search, replace
         if not _mapped(state["blocks"], state["candidate"]):
             return {"review": "unverified_candidate"}
         questions = await _questions(runtime, state["blocks"], gold)
-        return {"questions": questions} if questions else {"review": "unsupported_evidence"}
+        if not questions:
+            return {"review": "unsupported_evidence"}
+        await save("questions", state | {"questions": questions})
+        return {"questions": questions}
 
     async def evaluate(state):
         rows, report = await assess(
@@ -286,9 +429,12 @@ async def feedback(runtime: Runtime, blocks, candidate, gold, *, search, replace
             review = "retrieval_regression"
         elif not done and state["rows"]:
             review = "no_improvement"
-        return {"reports": reports[:], "rows": rows, "done": done, "review": review}
+        result = {"reports": reports[:], "rows": rows, "done": done, "review": review}
+        await save("complete" if done or review else "assessed", state | result)
+        return result
 
     async def repair(state):
+        nonlocal intent
         index = next(i for i, row in enumerate(state["rows"]) if not row["passed"])
         failure = state["rows"][index]
         if not failure["missing"]:
@@ -317,41 +463,54 @@ async def feedback(runtime: Runtime, blocks, candidate, gold, *, search, replace
             valid_evidence(revised, q) for q in state["questions"]
         ):
             return {"review": "unsupported_evidence"}
-        prior = state["candidate"]
-        removed = [loc["chunkId"] for loc in prior["locations"][pair : pair + 2]]
+        removed = [loc["chunkId"] for loc in candidate["locations"][pair : pair + 2]]
+        intent = {
+            "pair": pair,
+            "removed": removed,
+            "before": digest(blocks),
+            "after": digest(revised),
+        }
+        # This commit must be durable BEFORE the first external chunk deletion.
+        await save("replacing", state)
+        return {}
+
+    async def apply(state):
+        nonlocal updated
+        revised = _revised(blocks, candidate, intent)
 
         async def update(_event):
-            return await replace(prior, removed, revised)
+            return await replace(candidate, intent["removed"], revised)
 
-        updated = await runtime.attempt("tool", "replace_candidate_pair", update)
-        if not _mapped(revised, updated) or any(
-            updated.get(key) != prior.get(key) for key in ("documentId", "datasetId")
+        receipt = await runtime.attempt("tool", "replace_candidate_pair", update)
+        if (
+            not _mapped(revised, receipt)
+            or any(receipt.get(k) != candidate.get(k) for k in ("documentId", "datasetId"))
+            or (updated and receipt != updated)
         ):
             raise Fault("UNVERIFIED_RETRIEVAL")
+        updated = receipt
+        await save("replaced", state)
         return {"blocks": revised, "candidate": updated}
 
     graph = StateGraph(FeedbackState)
     graph.add_node("generate", generate)
     graph.add_node("evaluate", evaluate)
     graph.add_node("repair", repair)
-    graph.add_edge(START, "generate")
+    graph.add_node("apply", apply)
+    graph.add_edge(START, start)
     graph.add_conditional_edges("generate", lambda s: END if s["review"] else "evaluate")
     graph.add_conditional_edges("evaluate", lambda s: END if s["review"] or s["done"] else "repair")
-    graph.add_conditional_edges("repair", lambda s: END if s["review"] else "evaluate")
+    graph.add_conditional_edges("repair", lambda s: END if s["review"] else "apply")
+    graph.add_edge("apply", "evaluate")
     try:
-        state = await invoke_private(
-            graph,
-            {**original, "questions": [], "reports": [], "rows": [], "review": None, "done": False},
-        )
+        if start != END:
+            state = await invoke_private(graph, state)
     except Fault as error:
-        state = {
-            **original,
-            "review": "unverified_candidate"
-            if error.code == "UNVERIFIED_RETRIEVAL"
-            else review_code(error),
-        }
+        state["review"] = (
+            "unverified_candidate" if error.code == "UNVERIFIED_RETRIEVAL" else review_code(error)
+        )
     except ValidationError:
-        state = {**original, "review": "unsupported_evidence"}
+        state["review"] = "unsupported_evidence"
     return {
         "blocks": state["blocks"],
         "candidate": state["candidate"],

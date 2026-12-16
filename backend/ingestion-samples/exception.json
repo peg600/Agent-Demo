@@ -1,0 +1,25 @@
+[
+  {
+    "file": "exception.txt",
+    "key": "demo-exception-039",
+    "title": "隔离验证专用保证金规则",
+    "url": null,
+    "scope": {
+      "kind": "general"
+    },
+    "template": "rules",
+    "effectiveAt": "2026-01-01T00:00:00Z",
+    "expiresAt": "2030-01-01T00:00:00Z",
+    "gold": [
+      {
+        "kind": "exception",
+        "query": "想参加书画场，谁不必预缴八千元？",
+        "answer": "受邀会员",
+        "evidence": [
+          "书画专场竞买人须提前缴纳保证金八千元。",
+          "但受邀会员除外。"
+        ]
+      }
+    ]
+  }
+]

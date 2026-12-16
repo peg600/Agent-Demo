@@ -10,10 +10,11 @@ from time import monotonic
 
 from gard.adapters.deepseek import DeepSeek
 from gard.db.connections import check
-from gard.digests import action_hash, digest, lot_fingerprint
+from gard.digests import STRATEGY, action_hash, digest, lot_fingerprint
 from gard.runtime import Fault, Owner, Runtime
+from gard.schemas import LotExtraction, LotRow
 
-from . import files, indexes
+from . import features, files, indexes
 from .agent import prepare_document
 from .features import extract_lot
 from .feedback import feedback
@@ -24,9 +25,21 @@ INBOX = Path("/input")
 def document_version(source, data):
     return action_hash(
         [
-            "document-feedback-v3",
+            "document-feedback-v4",
             files.source_digest(source, data, os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash")),
         ]
+    )
+
+
+def extraction_model(row):
+    if any(p["kind"] == "description" for p in row["passages"]):
+        return os.getenv("DEEPSEEK_CHAT_MODEL", "").strip() or "deepseek-flash"
+    return None
+
+
+def lot_version(row):
+    return action_hash(
+        ["lot-v2", row, features.VERSION, extraction_model(row), STRATEGY, indexes.MODEL]
     )
 
 
@@ -50,7 +63,11 @@ async def enqueue(store, kind, filename, *, supersedes=None):
             ).fetchone()
             check(not protected, "Protected original catalogue")
         items = [
-            {"sourceKey": key, "input": {"kind": "lot", "row": row}}
+            {
+                "sourceKey": key,
+                "contentHash": lot_version(row),
+                "input": {"kind": "lot", "row": row},
+            }
             for key, row in zip(keys, rows, strict=True)
         ]
         identity = digest([filename, issues, keys])
@@ -122,17 +139,31 @@ async def review(store, c, result):
 
 
 async def lot(store, c, runtime):
-    row = c["input"]["row"]
+    row = LotRow.model_validate(c["input"]["row"]).wire()
     check(
-        action_hash(c["input"]) == c["contentHash"] and c["sourceKey"] == "lot:" + row["lotId"],
+        lot_version(row) == c["contentHash"] and c["sourceKey"] == "lot:" + row["lotId"],
         "Source changed",
     )
-    model = os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash")
+    model = extraction_model(row)
+
+    def validate(result):
+        if result["review"] is not None:
+            check(result["extraction"] is None, "Invalid review artifact")
+            return
+        extracted = LotExtraction.model_validate(result["extraction"])
+        check(
+            extracted.strategy == features.VERSION and extracted.model == model,
+            "Extraction version mismatch",
+        )
+        # Re-check every quote against the current row, including UTF-16 offsets.
+        lot_fingerprint({**row, "extraction": extracted.wire()}, indexes.MODEL)
+
     result = await store.stage(
         c,
         "lot_extract",
-        [row, model],
+        [row, features.VERSION, model],
         lambda: extract_lot(runtime, row, trusted=True, model_name=model),
+        validate=validate,
     )
     if result["review"]:
         return await review(store, c, result)
@@ -198,22 +229,42 @@ async def document(store, c, runtime, documents):
     result = await store.stage(c, "segment", c["contentHash"], prepare)
     if result.get("review"):
         return await review(store, c, result)
-    blocks = result["blocks"]
+    # JSONB does not preserve key order. Restore the same wire order before
+    # calculating the RAGFlow file name and checking the pre-repair digest.
+    blocks = [
+        {k: b[k] for k in ("location", "text", "chapter") if k in b} for b in result["blocks"]
+    ]
 
     async def remember(ds):
         return await store.remember(c, ds)
 
-    target = await runtime.attempt(
-        "tool",
-        "index_document",
-        lambda _: documents.index(c["itemId"], blocks, remember, c.get("datasetId")),
-    )
+    saved = await store.quality(c)
+    if saved is None:
+        target = await runtime.attempt(
+            "tool",
+            "index_document",
+            lambda _: documents.index(c["itemId"], blocks, remember, c.get("datasetId")),
+        )
+    else:
+        # A durable replacement intent owns the target now. Writing the old
+        # blocks again would recreate removed chunks in the private dataset.
+        target = saved["target"]
+
+    async def checkpoint(snapshot):
+        await store.quality(c, snapshot)
 
     async def replace(current, old_ids, updated):
         return await documents.replace(c["itemId"], current, old_ids, updated)
 
     checked = await feedback(
-        runtime, blocks, target, source.get("gold", []), search=documents.search, replace=replace
+        runtime,
+        blocks,
+        target,
+        source.get("gold", []),
+        search=documents.search,
+        replace=replace,
+        saved=saved,
+        checkpoint=checkpoint,
     )
     checked["decisions"] = result["decisions"] + checked["decisions"]
     if checked["review"]:
@@ -233,9 +284,9 @@ async def document(store, c, runtime, documents):
             "itemId": c["itemId"],
             "locations": receipt["locations"],
             "strategy": result["strategy"],
-            "evidence": files.scope_evidence(blocks),
+            "evidence": files.scope_evidence(checked["blocks"]),
             "embedding": indexes.MODEL["model"],
-            "checks": digest(checked["reports"]),
+            "checks": digest(checked["reports"], canonical=True),
         },
     }
     await runtime.attempt("tool", "verify_document", lambda _: documents.verify(candidate))
@@ -261,9 +312,24 @@ async def process(store, c, documents):
     return await document(store, c, runtime, documents)
 
 
+def paused():
+    flag = INBOX / (".pause-" + os.environ["GARD_DATABASE"])
+    try:
+        check(not flag.is_symlink(), "Invalid pause marker")
+        with flag.open("rb") as marker:
+            return marker.read(16).strip() == b"paused"
+    except FileNotFoundError:
+        return False
+
+
 async def work(store, documents, job_id=None, *, daemon=False):
     count = 0
     while True:
+        if paused():
+            if not daemon:
+                return count
+            await asyncio.sleep(1)
+            continue
         claim = await store.claim(job_id)
         if not claim:
             if not daemon:
@@ -273,7 +339,8 @@ async def work(store, documents, job_id=None, *, daemon=False):
         task = asyncio.create_task(process(store, claim, documents))
         try:
             while not task.done():
-                if await asyncio.wait({task}, timeout=10):
+                done, _ = await asyncio.wait({task}, timeout=min(10, store.lease_seconds / 3))
+                if done:
                     break
                 if not await store.renew(claim):
                     task.cancel()

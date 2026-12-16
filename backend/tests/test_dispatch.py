@@ -4,15 +4,19 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
+
+from gard.agents import faq, policy
 from gard.agents.synthesis import build_synthesis, render_synthesis, session_request
 from gard.db.online import open_pool
+from gard.digests import chunk_hash
 from gard.repositories import choices
 from gard.repositories.dispatch import Dispatch, cancel, legacy_window, permit_v2, retry
-from gard.runtime import Fault
-from psycopg.types.json import Jsonb
+from gard.runtime import Fault, Owner, Runtime
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("GARD_DATABASE") != "gard_python_dispatch",
@@ -688,11 +692,16 @@ async def releases(queue):
             (source_key, release_id),
         )
         refs.append((source_key, release_id))
+        metadata = (
+            {"locations": [{"chunkId": ref["id"], "hash": chunk_hash(ref["excerpt"])}]}
+            if kind == "document"
+            else {}
+        )
         await db.execute(
             """INSERT INTO app.release_versions(id,source_key,kind,ref,metadata,revision,status,
             effective_at,expires_at,approved_at,published_at)
-            VALUES(%s,%s,%s,%s,'{}'::jsonb,1,'published',now()-interval '1 day',now()+interval '1 day',now(),now())""",
-            (release_id, source_key, kind, Jsonb(ref)),
+            VALUES(%s,%s,%s,%s,%s,1,'published',now()-interval '1 day',now()+interval '1 day',now(),now())""",
+            (release_id, source_key, kind, Jsonb(ref), Jsonb(metadata)),
         )
         return release_id
 
@@ -939,3 +948,140 @@ async def test_first_lots_and_dependent_terms_then_independent_rule(queue, relea
     )
     assert final["sources"] == [source] and final["content"] == previews[-1]["message"]
     assert "模拟答复B" not in previews[1]["message"] and "模拟答复C" in previews[1]["message"]
+
+
+def reference(key):
+    return {
+        "id": key,
+        "documentId": uuid4().hex,
+        "title": "模拟说明",
+        "version": "1",
+        "url": None,
+        "excerpt": f"编号 2608 的演示材料 {key}。",
+    }
+
+
+@pytest.mark.parametrize("retry_first", [True, False])
+async def test_global_citations_rebuilt_on_preview_and_targeted_retry(queue, releases, retry_first):
+    dispatch, db, run = queue
+    first, second = reference("ref-a"), reference("ref-b")
+    for source in (first, second):
+        await releases("document", source | {"approved": True})
+    tasks = plans("AB")
+    tasks[1]["question"] = "图录 2608 的 [1] 条"
+    assert await dispatch.dispatch(await dispatch.claim_run(), tasks)
+    a, b = await dispatch.claim_task(), await dispatch.claim_task()
+    details = answer("A") | {
+        "outcome": "answered",
+        "answer": "第一问 1 万元 [1]",
+        "sources": [first],
+    }
+    if retry_first:
+        assert await dispatch.fail(a, "MODEL_UNAVAILABLE")
+    else:
+        assert await dispatch.complete(a, details)
+    second_reply = answer("B") | {
+        "outcome": "answered",
+        "sources": [second, first],
+        "answer": "2026-12-01 图录 2608 的第[1]条，佣金 15% [1]\n共同依据 [2]\n多条 [1、2]\n图录 [99]",
+    }
+    assert await dispatch.complete(b, second_reply)
+    if retry_first:
+        previous = await one(
+            db, "SELECT * FROM app.messages WHERE run_id=%s AND role='assistant'", run
+        )
+        assert previous["sources"] == [second, first] and "15% [1]" in previous["content"]
+        async with db.transaction():
+            assert await retry(db, run, "A")
+        assert await dispatch.complete(await dispatch.claim_task(), details)
+    row = await one(db, "SELECT * FROM app.messages WHERE run_id=%s AND role='assistant'", run)
+    if retry_first:
+        assert row["id"] == previous["id"]
+    assert row["sources"] == [first, second]
+    assert "第一问 1 万元 [1]" in row["content"]
+    assert "图录 2608 的 [1] 条" in row["content"]
+    assert (
+        "2026-12-01 图录 2608 的第[1]条，佣金 15% [2]\n共同依据 [1]\n多条 [2、1]\n图录 [99]"
+        in row["content"]
+    )
+    preview = await one(
+        db,
+        "SELECT message FROM app.run_events WHERE run_id=%s AND type='answer.preview' ORDER BY seq DESC LIMIT 1",
+        run,
+    )
+    assert preview["message"] == row["content"]
+    assert (await branch(db, run, "B"))["result"]["answer"] == second_reply["answer"]
+
+
+@pytest.mark.parametrize("change", ["withdraw", "scope", "hash"])
+async def test_faq_exact_release_required_until_commit(
+    queue, releases, tmp_path, monkeypatch, change
+):
+    dispatch, db, run = queue
+    source = reference("guide-1")
+    version = await releases("document", source | {"approved": True})
+    await db.execute(
+        """UPDATE app.release_versions
+        SET ref=(ref-'id'-'excerpt') || jsonb_build_object('datasetId','ds',
+            'effectiveAt',effective_at,'expiresAt',expires_at,'scope',jsonb_build_object('kind','general'))
+        WHERE id=%s""",
+        (version,),
+    )
+    root = tmp_path / "knowledge"
+    root.mkdir()
+    path = root / "reviewed.json"
+    question = "请问怎么查看图录？"
+    entry = {
+        "questions": [question],
+        "answer": "本地审核的导航答复。",
+        "approved": True,
+        "effectiveAt": "2020-01-01T00:00:00Z",
+        "expiresAt": "2099-01-01T00:00:00Z",
+        "source": source,
+    }
+    path.write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    monkeypatch.setattr(faq, "ROOT", root)
+    monkeypatch.setenv("KNOWLEDGE_FAQ_PATH", str(path))
+    assert await dispatch.dispatch(
+        await dispatch.claim_run(), [plans("A")[0] | {"question": question}]
+    )
+    claim = await dispatch.claim_task()
+    tools = policy.tools(dispatch.pool)
+    names = [t.name for t in tools]
+    runtime = Runtime(
+        "policy",
+        Owner(kind="chat", run_id=str(run), task_id="A"),
+        tools=tools,
+        allowed=names,
+        host=names,
+        deadline=monotonic() + 10,
+        reserve=lambda kind: dispatch.reserve(claim, kind),
+    )
+    result = await policy.answer(claim["task"], runtime, claim["dependencies"])
+    assert result["answer"] == entry["answer"] and result["sources"] == [source]
+    stored = await parent(db, run)
+    assert stored["runtime_tool_calls"] == 1 and stored["runtime_model_calls"] == 0
+    if change == "withdraw":
+        await db.execute(
+            "UPDATE app.release_versions SET status='withdrawn' WHERE id=%s", (version,)
+        )
+    elif change == "scope":
+        await db.execute(
+            """UPDATE app.release_versions SET ref=jsonb_set(ref,'{scope}',
+            '{"kind":"general","role":"buyer"}'::jsonb) WHERE id=%s""",
+            (version,),
+        )
+    else:
+        await db.execute(
+            """UPDATE app.release_versions SET metadata=jsonb_set(metadata,
+            '{locations,0,hash}',to_jsonb(repeat('a',64))) WHERE id=%s""",
+            (version,),
+        )
+    assert await dispatch.complete(claim, result)
+    delivered = await one(
+        db, "SELECT content,sources FROM app.messages WHERE run_id=%s AND role='assistant'", run
+    )
+    assert not delivered["sources"] and "已更新" in delivered["content"]
+    assert not await one(
+        db, "SELECT 1 FROM app.run_events WHERE run_id=%s AND message=%s", run, entry["answer"]
+    )

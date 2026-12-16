@@ -161,6 +161,26 @@ async def _search(index, body):
     return hits
 
 
+async def check_aliases(pool, published):
+    versions = active(await published(pool, "lot"))
+    if not versions:
+        raise Fault("EMPTY_CATALOGUE")
+    probes = {}
+    for key, version in versions.items():
+        probes.setdefault(_index(version), key)
+    for index, key in probes.items():
+        hits = await _search(
+            index,
+            {
+                "size": 1,
+                "query": {"ids": {"values": [key]}},
+                "track_total_hits": True,
+                "_source": False,
+            },
+        )
+        require(len(hits) == 1 and hits[0]["_id"] == key and hits[0]["_index"] == index)
+
+
 def allowed(item, query, sessions=None):
     return (
         all(k not in query or item.get(k) == query[k] for k in FIELDS)

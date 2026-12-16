@@ -1,7 +1,6 @@
 """Queue-driven worker. PostgreSQL owns leases, execution slots and publication."""
 
 import asyncio
-import json
 import os
 import signal
 import traceback
@@ -9,14 +8,11 @@ from datetime import UTC, datetime
 from time import monotonic
 
 from gard.adapters.deepseek import DeepSeek
-from gard.agents import catalogue, forms, policy, supervisor, synthesis
+from gard.agents import catalogue, forms, lot_search, policy, supervisor, synthesis
 from gard.db.online import open_pool
+from gard.observe import trace
 from gard.repositories.dispatch import Dispatch
 from gard.runtime import Fault, Owner, Runtime
-
-
-def trace(event):
-    print(json.dumps(event, ensure_ascii=False), flush=True)
 
 
 def scoped_runtime(queue, claim, role, tools=()):
@@ -48,6 +44,15 @@ async def process(pool, queue, claim):
     task = claim.get("task")
     if not task:
         plans = await supervisor.plan(claim, scoped_runtime(queue, claim, "supervisor"), pool)
+        trace(
+            {
+                "kind": "decision",
+                "agent": "supervisor",
+                "runId": claim["runId"],
+                "name": "plan",
+                "count": len(plans),
+            }
+        )
         return await queue.dispatch(claim, plans)
     deps = claim["dependencies"]
     try:
@@ -82,6 +87,20 @@ async def process(pool, queue, claim):
                 raise Fault("UNSUPPORTED_TASK")
     except synthesis.NeedsDependency as need:
         return await queue.request_dependency(claim, need.request)
+    trace(
+        {
+            "kind": "decision",
+            "agent": task["type"],
+            "name": "submit_result",
+            "outcome": result.get("outcome", "answered"),
+            "owner": {
+                "run_id": claim["runId"],
+                "task_id": task["taskId"],
+                "attempt": claim["attempt"],
+                "parents": task["dependsOn"],
+            },
+        }
+    )
     return await queue.complete(claim, result)
 
 
@@ -89,7 +108,8 @@ async def execute(pool, queue, claim):
     work = asyncio.create_task(process(pool, queue, claim))
     try:
         while not work.done():
-            if await asyncio.wait({work}, timeout=4):
+            done, _ = await asyncio.wait({work}, timeout=4)
+            if done:
                 break
             if not await queue.heartbeat(claim):
                 work.cancel()
@@ -124,6 +144,7 @@ async def serve():
     if not os.environ.get("DEEPSEEK_API_KEY"):
         raise Fault("MODEL_NOT_CONFIGURED")
     async with open_pool() as pool, pool.connection() as readiness:
+        await lot_search.check_aliases(pool, catalogue.published)
         await readiness.execute("SELECT pg_advisory_lock_shared(193805,1)")
         queue = Dispatch(pool, lease_seconds=20)
         last = 0

@@ -2,16 +2,18 @@
 
 import asyncio
 import os
+import sys
 from hashlib import sha256
 from time import monotonic
 from uuid import uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
+
 from gard.db.online import open_pool
 from gard.ingestion.release import Releases, one
 from gard.ingestion.store import Store
 from gard.runtime import Fault, Owner, Runtime
-from psycopg.types.json import Jsonb
 
 pytestmark = pytest.mark.skipif(
     os.getenv("GARD_DATABASE") != "gard_python_ingestion",
@@ -74,6 +76,64 @@ async def expire(db, c):
     await db.execute(
         "UPDATE app.ingestion_items SET lease_until=clock_timestamp() WHERE id=%s", (c["itemId"],)
     )
+
+
+async def test_process_heartbeat_then_crash_and_takeover(batch):
+    store, _, _, key, _ = batch
+    job = await store.enqueue([sample(key)])
+    # Real process, queue, lease, and step cache. Hold just the external work.
+    program = """
+import asyncio,sys
+from gard.db.online import open_pool
+from gard.ingestion import worker
+from gard.ingestion.store import Store
+
+class Observed(Store):
+    async def renew(self,claim):
+        ok=await super().renew(claim)
+        assert ok
+        print("renewed",flush=True)
+        return ok
+
+async def blocked(store,claim,documents):
+    await store.stage(claim,"segment",{"v":1},lambda:asyncio.sleep(0,result=[{"text":"done"}]))
+    await asyncio.Event().wait()
+
+async def main():
+    print("loaded",flush=True)
+    worker.process=blocked
+    async with open_pool() as pool:
+        await worker.work(Observed(pool,strategy=sys.argv[1],lease_seconds=3),None,sys.argv[2])
+asyncio.run(main())
+"""
+    p = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-B",
+        "-c",
+        program,
+        store.strategy,
+        str(job),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        # A cold import of LangGraph from a Windows Docker bind mount can be slow.
+        assert await asyncio.wait_for(p.stdout.readline(), 90) == b"loaded\n"
+        for _ in range(4):
+            assert await asyncio.wait_for(p.stdout.readline(), 8) == b"renewed\n"
+        assert await store.claim(job) is None
+    finally:
+        if p.returncode is None:
+            p.kill()
+        await p.wait()
+    for _ in range(40):
+        await asyncio.sleep(0.15)
+        takeover = await store.claim(job)
+        if takeover:
+            break
+    assert takeover and takeover["attempt"] == 2
+    assert await store.stage(
+        takeover, "segment", {"v": 1}, lambda: pytest.fail("duplicate step")
+    ) == [{"text": "done"}]
 
 
 async def test_enqueue_claim_recovery_and_partial_retry(batch):

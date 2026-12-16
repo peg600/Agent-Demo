@@ -3,6 +3,9 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
+from pydantic import TypeAdapter, ValidationError
+from pydantic.alias_generators import to_camel
+
 from gard.schemas import (
     AuctionEvent,
     AuctionEventsQuery,
@@ -11,8 +14,6 @@ from gard.schemas import (
     AuctionSession,
     AuctionSessionsQuery,
 )
-from pydantic import TypeAdapter, ValidationError
-from pydantic.alias_generators import to_camel
 
 from .common import Problem, iso, many, one, query, response, transaction
 

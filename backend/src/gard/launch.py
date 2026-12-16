@@ -10,6 +10,8 @@ def main(role):
     for path in Path("/run/secrets").iterdir():
         if path.name in {
             "DEEPSEEK_API_KEY",
+            "GARD_TRACE_PUBLIC",
+            "GARD_TRACE_SECRET",
             "PYTHON_ES_API_KEY",
             "LOT_ES_USER",
             "LOT_ES_PASSWORD",
@@ -21,6 +23,11 @@ def main(role):
         from gard.chat_worker import serve
 
         asyncio.run(serve())
+    elif role == "evaluate":
+        import runpy
+
+        sys.argv = ["gard.evaluate", *sys.argv[2:]]
+        runpy.run_module("gard.evaluate", run_name="__main__")
     elif role == "api":
         import uvicorn
 

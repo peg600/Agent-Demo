@@ -5,13 +5,13 @@ from time import monotonic
 from unittest.mock import AsyncMock
 
 import pytest
+
+from gard.agents import catalogue
+from gard.agents import lot_search as lots
 from gard.db.online import open_pool
 from gard.digests import document_id, lot_fingerprint
 from gard.runtime import Fault, Owner, Runtime
 from gard.schemas import project_session_scopes
-
-from gard.agents import catalogue
-from gard.agents import lot_search as lots
 
 EVENT = "gd-2026-cn006"
 SESSION = EVENT + "-008-024"

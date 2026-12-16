@@ -16,10 +16,11 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+from pydantic import Field, TypeAdapter, ValidationError, model_validator
+
 from gard.digests import digest
 from gard.schemas import KnowledgeScope, LotRow, WireModel
 from gard.schemas.common import HttpUrl, Instant, OptionalField, text, utf16_length
-from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 MAX_BYTES = 8 * 1024 * 1024
 LOT_BYTES = 16 * 1024 * 1024

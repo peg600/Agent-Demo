@@ -1,6 +1,8 @@
 name: gard-python-app
 x-python: &python
   image: python:3.13.15-slim-bookworm@sha256:2325bb286ec344af3e5898cc224b5844e2707ac6e26b1632516fd3edc84a5e26
+  cpus: 1
+  mem_limit: 768m
   # Compose populates environment-backed secrets before dropping privileges.
   # All project and dependency mounts stay read-only.
   security_opt: ["no-new-privileges:true"]
@@ -9,11 +11,14 @@ x-python: &python
   working_dir: /project/backend
   volumes:
     - ./src:/project/backend/src:ro
+    - ../knowledge:/project/knowledge:ro
+    - ../tests/fixtures:/project/tests/fixtures:ro
     - ./baseline:/project/backend/baseline:ro
     - ../.local/migration.env:/project/.local/migration.env:ro
     - ../.local/linux-packages:/opt/deps:ro
   tmpfs: ["/tmp:size=64m,noexec,nosuid"]
   environment: &env
+    KNOWLEDGE_FAQ_PATH: ${KNOWLEDGE_FAQ_PATH:-}
     GARD_DATABASE: ${GARD_DATABASE:?Use the isolated launcher}
     GARD_MIGRATION_CONTAINER: "1"
     GARD_MODEL_IN_WORKER: "1"
@@ -40,7 +45,7 @@ services:
     <<: *python
     command: ["python","-m","gard.launch","worker"]
     networks: [app,retrieval]
-    secrets: [DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY,PYTHON_ES_API_KEY]
+    secrets: [GARD_TRACE_PUBLIC,GARD_TRACE_SECRET,DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY,PYTHON_ES_API_KEY]
     stop_grace_period: 20s
 networks:
   app:
@@ -50,6 +55,10 @@ networks:
     external: true
     name: gard-local_ragflow
 secrets:
+  GARD_TRACE_PUBLIC:
+    environment: GARD_TRACE_PUBLIC
+  GARD_TRACE_SECRET:
+    environment: GARD_TRACE_SECRET
   GARD_SESSION_SECRET:
     environment: GARD_SESSION_SECRET
   DEEPSEEK_API_KEY:

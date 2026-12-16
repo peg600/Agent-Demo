@@ -12,6 +12,7 @@ import httpx
 from gard.db.connections import check
 from gard.digests import chunk_hash, digest, document_id, lot_fingerprint
 from gard.probes import valid_vector, validate_chunk
+from gard.runtime import Fault
 from gard.schemas.lots import LotDocument
 from gard.targets import lot_targets
 
@@ -218,8 +219,27 @@ class Documents:
             and set(old_ids) <= {b["chunkId"] for b in target["locations"]},
             "Unowned repair",
         )
-        prior = await self.match(target)
+        # Before the DELETE a complete source receipt exists. If the response to
+        # DELETE or POST was lost, only the selected pair may be missing and
+        # newly created chunks must be exact members of this repair intent.
+        prior = await self.read(target)
+        by_id = {loc["chunkId"]: loc["hash"] for loc in target["locations"]}
         keep = {b["text"].strip() for b in blocks}
+        current = {c["id"]: c["content"].strip() for c in prior}
+        fixed = by_id.keys() - set(old_ids)
+        if (
+            len(by_id) != len(target["locations"])
+            or len(keep) != len(blocks)
+            or len(current) != len(prior)
+            or len(set(current.values())) != len(current)
+            or not fixed <= current.keys()
+            or any(
+                chunk_hash(value) != by_id[key] if key in by_id else value not in keep
+                for key, value in current.items()
+            )
+            or any(current[key] not in keep for key in fixed)
+        ):
+            raise Fault("UNVERIFIED_RETRIEVAL")
         removed = [
             c["id"] for c in prior if c["id"] in old_ids and c["content"].strip() not in keep
         ]
@@ -255,7 +275,30 @@ class Documents:
         check(meta.get("owner") == "gard-python", "Protected release")
         if row["kind"] == "lot":
             check(meta.get("index") == INDEX, "Wrong database index")
-            return bool(await get_lot(document_id(ref)))
+            key = document_id(ref)
+            found = await get_lot(key)
+            if not found:
+                return False
+            async with httpx.AsyncClient(trust_env=False, timeout=8) as client:
+                reply = await client.post(
+                    "http://gard-local-es01-1:9200/" + ALIAS + "/_search",
+                    headers={"Authorization": "ApiKey " + os.environ["PYTHON_ES_API_KEY"]},
+                    json={"size": 1, "track_total_hits": True, "query": {"ids": {"values": [key]}}},
+                )
+                reply.raise_for_status()
+                body = reply.json()
+            check(
+                not body["timed_out"]
+                and not body["_shards"]["failed"]
+                and body["hits"]["total"] == {"value": 1, "relation": "eq"},
+                "Unsearchable candidate",
+            )
+            (hit,) = body["hits"]["hits"]
+            return (
+                hit["_id"] == key
+                and hit["_index"] == INDEX
+                and check_lot(hit["_source"], key) == found
+            )
         _, dataset = await self.owned(meta["itemId"])
         check(dataset == ref["datasetId"], "Unknown document")
         target = {**ref, "locations": meta["locations"]}

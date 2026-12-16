@@ -1,0 +1,72 @@
+name: gard-python-baseline
+x-node: &node
+  image: gard-agent:local
+  pull_policy: never
+  mem_limit: 768m
+  cpus: 1
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [isolated, retrieval]
+  volumes: ["./node-entry.mjs:/app/node-entry.mjs:ro"]
+  entrypoint: ["node", "node-entry.mjs"]
+  environment:
+    API_HOST: "0.0.0.0"
+    API_PORT: "3001"
+    WEB_ORIGIN: "http://127.0.0.1:5174"
+    KNOWLEDGE_RELEASES: database
+    KNOWLEDGE_FAQ_PATH: ""
+    LOG_LEVEL: silent
+    WORKER_CONCURRENCY: "1"
+    MAX_TASKS_PER_MESSAGE: "5"
+    MAX_TOOL_CALLS_PER_RUN: "8"
+    TOOL_TIMEOUT_MS: "15000"
+    MODEL_TIMEOUT_MS: "60000"
+    LANGFUSE_ENABLED: "false"
+    RAGFLOW_BASE_URL: "http://ragflow-cpu"
+    RERANK_MODE: "cross_encoder"
+    RERANK_BASE_URL: "http://tei-rerank"
+    LOT_SEARCH_ENABLED: "true"
+    DEEPSEEK_BASE_URL: https://api.deepseek.com
+    DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL}
+services:
+  init:
+    <<: *node
+    networks: [isolated]
+    command: ["init"]
+    secrets: [DATABASE_URL]
+  api:
+    <<: *node
+    command: ["api"]
+    secrets: [DATABASE_URL,SESSION_SECRET,DEEPSEEK_API_KEY]
+    ports: ["127.0.0.1:3003:3001"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 4s
+      timeout: 4s
+      retries: 8
+  worker:
+    <<: *node
+    command: ["worker"]
+    secrets: [DATABASE_URL,LOT_ES_USER,LOT_ES_PASSWORD,DEEPSEEK_API_KEY,RAGFLOW_API_KEY,RAGFLOW_DATASET_IDS]
+networks:
+  isolated:
+    external: true
+    name: gard-python_default
+  retrieval:
+    external: true
+    name: gard-local_ragflow
+secrets:
+  DATABASE_URL:
+    environment: DATABASE_URL
+  SESSION_SECRET:
+    environment: SESSION_SECRET
+  LOT_ES_USER:
+    environment: LOT_ES_USER
+  LOT_ES_PASSWORD:
+    environment: LOT_ES_PASSWORD
+  DEEPSEEK_API_KEY:
+    environment: DEEPSEEK_API_KEY
+  RAGFLOW_API_KEY:
+    environment: RAGFLOW_API_KEY
+  RAGFLOW_DATASET_IDS:
+    environment: RAGFLOW_DATASET_IDS

@@ -4,11 +4,16 @@ Connections use dict_row and autocommit. Public helpers with a db argument assum
 caller owns the transaction. No lock or connection survives a model/tool invocation.
 """
 
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
+from psycopg_pool import AsyncConnectionPool
+
 from gard.agents.synthesis import eligibility_task, render_synthesis
+from gard.digests import chunk_hash
 from gard.privacy import model_history
 from gard.runtime import Fault
 from gard.schemas import (
@@ -21,8 +26,6 @@ from gard.schemas import (
     validate_answer,
     validate_plan,
 )
-from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool
 
 from . import choices
 
@@ -103,7 +106,7 @@ async def _rows(db, run_id):
     )
 
 
-async def current_evidence(db, result):
+async def current_evidence(db, result, question=None):
     """Recheck release heads inside the transaction that publishes a preview or message."""
     data = result.get("data", {})
     lots = list(data.get("lots", []))
@@ -114,7 +117,7 @@ async def current_evidence(db, result):
         return True
     refs = await _all(
         db,
-        """SELECT v.kind,v.ref FROM app.release_heads h
+        """SELECT v.kind,v.ref,v.metadata->'locations' AS locations FROM app.release_heads h
         JOIN app.release_versions v ON h.current_id=v.id AND h.source_key=v.source_key
         WHERE v.status='published' AND v.approved_at IS NOT NULL
         AND v.effective_at<=clock_timestamp() AND v.expires_at>clock_timestamp()
@@ -123,12 +126,38 @@ async def current_evidence(db, result):
         ORDER BY h.source_key FOR SHARE OF h,v""",
         ([s["documentId"] for s in sources], ["lot:" + lot["lotId"] for lot in lots]),
     )
-    docs = [r["ref"] for r in refs if r["kind"] == "document" and r["ref"].get("approved") is True]
     active = {(r["ref"]["lotId"], r["ref"]["recordVersion"]) for r in refs if r["kind"] == "lot"}
-    return all((lot["lotId"], lot["recordVersion"]) in active for lot in lots) and all(
-        any(all(s[k] == d[k] for k in ("documentId", "title", "version", "url")) for d in docs)
-        for s in sources
-    )
+    if not all((lot["lotId"], lot["recordVersion"]) in active for lot in lots):
+        return False
+    # A document can be republished under the same display title and version.
+    # Check the actual cited block, including for a previously generated FAQ.
+    documents = {}
+    for row in refs:
+        ref = row["ref"]
+        if row["kind"] != "document":
+            continue
+        locations = row["locations"]
+        if ref.get("approved") is not True or not locations or ref["documentId"] in documents:
+            return False
+        if question and data.get("kind") == "policy" and not data.get("coverage"):
+            from gard.agents.policy import general_applies
+
+            if not general_applies(ref.get("scope"), question):
+                return False
+        hashes = {loc["chunkId"]: loc["hash"] for loc in locations}
+        if len(hashes) != len(locations):
+            return False
+        documents[ref["documentId"]] = (ref, hashes)
+    for source in sources:
+        doc = documents.get(source["documentId"])
+        if not doc:
+            return False
+        ref, hashes = doc
+        if any(source[key] != ref[key] for key in ("title", "version", "url")):
+            return False
+        if hashes.get(source["id"]) != chunk_hash(source["excerpt"]):
+            return False
+    return True
 
 
 def descendants(rows, initial, accept):
@@ -152,7 +181,7 @@ async def _scrub(db, rows):
         if (
             row["status"] in ("succeeded", "waiting_input")
             and row["result"]
-            and not await current_evidence(db, row["result"])
+            and not await current_evidence(db, row["result"], row["plan"]["question"])
         ):
             stale.append(row["task_id"])
     affected = descendants(rows, stale, lambda t: t["plan"]["type"] != "consultation")
@@ -196,8 +225,28 @@ def _count(rows):
     )
 
 
+# Only complete citation tokens are numbered. Preserve catalogue numbers, dates,
+# headings, bracketed ranges and out-of-range text in the original quotation.
+_CITATION = re.compile(
+    r"\[([1-9][0-9]?(?:[、,][1-9][0-9]?)*)\](?=$|[。！？；，,!?;.]|\s+\[)", re.MULTILINE
+)
+
+
+def _numbered(answer, local):
+    def replace(match):
+        parts = re.split("([、,])", match[1])
+        for index in range(0, len(parts), 2):
+            number = int(parts[index])
+            if number > len(local):
+                return match[0]
+            parts[index] = str(local[number - 1])
+        return "[" + "".join(parts) + "]"
+
+    return _CITATION.sub(replace, answer) if local else answer
+
+
 def _aggregate(rows, total):
-    parts, feedback, sources = [], [], {}
+    parts, feedback, sources, positions = [], [], {}, {}
     for i, row in enumerate(rows, 1):
         reply = row["result"]
         if not reply:
@@ -207,10 +256,22 @@ def _aggregate(rows, total):
             }.get(row["status"], "正在重试这项问题。")
             reply = {"answer": text, "sources": [], "feedback": "feedback"}
         heading = "" if total == 1 else f"{i}. {row['plan']['question']}\n"
-        parts.append((heading + reply["answer"]).encode("utf-16-le"))
-        feedback.append(reply.get("feedback"))
-        for source in reply["sources"]:
-            sources[source["id"]] = source
+        # A retry can introduce evidence at an earlier reserved position. Rebuild
+        # from the stored task-local text each time, never from the last preview.
+        local = []
+        incoming = reply["sources"]
+        if any(s["id"] in sources and sources[s["id"]] != s for s in incoming):
+            body, flag = UPDATED, "feedback"
+        elif len(sources.keys() | {s["id"] for s in incoming}) > 50:
+            body, flag = "来源过多，请缩小问题范围后再核对。", "feedback"
+        else:
+            for source in incoming:
+                key = source["id"]
+                sources[key] = source
+                local.append(positions.setdefault(key, len(positions) + 1))
+            body, flag = _numbered(reply["answer"], local), reply.get("feedback")
+        parts.append((heading + body).encode("utf-16-le"))
+        feedback.append(flag)
     # The wire budget is measured in JavaScript code units, including separators.
     remaining = 20_000 - 2 * (len(parts) - 1)
     order = sorted(range(len(parts)), key=lambda i: len(parts[i]))
@@ -223,7 +284,7 @@ def _aggregate(rows, total):
         else:
             output[i] = encoded.decode("utf-16-le")
         remaining -= len(output[i].encode("utf-16-le")) // 2
-    answer = {"answer": "\n\n".join(output), "sources": list(sources.values())[:50]}
+    answer = {"answer": "\n\n".join(output), "sources": list(sources.values())}
     if feedback and all(feedback):
         answer["feedback"] = "no_evidence" if set(feedback) == {"no_evidence"} else "feedback"
     return answer
@@ -743,7 +804,9 @@ class Dispatch:
                 read = plan["type"] in READ_TASKS
                 permitted = row["attempts"] < 3 and (not read or run["task_tool_calls"] < 8)
                 for key in sorted(ancestors):
-                    if key not in done or not await current_evidence(db, done[key]["result"]):
+                    if key not in done or not await current_evidence(
+                        db, done[key]["result"], done[key]["plan"]["question"]
+                    ):
                         permitted = False
                         break
                 if not permitted:

@@ -11,11 +11,14 @@ const api = createRequire(new URL('../../apps/api/package.json', import.meta.url
 async function inScratchDatabase(run) {
   const { Client } = api('pg');
   const url = URL.parse(process.env.DATABASE_URL);
+  const comparison = process.env.GARD_PYTHON_COMPARISON === '1';
   if (
     !url ||
     !['postgresql:', 'postgres:'].includes(url.protocol) ||
     url.hostname !== '127.0.0.1' ||
-    url.port !== '5433' ||
+    (comparison
+      ? url.port !== '55433' || url.username !== 'gard_python_owner' || url.pathname !== '/postgres'
+      : url.port !== '5433') ||
     url.search ||
     url.hash
   )
@@ -57,7 +60,7 @@ async function inScratchDatabase(run) {
       }
     } finally {
       // Creation had to succeed first. No FORCE, no configurable target.
-      await admin.query('DROP DATABASE ' + name);
+      if (!comparison) await admin.query('DROP DATABASE ' + name);
     }
   } finally {
     for (const [key, value] of previous) {

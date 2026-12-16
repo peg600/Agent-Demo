@@ -42,6 +42,12 @@ async def test_deterministic_routes():
     assert one["scopeLookup"]["q"] == "春风"
     (missing,) = await plan(claim("图录9999999详情"), model)
     assert missing["arguments"]["lot"]["itemCode"] == 9999999
+    deposit, fee = await plan(claim("“中国当代书画”专场保证金和佣金各多少？"), model)
+    assert (
+        deposit["scopeLookup"] == fee["scopeLookup"]
+        and "佣金" not in deposit["question"]
+        and "保证金" not in fee["question"]
+    )
     assert not model.calls
     for text in [
         "2026秋拍北京书画专场里图录2608详情",
@@ -56,7 +62,8 @@ async def test_one_correction_and_no_general_fallback():
     question = "春风专场的保证金须交多少，另外提货需要什么材料？"
     malformed = [task("knowledge", "保证金须交多少")]
     model = Simulated(malformed, malformed)
-    (answer,) = await plan(claim(question), model)
+    answer, kept = await plan(claim(question), model)
+    assert kept["type"] == "knowledge" and "提货" in kept["question"] and not kept["dependsOn"]
     assert answer["type"] == "clarify"
     assert len(model.calls) == 2 and model.calls[-1][1]["correction"]
     correct = [

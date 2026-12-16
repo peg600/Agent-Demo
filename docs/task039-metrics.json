@@ -1,0 +1,2078 @@
+{
+  "business": {
+    "concurrency": 1,
+    "rounds": 2,
+    "cases": [
+      "painting-and-pickup",
+      "ambiguous-hall",
+      "unpublished-deposit"
+    ],
+    "services": {
+      "3002": {
+        "count": 6,
+        "ms": 8013,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 107,
+          "p95": 4151
+        },
+        "endMs": {
+          "p50": 574,
+          "p95": 4308
+        },
+        "requestsPerSecond": 0.749,
+        "postRunMiB": 250.46,
+        "lockWaitSamples": 22,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 4,
+        "tools": 30,
+        "claims": 14,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "tokens": {
+          "input_tokens": 5686,
+          "output_tokens": 1265
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 107,
+              "endMs": 658,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 4151,
+              "endMs": 4308,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 109,
+              "endMs": 109,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 96,
+              "endMs": 574,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1922,
+              "endMs": 1983,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 101,
+              "endMs": 101,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 6,
+        "ms": 5761,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 472,
+          "p95": 1181
+        },
+        "endMs": {
+          "p50": 858,
+          "p95": 1548
+        },
+        "requestsPerSecond": 1.041,
+        "postRunMiB": 206.64,
+        "lockWaitSamples": 22,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 6,
+        "tools": 36,
+        "claims": 14,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 472,
+              "endMs": 858,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 196,
+              "endMs": 312,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1181,
+              "endMs": 1182,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1086,
+              "endMs": 1548,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 104,
+              "endMs": 970,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 555,
+              "endMs": 556,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  },
+  "lookup": {
+    "concurrency": 2,
+    "rounds": 2,
+    "cases": [
+      "lot",
+      "sessions",
+      "rule"
+    ],
+    "services": {
+      "3002": {
+        "count": 6,
+        "ms": 4908,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 147,
+          "p95": 3011
+        },
+        "endMs": {
+          "p50": 147,
+          "p95": 3011
+        },
+        "requestsPerSecond": 1.222,
+        "postRunMiB": 248.93,
+        "lockWaitSamples": 29,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 2,
+        "tools": 14,
+        "claims": 6,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "tokens": {
+          "input_tokens": 1478,
+          "output_tokens": 618
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 117,
+              "endMs": 117,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 159,
+              "endMs": 159,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "rule",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1473,
+              "endMs": 1473,
+              "events": 8,
+              "sources": 1,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 147,
+              "endMs": 147,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 62,
+              "endMs": 62,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "rule",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3011,
+              "endMs": 3011,
+              "events": 8,
+              "sources": 1,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 6,
+        "ms": 13295,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 3275,
+          "p95": 4465
+        },
+        "endMs": {
+          "p50": 3275,
+          "p95": 4466
+        },
+        "requestsPerSecond": 0.451,
+        "postRunMiB": 211.36,
+        "lockWaitSamples": 29,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 8,
+        "tools": 20,
+        "claims": 6,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1831,
+              "endMs": 1831,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2890,
+              "endMs": 2890,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "rule",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3520,
+              "endMs": 3521,
+              "events": 9,
+              "sources": 2,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3901,
+              "endMs": 3902,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3275,
+              "endMs": 3275,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "rule",
+              "status": "completed",
+              "code": null,
+              "firstMs": 4465,
+              "endMs": 4466,
+              "events": 9,
+              "sources": 2,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  },
+  "history": [
+    {
+      "mode": "legacy",
+      "revision": "c4c3ac88b4b32a3820f5cd9b978dee2297f52405",
+      "rates": null,
+      "requests": 6,
+      "finished": 6,
+      "firstMs": {
+        "n": 6,
+        "p50": 3387,
+        "p95": 6249
+      },
+      "completeMs": {
+        "n": 6,
+        "p50": 4032,
+        "p95": 6275
+      },
+      "attemptMs": {
+        "n": 6,
+        "p50": 4032,
+        "p95": 6275
+      },
+      "models": 9,
+      "tools": 12,
+      "duplicates": 0,
+      "duplicateRate": 0,
+      "timeoutRate": 0,
+      "estimatedCost": null,
+      "timeouts": 0,
+      "inputTokens": 14173,
+      "outputTokens": 4986,
+      "measuredResponses": 9,
+      "peakRssMiB": 374,
+      "cpuMs": 906,
+      "quality": {
+        "routeCorrect": {
+          "n": 6,
+          "yes": 4
+        },
+        "edgesCorrect": {
+          "n": 6,
+          "yes": 4
+        },
+        "bound": {
+          "n": 2,
+          "yes": 0
+        },
+        "contamination": {
+          "n": 4,
+          "yes": 0
+        },
+        "supported": {
+          "n": 2,
+          "yes": 2
+        },
+        "unsupported": {
+          "n": 2,
+          "yes": 0
+        },
+        "recovered": {
+          "n": 2,
+          "yes": 0
+        },
+        "answerOk": {
+          "n": 6,
+          "yes": 4
+        }
+      }
+    },
+    {
+      "mode": "single",
+      "revision": "workspace",
+      "rates": null,
+      "requests": 6,
+      "finished": 4,
+      "firstMs": {
+        "n": 4,
+        "p50": 1504,
+        "p95": 2051
+      },
+      "completeMs": {
+        "n": 4,
+        "p50": 1504,
+        "p95": 2051
+      },
+      "attemptMs": {
+        "n": 6,
+        "p50": 1670,
+        "p95": 2190
+      },
+      "models": 20,
+      "tools": 11,
+      "duplicates": 0,
+      "duplicateRate": 0,
+      "timeoutRate": 0,
+      "estimatedCost": null,
+      "timeouts": 0,
+      "inputTokens": 16642,
+      "outputTokens": 988,
+      "measuredResponses": 20,
+      "peakRssMiB": 349,
+      "cpuMs": 610,
+      "quality": {
+        "routeCorrect": {
+          "n": 0,
+          "yes": 0
+        },
+        "edgesCorrect": {
+          "n": 0,
+          "yes": 0
+        },
+        "bound": {
+          "n": 0,
+          "yes": 0
+        },
+        "contamination": {
+          "n": 4,
+          "yes": 0
+        },
+        "supported": {
+          "n": 2,
+          "yes": 0
+        },
+        "unsupported": {
+          "n": 2,
+          "yes": 2
+        },
+        "recovered": {
+          "n": 2,
+          "yes": 0
+        },
+        "answerOk": {
+          "n": 6,
+          "yes": 0
+        }
+      }
+    },
+    {
+      "mode": "supervisor",
+      "revision": "workspace",
+      "rates": null,
+      "requests": 6,
+      "finished": 6,
+      "firstMs": {
+        "n": 6,
+        "p50": 561,
+        "p95": 885
+      },
+      "completeMs": {
+        "n": 6,
+        "p50": 800,
+        "p95": 1201
+      },
+      "attemptMs": {
+        "n": 6,
+        "p50": 800,
+        "p95": 1201
+      },
+      "models": 6,
+      "tools": 28,
+      "duplicates": 4,
+      "duplicateRate": 0.11764705882352941,
+      "timeoutRate": 0,
+      "estimatedCost": null,
+      "timeouts": 0,
+      "inputTokens": 2900,
+      "outputTokens": 152,
+      "measuredResponses": 6,
+      "peakRssMiB": 349,
+      "cpuMs": 502,
+      "quality": {
+        "routeCorrect": {
+          "n": 6,
+          "yes": 6
+        },
+        "edgesCorrect": {
+          "n": 6,
+          "yes": 6
+        },
+        "bound": {
+          "n": 2,
+          "yes": 2
+        },
+        "contamination": {
+          "n": 6,
+          "yes": 0
+        },
+        "supported": {
+          "n": 2,
+          "yes": 2
+        },
+        "unsupported": {
+          "n": 2,
+          "yes": 0
+        },
+        "recovered": {
+          "n": 2,
+          "yes": 2
+        },
+        "answerOk": {
+          "n": 6,
+          "yes": 6
+        }
+      }
+    }
+  ],
+  "ranking": {
+    "k": 5,
+    "items": 35,
+    "queries": 16,
+    "features": {
+      "documentsWithExtraction": 0,
+      "verifiedFactSpans": 0,
+      "themeInferences": 0,
+      "styleInferences": 0,
+      "labels": {
+        "dedicatee": {
+          "annotated": true,
+          "extracted": false,
+          "typedReplay": true
+        },
+        "provenance": {
+          "annotated": true,
+          "extracted": false,
+          "typedReplay": true
+        },
+        "quantity": {
+          "annotated": true,
+          "extracted": false,
+          "typedReplay": true
+        },
+        "negation": {
+          "annotated": true,
+          "extracted": false,
+          "typedReplay": true
+        },
+        "age": {
+          "annotated": true,
+          "extracted": false,
+          "typedReplay": true
+        }
+      },
+      "gold": 5,
+      "evidenceHits": 5,
+      "typedReplayHits": 5,
+      "extractionHits": 0,
+      "themeGold": 0
+    },
+    "documentVectors": 99,
+    "backgroundItems": 29,
+    "means": {
+      "online": {
+        "recall": 0.9375,
+        "ndcg": 0.9043982082417396
+      },
+      "whole": {
+        "recall": 1,
+        "ndcg": 0.9873085065303898
+      },
+      "hybrid": {
+        "recall": 0.9375,
+        "ndcg": 0.9043982082417396
+      },
+      "withBackground": {
+        "recall": 0.78125,
+        "ndcg": 0.7531507581496838
+      },
+      "reranked": {
+        "recall": 0.9375,
+        "ndcg": 0.9324825493217617
+      }
+    },
+    "incompleteRecall": {
+      "online": [
+        1
+      ],
+      "whole": [],
+      "hybrid": [
+        1
+      ],
+      "withBackground": [
+        1,
+        9,
+        11,
+        15
+      ],
+      "reranked": [
+        1
+      ]
+    },
+    "errors": []
+  },
+  "joint": {
+    "online": {
+      "concurrency": 2,
+      "rounds": 2,
+      "cases": [
+        "lot",
+        "sessions",
+        "rule"
+      ],
+      "services": {
+        "3002": {
+          "count": 6,
+          "ms": 5451,
+          "completed": 6,
+          "matched": 6,
+          "timeouts": 0,
+          "firstMs": {
+            "p50": 155,
+            "p95": 3207
+          },
+          "endMs": {
+            "p50": 156,
+            "p95": 3207
+          },
+          "requestsPerSecond": 1.101,
+          "postRunMiB": 252.06,
+          "lockWaitSamples": 9,
+          "peakObservedLockWaiters": 0,
+          "runs": 6,
+          "models": 2,
+          "tools": 14,
+          "claims": 6,
+          "routeMatches": 6,
+          "dependencyCountMatches": 6,
+          "tokens": {
+            "input_tokens": 1478,
+            "output_tokens": 696
+          },
+          "rounds": [
+            [
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "lot",
+                "status": "completed",
+                "code": null,
+                "firstMs": 150,
+                "endMs": 150,
+                "events": 7,
+                "sources": 0,
+                "match": true
+              },
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "sessions",
+                "status": "completed",
+                "code": null,
+                "firstMs": 165,
+                "endMs": 166,
+                "events": 7,
+                "sources": 0,
+                "match": true
+              },
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "rule",
+                "status": "completed",
+                "code": null,
+                "firstMs": 3207,
+                "endMs": 3207,
+                "events": 8,
+                "sources": 1,
+                "match": true
+              }
+            ],
+            [
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "lot",
+                "status": "completed",
+                "code": null,
+                "firstMs": 155,
+                "endMs": 156,
+                "events": 7,
+                "sources": 0,
+                "match": true
+              },
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "sessions",
+                "status": "completed",
+                "code": null,
+                "firstMs": 49,
+                "endMs": 49,
+                "events": 7,
+                "sources": 0,
+                "match": true
+              },
+              {
+                "chosen": false,
+                "previews": 1,
+                "case": "rule",
+                "status": "completed",
+                "code": null,
+                "firstMs": 1801,
+                "endMs": 1801,
+                "events": 8,
+                "sources": 1,
+                "match": true
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "rows": 6,
+    "staged": 6,
+    "seconds": 16.317,
+    "perMinute": 22.06,
+    "manual": 0,
+    "failed": 0,
+    "retried": 0,
+    "tools": 12,
+    "modelRequests": 0,
+    "tokens": 0,
+    "pause": true,
+    "replacement": true,
+    "withdrawn": true,
+    "otherIndexSurvived": true
+  },
+  "recheck": {
+    "concurrency": 1,
+    "rounds": 2,
+    "cases": [
+      "painting-and-pickup",
+      "ambiguous-hall",
+      "unpublished-deposit"
+    ],
+    "services": {
+      "3002": {
+        "count": 6,
+        "ms": 8541,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 147,
+          "p95": 2873
+        },
+        "endMs": {
+          "p50": 479,
+          "p95": 2929
+        },
+        "requestsPerSecond": 0.702,
+        "postRunMiB": 231.87,
+        "lockWaitSamples": 23,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 4,
+        "tools": 30,
+        "claims": 14,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "quality": {
+          "attempts": 6,
+          "completedAndMatched": 6,
+          "generalCases": 2,
+          "generalWithSession": 0,
+          "supported": 2,
+          "choiceCases": 2,
+          "recovered": 2,
+          "scopeCases": 2,
+          "edgeAndScope": 2,
+          "abstained": 2,
+          "wrongScope": 0
+        },
+        "tokens": {
+          "input_tokens": 5686,
+          "output_tokens": 1261
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 147,
+              "endMs": 1651,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2861,
+              "endMs": 2929,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 163,
+              "endMs": 163,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 61,
+              "endMs": 479,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2873,
+              "endMs": 2927,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 113,
+              "endMs": 113,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 6,
+        "ms": 5612,
+        "completed": 6,
+        "matched": 6,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 644,
+          "p95": 1362
+        },
+        "endMs": {
+          "p50": 1124,
+          "p95": 1362
+        },
+        "requestsPerSecond": 1.069,
+        "postRunMiB": 211.91,
+        "lockWaitSamples": 23,
+        "peakObservedLockWaiters": 0,
+        "runs": 6,
+        "models": 6,
+        "tools": 36,
+        "claims": 14,
+        "routeMatches": 6,
+        "dependencyCountMatches": 6,
+        "quality": {
+          "attempts": 6,
+          "completedAndMatched": 6,
+          "generalCases": 2,
+          "generalWithSession": 0,
+          "supported": 2,
+          "choiceCases": 2,
+          "recovered": 2,
+          "scopeCases": 2,
+          "edgeAndScope": 2,
+          "abstained": 2,
+          "wrongScope": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 644,
+              "endMs": 1124,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 124,
+              "endMs": 229,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1362,
+              "endMs": 1362,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 811,
+              "endMs": 1199,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 213,
+              "endMs": 306,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1185,
+              "endMs": 1185,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  },
+  "detail": {
+    "concurrency": 2,
+    "rounds": 3,
+    "cases": [
+      "lot",
+      "lot",
+      "lot"
+    ],
+    "services": {
+      "3002": {
+        "count": 9,
+        "ms": 950,
+        "completed": 8,
+        "matched": 8,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 134,
+          "p95": 199
+        },
+        "endMs": {
+          "p50": 134,
+          "p95": 200
+        },
+        "requestsPerSecond": 9.474,
+        "postRunMiB": 234.53,
+        "lockWaitSamples": 21,
+        "peakObservedLockWaiters": 0,
+        "runs": 8,
+        "models": 0,
+        "tools": 24,
+        "claims": 8,
+        "routeMatches": 8,
+        "dependencyCountMatches": 8,
+        "tokens": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 199,
+              "endMs": 200,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 107,
+              "endMs": 108,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 123,
+              "endMs": 123,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 134,
+              "endMs": 134,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 158,
+              "endMs": 158,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 147,
+              "endMs": 148,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 125,
+              "endMs": 125,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 151,
+              "endMs": 152,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "case": "lot",
+              "status": "client_error",
+              "code": "HTTPError",
+              "match": false
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 9,
+        "ms": 12199,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 2060,
+          "p95": 3563
+        },
+        "endMs": {
+          "p50": 2060,
+          "p95": 3563
+        },
+        "requestsPerSecond": 0.738,
+        "postRunMiB": 227.3,
+        "lockWaitSamples": 21,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 9,
+        "tools": 36,
+        "claims": 9,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2821,
+              "endMs": 2821,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2683,
+              "endMs": 2683,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2060,
+              "endMs": 2060,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1433,
+              "endMs": 1434,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1965,
+              "endMs": 1965,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1710,
+              "endMs": 1710,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3563,
+              "endMs": 3563,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2241,
+              "endMs": 2241,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1714,
+              "endMs": 1714,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  },
+  "catalogue": {
+    "concurrency": 2,
+    "rounds": 4,
+    "cases": [
+      "sessions",
+      "sessions",
+      "sessions"
+    ],
+    "services": {
+      "3002": {
+        "count": 12,
+        "ms": 1292,
+        "completed": 12,
+        "matched": 12,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 115,
+          "p95": 147
+        },
+        "endMs": {
+          "p50": 116,
+          "p95": 147
+        },
+        "requestsPerSecond": 9.288,
+        "postRunMiB": 233.04,
+        "lockWaitSamples": 32,
+        "peakObservedLockWaiters": 0,
+        "runs": 12,
+        "models": 0,
+        "tools": 24,
+        "claims": 12,
+        "routeMatches": 12,
+        "dependencyCountMatches": 12,
+        "tokens": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 75,
+              "endMs": 75,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 115,
+              "endMs": 116,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 143,
+              "endMs": 144,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 137,
+              "endMs": 137,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 147,
+              "endMs": 147,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 110,
+              "endMs": 111,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 108,
+              "endMs": 108,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 92,
+              "endMs": 93,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 127,
+              "endMs": 128,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 126,
+              "endMs": 127,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 108,
+              "endMs": 108,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 123,
+              "endMs": 123,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 12,
+        "ms": 19064,
+        "completed": 12,
+        "matched": 12,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 2385,
+          "p95": 3907
+        },
+        "endMs": {
+          "p50": 2385,
+          "p95": 3907
+        },
+        "requestsPerSecond": 0.629,
+        "postRunMiB": 226.59,
+        "lockWaitSamples": 32,
+        "peakObservedLockWaiters": 0,
+        "runs": 12,
+        "models": 12,
+        "tools": 36,
+        "claims": 12,
+        "routeMatches": 12,
+        "dependencyCountMatches": 12,
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2988,
+              "endMs": 2989,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3074,
+              "endMs": 3074,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2008,
+              "endMs": 2008,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2385,
+              "endMs": 2385,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2774,
+              "endMs": 2775,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2980,
+              "endMs": 2980,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2220,
+              "endMs": 2220,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3907,
+              "endMs": 3907,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1704,
+              "endMs": 1704,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2771,
+              "endMs": 2771,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1990,
+              "endMs": 1990,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "sessions",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2374,
+              "endMs": 2375,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  },
+  "detailRecheck": {
+    "concurrency": 2,
+    "rounds": 3,
+    "cases": [
+      "lot",
+      "lot",
+      "lot"
+    ],
+    "services": {
+      "3002": {
+        "count": 9,
+        "ms": 1252,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 148,
+          "p95": 203
+        },
+        "endMs": {
+          "p50": 148,
+          "p95": 204
+        },
+        "requestsPerSecond": 7.188,
+        "postRunMiB": 236.76,
+        "lockWaitSamples": 26,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 0,
+        "tools": 27,
+        "claims": 9,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "tokens": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 143,
+              "endMs": 143,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 143,
+              "endMs": 143,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 165,
+              "endMs": 165,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 161,
+              "endMs": 162,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 203,
+              "endMs": 204,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 145,
+              "endMs": 145,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 148,
+              "endMs": 148,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 112,
+              "endMs": 112,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 167,
+              "endMs": 167,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 9,
+        "ms": 15253,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 2525,
+          "p95": 5456
+        },
+        "endMs": {
+          "p50": 2526,
+          "p95": 5456
+        },
+        "requestsPerSecond": 0.59,
+        "postRunMiB": 229.22,
+        "lockWaitSamples": 26,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 9,
+        "tools": 36,
+        "claims": 9,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3042,
+              "endMs": 3042,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2542,
+              "endMs": 2542,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2167,
+              "endMs": 2167,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 5456,
+              "endMs": 5456,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1775,
+              "endMs": 1775,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1937,
+              "endMs": 1937,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 2525,
+              "endMs": 2526,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1619,
+              "endMs": 1619,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "lot",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3210,
+              "endMs": 3210,
+              "events": 7,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+*
+!src/
+!baseline/
+baseline/*
+!baseline/schema.json
+!alembic/
+!alembic.ini
+!pyproject.toml
+!uv.lock
+**/__pycache__/
+**/*.pyc

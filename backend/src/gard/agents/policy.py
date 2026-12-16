@@ -6,12 +6,16 @@ import re
 import unicodedata
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from time import monotonic
 from typing import Annotated, Literal, TypedDict
 
 import httpx
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from gard.agents import faq
 from gard.agents.synthesis import NeedsDependency, allows, session_request
 from gard.digests import chunk_hash
 from gard.runtime import Fault, Runtime, Tool
@@ -27,8 +31,6 @@ from gard.schemas import (
     validate_answer,
 )
 from gard.schemas.common import Digest, text, utf16_length
-from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 BUYER = re.compile("买方|买家|买受人|竞买人")
 SELLER = re.compile("卖方|卖家|委托人|出售方|送拍")
@@ -96,6 +98,11 @@ def _applies(scope, target):
         and scope["sessionId"] == target["sessionId"]
         and ("lotId" not in scope or scope["lotId"] in target["lotIds"])
     )
+
+
+def general_applies(scope, question):
+    """Also used under the scheduler's release locks when a public answer is delivered."""
+    return _applies(scope, audience(question))
 
 
 def _relevant(q, chunk):
@@ -482,10 +489,42 @@ async def _rerank(args):
         raise Fault("RERANK_OUTPUT") from None
 
 
+async def _reviewed(pool, args):
+    access, group = _group(0)
+    if access.eligibility or group.target.get("sessionId") or args.question != group.question:
+        raise Fault("INVALID_PLAN")
+    entry = await asyncio.to_thread(faq.match, args.question, datetime.now(UTC))
+    if not entry:
+        return None
+    # The FAQ source must be exactly one published, eligible chunk. A local
+    # approval alone cannot grant access to a withdrawn or restricted release.
+    source = entry.source
+    release = (await _manifest(pool)).get(source.document_id)
+    if not release:
+        return None
+    ref = release.ref
+    if (
+        (ref.title, ref.version, ref.url) != (source.title, source.version, source.url)
+        or not _applies(ref.scope.wire() if ref.scope else None, group.target)
+        or not any(
+            loc.chunk_id == source.id and loc.hash == chunk_hash(source.excerpt)
+            for loc in release.locations
+        )
+    ):
+        return None
+    access.pool = pool
+    access.current(release)
+    await access.check()
+    return entry if entry.active(datetime.now(UTC)) else None
+
+
 def tools(pool):
     roles = ("policy",)
     chunks = Annotated[list[Passage], Field(max_length=10)]
     return (
+        Tool(
+            "reviewed_faq", roles, faq.Lookup, faq.Entry | None, lambda args: _reviewed(pool, args)
+        ),
         Tool("search_policies", roles, Query, chunks, lambda args: _search(pool, args, False)),
         Tool(
             "search_scoped_policies", roles, Query, chunks, lambda args: _search(pool, args, True)
@@ -1024,6 +1063,19 @@ async def answer(task: dict, runtime: Runtime, dependencies: list[dict]) -> dict
     token = _access.set(access)
     try:
         async with asyncio.timeout(runtime.deadline - monotonic()):
+            if (
+                faq.enabled()
+                and not scoped
+                and not dependencies
+                and not task.get("dependsOn")
+                and task.get("visibility") != "internal"
+                and utf16_length(q) <= 200
+            ):
+                entry = await runtime.call("reviewed_faq", {"question": q})
+                if entry:
+                    source = Passage.model_validate({**entry.source.wire(), "score": 1.0})
+                    answer_text = "\n\n".join(filter(None, (entry.answer, entry.details)))
+                    return _finish(task, {"kind": "policy", "coverage": []}, answer_text, [source])
             result = await graph.compile(checkpointer=False).ainvoke(
                 {"supplements": 0}, {"recursion_limit": 8}
             )

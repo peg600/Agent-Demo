@@ -3,9 +3,10 @@
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 
+from pydantic import Field, model_validator
+
 from gard.digests import utf16_slice
 from gard.probes import valid_vector
-from pydantic import Field, model_validator
 
 from .common import Digest, HttpUrl, LotId, OptionalField, Positive, WireModel, text, utf16_length
 

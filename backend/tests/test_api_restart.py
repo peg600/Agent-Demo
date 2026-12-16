@@ -43,10 +43,10 @@ def plan():
 
 async def server_process():
     import uvicorn
-    from gard.repositories.dispatch import Dispatch
 
     from gard import chat_worker
     from gard.api import create_app
+    from gard.repositories.dispatch import Dispatch
 
     if os.getenv("GARD_DATABASE") != "gard_python_api":
         raise RuntimeError("Test process requires the dedicated API database")

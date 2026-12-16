@@ -7,8 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from gard.digests import digest, utf16_slice
 
+from gard.digests import digest, utf16_slice
 from gard.ingestion import files, segments
 
 

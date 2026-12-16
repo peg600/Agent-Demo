@@ -9,10 +9,11 @@ from time import monotonic
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
-from gard.schemas import RunEventsQuery
 from psycopg import Error
 from psycopg_pool import PoolTimeout
 from pydantic import ValidationError
+
+from gard.schemas import RunEventsQuery
 
 from .common import Problem, authorized, identity, invalid, many, missing_run, one, query
 from .runs import event

@@ -10,10 +10,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from gard.repositories.dispatch import Dispatch, event
 
+from gard import api as probes
 from gard.api import create_app
 from gard.privacy import redact
+from gard.repositories.dispatch import Dispatch, event
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("GARD_DATABASE") != "gard_python_api",
@@ -165,11 +166,79 @@ def test_redact_contacts_for_model_history():
     assert "139" not in safe and "example" not in safe
 
 
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("release_versions", "expires_at"),
+        ("workflow_tasks", "choice_version"),
+        ("workflow_runs", "runtime_tool_calls"),
+        ("auctions", "subjects"),
+        ("checkpoint_writes", "task_path"),
+        ("checkpoint_blobs", "version"),
+    ],
+)
+async def test_readiness_detects_missing_columns_independently(api, monkeypatch, table, column):
+    client, _ = api
+    is_saver = table.startswith("checkpoint")
+    tables = probes.CHECKPOINT_TABLES if is_saver else probes.BUSINESS_TABLES
+    privileges, fields = tables[table]
+    assert column in fields.split()
+    monkeypatch.setitem(tables, table, (privileges, fields.replace(column, "absent_field")))
+    result = await client.get("/health/ready")
+    assert result.status_code == 503 and "absent_field" not in result.text
+    checks = result.json()["checks"]
+    assert checks["database"] == checks["checkpointDatabase"] == "ok"
+    assert checks["databaseSchema"] == ("ok" if is_saver else "missing")
+    assert checks["checkpointSchema"] == ("missing" if is_saver else "ok")
+
+
+async def test_readiness_rejects_incompatible_indexes_and_saver_version(api, monkeypatch):
+    client, _ = api
+    key = "workflow_runs_active_conversation_idx"
+    # Same name, wrong unique predicate. No DDL is applied to the test database.
+    monkeypatch.setitem(
+        probes.BUSINESS_INDEXES, key, probes.BUSINESS_INDEXES[key].split(" WHERE")[0]
+    )
+    monkeypatch.setattr(probes.AsyncPostgresSaver, "MIGRATIONS", [])
+    result = await client.get("/health/ready")
+    checks = result.json()["checks"]
+    assert result.status_code == 503
+    assert checks["databaseSchema"] == checks["checkpointSchema"] == "missing"
+
+
+async def test_readiness_checks_all_grants_and_redacts_errors(api, monkeypatch):
+    client, _ = api
+    read = probes.many
+
+    async def restricted(db, sql, args=()):
+        rows = await read(db, sql, args)
+        for row in rows:
+            if row.get("name") == "messages":
+                row["insert"] = False
+        return rows
+
+    monkeypatch.setattr(probes, "many", restricted)
+    result = await client.get("/health/ready")
+    assert result.status_code == 503 and result.json()["checks"]["databaseSchema"] == "unavailable"
+
+    async def absent_saver(db):
+        await db.execute("SELECT missing_column FROM workflow.checkpoint_writes LIMIT 0")
+
+    monkeypatch.setattr(probes, "checkpoints", absent_saver)
+    result = await client.get("/health/ready")
+    assert result.status_code == 503 and "missing_column" not in result.text
+    assert result.json()["checks"]["checkpointSchema"] == "missing"
+
+
 async def test_worker_advisory_readiness(api, monkeypatch):
     client, pool = api
     monkeypatch.setenv("GARD_MODEL_IN_WORKER", "1")
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     assert (await client.get("/health/ready")).status_code == 503
+    async with pool.connection() as db, db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock_shared(193805,2)")
+        await db.execute("SELECT pg_advisory_xact_lock(193805,1)")
+        assert (await client.get("/health/ready")).json()["checks"]["modelConfig"] == "unavailable"
     async with pool.connection() as db, db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock_shared(193805,1)")
         assert (await client.get("/health/ready")).status_code == 200

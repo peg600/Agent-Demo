@@ -4,11 +4,12 @@ import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+from psycopg.types.json import Jsonb
+
 from gard.db.connections import OWNER, check
 from gard.digests import release_hash
 from gard.schemas.catalogue import Source
 from gard.schemas.lots import LotRef
-from psycopg.types.json import Jsonb
 
 PROJECT = "gard-python"
 BEGIN = "1970-01-01T00:00:00Z"
@@ -337,7 +338,7 @@ class Releases:
                 WHERE v.kind=%s AND v.metadata->>'owner'=%s AND v.cleanup_at IS NULL AND (%s::text IS NULL OR v.source_key=%s)
                 AND (v.status IN ('superseded','withdrawn') OR
                     (v.status IN ('verified','approved') AND v.revision<h.revision))
-                ORDER BY v.withdrawn_at,v.created_at LIMIT 100""",
+                ORDER BY v.withdrawn_at,v.created_at,v.id""",
                 (kind, PROJECT, source_key, source_key),
             )
         count = 0
@@ -378,7 +379,7 @@ class Releases:
                 AND (s.status IN ('cancelled','failed','interrupted') OR
                      (s.status='running' AND i.lease_until<=clock_timestamp()) OR
                      (s.status='completed' AND i.status IN ('failed','cancelled','needs_review')))
-                LIMIT 100""",
+                ORDER BY i.source_key,s.input_hash""",
                 (source_key, source_key),
             )
         count = 0
