@@ -278,8 +278,8 @@ def run_trial(path):
         warmed = 0
         for index, case, order in schedule():
             if case["term"] and warmed != index:
-                for arm in PORT:
-                    warm = Visitor(PORT[arm]).ask("lot", detail=True)
+                for port in PORT.values():
+                    warm = Visitor(port).ask("lot", detail=True)
                     if (
                         not warm["match"]
                         or warm["status"] != "completed"
@@ -291,7 +291,7 @@ def run_trial(path):
                 row = {"arm": arm, "round": index, "order": order, "case": case["id"]}
                 try:
                     row.update(execute(arm, case))
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - one failure row per scheduled request
                     # Preserve the denominator even if one API or the measurement channel fails.
                     row.update(
                         status="collection_error",

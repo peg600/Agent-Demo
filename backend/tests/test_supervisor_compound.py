@@ -10,7 +10,6 @@ import pytest
 from gard.agents import compound, supervisor
 from gard.runtime import Fault, Owner, Runtime
 
-
 CASES = json.loads(
     (Path(__file__).parents[1] / "acceptance/supervisor_cases.json").read_text(encoding="utf-8")
 )
