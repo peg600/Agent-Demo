@@ -12,6 +12,31 @@ from gard.digests import digest, utf16_slice
 from gard.ingestion import files, segments
 
 
+def test_oversized_packages_and_document_page_limit():
+    for many in (False, True):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("word/document.xml", b"ok" if many else b"A" * (32 * 1024 * 1024 + 1))
+            if many:
+                for i in range(2000):
+                    z.writestr(f"elements/{i}", b"")
+        with pytest.raises(ValueError, match="Invalid Word package"):
+            files.parse_document(
+                buf.getvalue(), "docx", parser=lambda _: pytest.fail("unsafe parse")
+            )
+    pdf = b"%PDF-1.7"
+    with pytest.raises(ValueError, match="block count"):
+        files.parse_document(
+            pdf,
+            "pdf",
+            parser=lambda _: {
+                "format": "pdf",
+                "digest": sha256(pdf).hexdigest(),
+                "blocks": [{"location": f"page:{i}", "text": "ok"} for i in range(1, 102)],
+            },
+        )
+
+
 def source():
     return {
         "key": "registration",

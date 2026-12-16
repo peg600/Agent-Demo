@@ -4,7 +4,7 @@
 
 **结论**　TASK-035 逐行复核原 50 个开放 ID。可信输入保留确定步骤，未知文档和图录、异常页、例外缺失分别有模型行动与反例。证据边界见[验证记录](task035-validation.md)。TASK-036 将本机日常环境升级到 0014。矩阵只衡量列明场景，用户验收和生产容量另计。
 
-**TASK-038 r1**　以下证据属于 Node.js。相同 ID 的 Python 入口、用例、状态和差距见 [Python 迁移矩阵](python-matrix.md)，单独核验。
+**TASK-039 r1**　以下证据属于 Node.js。相同 ID 的 Python 入口、用例、状态和差距见 [Python 迁移矩阵](python-matrix.md)，单独核验。
 
 ## 阅读与更新
 

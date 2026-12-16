@@ -123,11 +123,103 @@ def main():
     print({k: v for k, v in report.items() if k != "online"})
 
 
+def sustained():
+    """Three successive batches, two visitors in isolated browser-equivalent sessions."""
+    from collections import Counter
+
+    from bench import stats
+
+    base = json.loads((ROOT / "backend/ingestion-samples/lots.json").read_text("utf-8"))[0]
+    report = {"batches": [], "rounds": [], "unitPrice": None}
+    visitors = [Visitor(), Visitor()]
+    current = None
+    key = "lot:" + str(990000000 + code)
+    prefix = "sustain-" + uuid4().hex
+
+    def write(i):
+        rows = [
+            {
+                **base,
+                "itemCode": code + j,
+                "lotId": str(990000000 + code + j),
+                "artistName": "演示画家" + str(i),
+                "title": "联调样本" + str(code + j),
+                "sourceUrl": base["sourceUrl"].replace("903901", str(code + j)),
+            }
+            for j in range(5)
+        ]
+        job = ingest("integration", "lots", batch(prefix + str(i), rows))["jobId"]
+        print("queued", job, flush=True)
+        if i == 0:
+            ingest("integration", "pause")
+            try:
+                assert ingest("integration", "work", job)["queued"] == 5
+            finally:
+                ingest("integration", "resume")
+        start = time.monotonic()
+        result = ingest("integration", "work", job)
+        elapsed = time.monotonic() - start
+        assert result["staged"] == 5
+        actions = ingest("integration", "actions", job)
+        calls = Counter(r["operation"] for r in actions)
+        release = next(r["releaseId"] for r in result["items"] if r["sourceKey"] == key)
+        publish("integration", release)
+        return release, {
+            "seconds": round(elapsed, 3),
+            "perMinute": round(300 / elapsed, 2),
+            "calls": dict(calls),
+            "staged": result["staged"],
+            "manual": result["needsReview"],
+            "failed": result["failed"],
+            "retried": sum(r["attempts"] > 1 for r in result["items"]),
+            "tokens": sum((a["inputTokens"] or 0) + (a["outputTokens"] or 0) for a in actions),
+        }
+
+    try:
+        with futures.ThreadPoolExecutor(max_workers=3) as executor:
+            for i in range(3):
+                pending = executor.submit(write, i)
+                for n in range(6):
+                    pair = [
+                        executor.submit(visitor.ask, case)
+                        for visitor, case in zip(visitors, ("lot", "sessions"), strict=True)
+                    ]
+                    for future in pair:
+                        try:
+                            result = future.result()
+                            report["rounds"].append({k: v for k, v in result.items() if k != "run"})
+                        except Exception as exc:  # noqa: BLE001 - never log responses
+                            report["rounds"].append({"error": type(exc).__name__})
+                    if n < 5:
+                        time.sleep(3)
+                current, metrics = pending.result()
+                report["batches"].append(metrics)
+                print(metrics, flush=True)
+                visible("联调样本" + str(code))
+    finally:
+        if current:
+            retire("integration", current, key)
+    done = [r for r in report["rounds"] if r.get("match") and r.get("status") == "completed"]
+    report.update(
+        completed=len(done),
+        first=stats([r["firstMs"] for r in done]),
+        end=stats([r["endMs"] for r in done]),
+    )
+    (ROOT / ".local/report-sustained.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
+    print({k: v for k, v in report.items() if k != "rounds"})
+    assert len(done) == 36
+    assert [b["calls"].get("embed_lot", 0) for b in report["batches"]] == [5, 0, 0]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("original")
     parser.add_argument("--code", type=int)
+    parser.add_argument("--sustained", action="store_true")
     args = parser.parse_args()
     code = args.code or 900000 + secrets.randbelow(90000)
     assert 900000 <= code < 990000
-    main()
+    if args.sustained:
+        sustained()
+    else:
+        main()

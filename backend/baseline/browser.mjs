@@ -69,8 +69,28 @@ try {
     assert.deepEqual(events.resumed, events.all.slice(1));
     console.log(path.split('/')[0], events.all.length, events.resumed.length);
   }
+  // Simulate a stale Python visitor on an old deep link, keeping the Node cookie intact.
+  const url = 'http://127.0.0.1:5174';
+  await page.context().addCookies([
+    { name: 'gard_python_visitor', value: 'x'.repeat(43), url },
+    { name: 'gard_visitor', value: 'node-fixture', url },
+  ]);
+  await page.goto('/chat/' + conversation);
+  await page.getByRole('button', { name: '开始咨询' }).click();
+  await page.waitForURL(
+    (u) => /^\/chat\/[a-f0-9-]{36}$/.test(u.pathname) && !u.pathname.endsWith(conversation),
+  );
+  await message.waitFor();
+  assert.equal(await history.getByText(/绘游鱼四尾/).count(), 0);
+  const old = await page.evaluate(
+    async (id) => (await fetch('/api/conversations/' + id)).status,
+    conversation,
+  );
+  assert.equal(old, 404);
+  const cookies = await page.context().cookies(url);
+  assert.equal(cookies.find((c) => c.name === 'gard_visitor')?.value, 'node-fixture');
   assert.deepEqual(errors, []);
-  console.log('Vue + Python + ES: 2608, reload, run and conversation SSE OK');
+  console.log('Vue + Python + ES: 2608, reload, both SSE cursors and stale visitor recovery OK');
 } finally {
   await browser.close();
 }

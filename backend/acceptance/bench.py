@@ -257,6 +257,7 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("business", "lookup", "joint", "catalogue", "detail"))
     parser.add_argument("--rounds", type=int, choices=range(1, 7), default=2)
     parser.add_argument("--parallel", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--matched", action="store_true")
     args = parser.parse_args()
     cases = load_cases() if args.mode == "business" else ["lot", "sessions", "rule"]
     if args.mode == "detail":
@@ -266,7 +267,31 @@ if __name__ == "__main__":
     report = benchmark(
         args.rounds, args.parallel, cases, [3002] if args.mode == "joint" else [3002, 3003]
     )
-    path = ROOT / ".local" / ("report-" + args.mode + ".json")
+    if args.matched:
+        baseline = report["services"]["3003"]
+        peaks = {}
+        models = []
+        for role in ("api-1", "worker-1", "worker-2"):
+            lines = run("docker", "logs", "gard-python-baseline-" + role)
+            rows = [json.loads(line) for line in lines.splitlines() if line.startswith('{"meter":')]
+            assert not any(row["meter"] == "limit" for row in rows)
+            peaks[role] = max(row["connections"] for row in rows if row["meter"] == "pool")
+            models.extend(row for row in rows if row["meter"] == "model")
+        assert len(models) == baseline["models"] and all(row["max"] <= 1800 for row in models)
+        baseline["peakConnections"] = peaks
+        baseline["tokens"] = {
+            k + "_tokens": sum(row[k] for row in models) for k in ("input", "output")
+        }
+        report["limits"] = {
+            "connectionsPerProcess": 10,
+            "maxOutputTokens": 1800,
+            "cpusPerProcess": 1,
+            "MiBPerProcess": 768,
+            "workers": 2,
+        }
+    path = (
+        ROOT / ".local" / ("report-" + ("matched-" if args.matched else "") + args.mode + ".json")
+    )
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", "utf-8")
     for data in report["services"].values():
         print({k: v for k, v in data.items() if k != "rounds"})

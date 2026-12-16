@@ -84,12 +84,33 @@ def explicit_lot(question):
 
 
 def shortcut(question, mode):
+    # Narrow grammar: only an unfiltered catalogue plus an explicit participation channel.
+    # The host still builds eligibility dependencies and a separate procedure when asked.
+    if re.fullmatch(
+        r"(?:我?(?:无法|不能|不便|没法)(?:来|到|去)?现场[，,。]?)?"
+        r"(?:请|帮我|请帮我)?(?:推荐|挑选|筛选)(?:一些|几件)?(?:适合|支持|可以)?"
+        r"(?:(?:远程|网络|线上|网上|电话)(?:参与|参拍|竞投|竞买))的?(?:拍品|作品)"
+        r"(?:[，,]?(?:并|也|再|同时)?(?:说明|介绍|讲讲|解释)(?:一下)?(?:参与|参拍|竞投|竞买)?(?:流程|步骤))?[?？。]?",
+        question,
+    ):
+        return [task("auction", "推荐已收录的拍品", lot={"mode": "recommend"})]
     named = re.fullmatch(
-        r"(?:请|帮我)?(?:查|查一下|查询|查看)?[“「‘]([^”」’]{1,80})[”」’](?:专场|拍场)(?:的)?(?:详情|时间|预展|地址|场地)[?？。]?",
+        r"(?:请|帮我)?(?:查|查一下|查询|查看)?"
+        r"(?:(?P<event>(?:中国嘉德)?(?:20\d{2}年)?[春秋](?:季拍卖会|拍))的?)?"
+        r"[“「‘](?P<title>[^”」’]{1,80})[”」’](?:专场|拍场)(?:的)?"
+        r"(?:详情|时间|预展|地址|场地|拍卖厅|(?:详情[，,]?)?在哪(?:个|一)?(?:拍卖厅|场地))[?？。]?",
         question,
     )
     if named:
-        return [task("auction", question, intent="session_detail", q=named[1])]
+        return [
+            task(
+                "auction",
+                question,
+                intent="session_detail",
+                q=named["title"],
+                **({"eventQuery": named["event"]} if named["event"] else {}),
+            )
+        ]
     if is_simple_knowledge_question(question):
         return [task("knowledge", question)]
     if item := explicit_lot(question):

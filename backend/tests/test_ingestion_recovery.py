@@ -313,6 +313,41 @@ async def index_lot(item, vectorize):
     return {"lotId": item["lotId"], "recordVersion": stamp["recordVersion"]}
 
 
+async def test_metadata_only_reuses_vector_but_rechecks_version(monkeypatch):
+    docs = {}
+
+    async def remote(action, **kw):
+        if action == "put":
+            docs[kw["id"]] = kw["item"]
+            return True
+        if action == "cached":
+            return {
+                "hits": {
+                    "hits": [
+                        {"_source": v, "_id": k}
+                        for k, v in docs.items()
+                        if v["embeddingKey"] == kw["key"]
+                    ]
+                }
+            }
+        assert action == "get"
+        return (
+            {"found": False}
+            if kw["id"] not in docs
+            else {"_id": kw["id"], "_index": indexes.INDEX, "_source": docs[kw["id"]]}
+        )
+
+    monkeypatch.setattr(indexes, "es", remote)
+    vector = AsyncMock(return_value=[0.001] * 1024)
+    original = row()
+    first = await indexes.stage_lot(original, vector)
+    assert await indexes.stage_lot(original, vector) == first
+    second = await indexes.stage_lot(original | {"artistName": "更正姓名"}, vector)
+    assert second != first and len(docs) == 2 and vector.await_count == 1
+    await indexes.stage_lot(original | {"title": "更正题名"}, vector)
+    assert len(docs) == 3 and vector.await_count == 2
+
+
 async def test_distinct_jobs_reuse_verified_lot_result_and_version_inputs(recovery, monkeypatch):
     store, db, model = recovery
     monkeypatch.setattr(indexes, "stage_lot", index_lot)

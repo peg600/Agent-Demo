@@ -22,10 +22,13 @@ from .feedback import feedback
 INBOX = Path("/input")
 
 
+DOCUMENT_STRATEGY = "document-feedback-v5"
+
+
 def document_version(source, data):
     return action_hash(
         [
-            "document-feedback-v4",
+            DOCUMENT_STRATEGY,
             files.source_digest(source, data, os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash")),
         ]
     )
@@ -125,7 +128,7 @@ def make_runtime(store, c):
         timeout=95.0,
         max_tools=48,
         max_rounds=16,
-        prompt="document-feedback-v3" if c["input"]["kind"] == "document" else "ingestion-v2",
+        prompt=DOCUMENT_STRATEGY if c["input"]["kind"] == "document" else features.VERSION,
     )
 
 

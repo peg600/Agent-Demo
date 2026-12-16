@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 from psycopg.types.json import Jsonb
 
+from gard.observe import trace
 from gard.privacy import model_history
 from gard.schemas import (
     ConversationListQuery,
@@ -204,6 +205,15 @@ def sent(row, duplicate):
         if row["output_key"] == "chat.clarify"
         else ("queued" if data["runId"] else "not_configured")
     )
+    if data["runId"]:
+        trace(
+            {
+                "kind": "api",
+                "runId": data["runId"],
+                "name": "message",
+                "status": "duplicate" if duplicate else processing,
+            }
+        )
     return response(
         public(
             SendMessageResponse,

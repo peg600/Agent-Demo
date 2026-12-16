@@ -1,0 +1,725 @@
+{
+  "costs": {
+    "ingestion": {
+      "document": {
+        "items": 8,
+        "jobs": 8,
+        "failed": 0,
+        "manual": 7,
+        "retried": 0,
+        "models": 36,
+        "tools": 49,
+        "tokens": 14997,
+        "retested": 2,
+        "improved": 1,
+        "recovered": 0,
+        "seconds": 56.588821,
+        "tokensPerItem": 1874.625,
+        "toolsPerItem": 6.125,
+        "modelsPerItem": 4.5,
+        "manualPerItem": 0.875,
+        "retriedPerItem": 0,
+        "failedPerItem": 0,
+        "perMinute": 8.482,
+        "improvementRate": 0.5,
+        "moneyPerItem": null
+      },
+      "lot": {
+        "items": 3,
+        "jobs": 3,
+        "failed": 0,
+        "manual": 0,
+        "retried": 1,
+        "models": 1,
+        "tools": 8,
+        "tokens": 624,
+        "retested": 0,
+        "improved": 0,
+        "recovered": 0,
+        "seconds": 55.026106,
+        "tokensPerItem": 208,
+        "toolsPerItem": 2.6667,
+        "modelsPerItem": 0.3333,
+        "manualPerItem": 0,
+        "retriedPerItem": 0.3333,
+        "failedPerItem": 0,
+        "perMinute": 3.271,
+        "improvementRate": null,
+        "moneyPerItem": null
+      }
+    },
+    "integration": {
+      "document": {
+        "items": 2,
+        "jobs": 2,
+        "failed": 0,
+        "manual": 1,
+        "retried": 1,
+        "models": 8,
+        "tools": 13,
+        "tokens": 3273,
+        "retested": 0,
+        "improved": 0,
+        "recovered": 0,
+        "seconds": 10.084803,
+        "tokensPerItem": 1636.5,
+        "toolsPerItem": 6.5,
+        "modelsPerItem": 4,
+        "manualPerItem": 0.5,
+        "retriedPerItem": 0.5,
+        "failedPerItem": 0,
+        "perMinute": 11.899,
+        "improvementRate": null,
+        "moneyPerItem": null
+      },
+      "lot": {
+        "items": 22,
+        "jobs": 5,
+        "failed": 0,
+        "manual": 0,
+        "retried": 0,
+        "models": 0,
+        "tools": 34,
+        "tokens": 0,
+        "retested": 0,
+        "improved": 0,
+        "recovered": 0,
+        "seconds": 27.501611,
+        "tokensPerItem": 0,
+        "toolsPerItem": 1.5455,
+        "modelsPerItem": 0,
+        "manualPerItem": 0,
+        "retriedPerItem": 0,
+        "failedPerItem": 0,
+        "perMinute": 47.997,
+        "improvementRate": null,
+        "moneyPerItem": null
+      }
+    }
+  },
+  "sustained": {
+    "batches": [
+      {
+        "seconds": 13.278,
+        "perMinute": 22.59,
+        "calls": {
+          "index_lot": 5,
+          "embed_lot": 5,
+          "completion_report": 5
+        },
+        "staged": 5,
+        "manual": 0,
+        "failed": 0,
+        "retried": 0,
+        "tokens": 0
+      },
+      {
+        "seconds": 13.058,
+        "perMinute": 22.97,
+        "calls": {
+          "index_lot": 5,
+          "completion_report": 5
+        },
+        "staged": 5,
+        "manual": 0,
+        "failed": 0,
+        "retried": 0,
+        "tokens": 0
+      },
+      {
+        "seconds": 13.681,
+        "perMinute": 21.93,
+        "calls": {
+          "index_lot": 5,
+          "completion_report": 5
+        },
+        "staged": 5,
+        "manual": 0,
+        "failed": 0,
+        "retried": 0,
+        "tokens": 0
+      }
+    ],
+    "rounds": [
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 146,
+        "endMs": 146,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 57,
+        "endMs": 58,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 121,
+        "endMs": 121,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 115,
+        "endMs": 116,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 117,
+        "endMs": 118,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 75,
+        "endMs": 75,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 165,
+        "endMs": 165,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 160,
+        "endMs": 161,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 122,
+        "endMs": 122,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 70,
+        "endMs": 70,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 134,
+        "endMs": 134,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 54,
+        "endMs": 54,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 210,
+        "endMs": 210,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 103,
+        "endMs": 104,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 152,
+        "endMs": 153,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 55,
+        "endMs": 55,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 159,
+        "endMs": 160,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 73,
+        "endMs": 73,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 139,
+        "endMs": 139,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 113,
+        "endMs": 113,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 129,
+        "endMs": 130,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 161,
+        "endMs": 162,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 121,
+        "endMs": 121,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 85,
+        "endMs": 86,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 170,
+        "endMs": 170,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 152,
+        "endMs": 152,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 112,
+        "endMs": 112,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 147,
+        "endMs": 148,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 118,
+        "endMs": 118,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 151,
+        "endMs": 152,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 135,
+        "endMs": 135,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 167,
+        "endMs": 168,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 181,
+        "endMs": 182,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 84,
+        "endMs": 84,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "lot",
+        "status": "completed",
+        "code": null,
+        "firstMs": 169,
+        "endMs": 169,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      },
+      {
+        "chosen": false,
+        "previews": 1,
+        "case": "sessions",
+        "status": "completed",
+        "code": null,
+        "firstMs": 75,
+        "endMs": 76,
+        "events": 7,
+        "sources": 0,
+        "match": true
+      }
+    ],
+    "unitPrice": null,
+    "completed": 36,
+    "first": {
+      "p50": 122,
+      "p95": 181
+    },
+    "end": {
+      "p50": 122,
+      "p95": 182
+    }
+  },
+  "timing": {
+    "method": "fixture-replay",
+    "node": {
+      "acceptedMs": [
+        24,
+        16,
+        14,
+        18,
+        18,
+        16
+      ],
+      "dispatchMs": [
+        88,
+        73,
+        71,
+        62,
+        68,
+        65
+      ]
+    },
+    "python": {
+      "acceptedMs": [
+        6,
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "dispatchMs": [
+        53,
+        39,
+        36,
+        36,
+        38,
+        39
+      ]
+    }
+  },
+  "intents": {
+    "cases": [
+      "detail",
+      "painting-and-pickup",
+      "recommend",
+      "remote"
+    ],
+    "checks": [
+      1,
+      2,
+      3,
+      3
+    ],
+    "initial": {
+      "passed": [
+        1,
+        2,
+        3,
+        0
+      ],
+      "endMs": [
+        115,
+        1681,
+        9447,
+        15019
+      ]
+    },
+    "recheck": {
+      "passed": [
+        1,
+        2,
+        3,
+        3
+      ],
+      "endMs": [
+        138,
+        703,
+        12857,
+        3534
+      ]
+    }
+  },
+  "trace": {
+    "api": 1,
+    "worker1": 4,
+    "worker2": 4,
+    "tools": 4,
+    "domains": [
+      "auction",
+      "knowledge"
+    ]
+  },
+  "drill": {
+    "emptyBefore": true,
+    "afterRestartIdle": true,
+    "pythonEndMs": [
+      138,
+      104,
+      92
+    ],
+    "nodeRollbackEndMs": [
+      1955,
+      3693,
+      2431
+    ],
+    "choices": 2,
+    "stale": 409,
+    "confirm": 202,
+    "duplicate": 200,
+    "sameReceipt": true
+  },
+  "probe": {
+    "algorithm": "document-feedback-v5",
+    "setHash": "11d20351abb130f0f29d1e707192a57b6e2d00ab6ff75a1aa95ca04d16301a06",
+    "humanPassed": [
+      0,
+      1
+    ],
+    "humanTotal": 1,
+    "generatedPassed": [
+      2,
+      4
+    ],
+    "generatedTotal": 5,
+    "generatedHits": [
+      1,
+      3
+    ],
+    "answerable": 4,
+    "remaining": "negation",
+    "action": "merge_context",
+    "pages": [
+      1,
+      2
+    ],
+    "confirmed": true,
+    "staged": false
+  }
+}

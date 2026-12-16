@@ -1,6 +1,8 @@
 # Agent-Demo
 An AI Customer Support Agent Demo
 
+> **Python 迁移分支**　[隔离启动与演练](backend/README.md) · [82 项对照表](docs/python-matrix.md) · [本轮实测](docs/task039-validation.md)。Python 使用 5174 / 3002，以下原说明与说明书描述 Node.js 日常版本。
+
 **多 Agent 项目说明书**　[阅读 PDF](output/pdf/project-handbook.pdf) · [打开网页版](docs/project-handbook.html)
 
 从齐白石《有余图》的一次咨询了解整体架构、在线客服、离线入库、技术取舍和验收标准。网页版可在本地浏览器中直接打开。

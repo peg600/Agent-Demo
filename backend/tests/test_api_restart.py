@@ -45,12 +45,13 @@ async def server_process():
     import uvicorn
 
     from gard import chat_worker
-    from gard.api import create_app
+    from gard.api import conversations, create_app
     from gard.repositories.dispatch import Dispatch
 
     if os.getenv("GARD_DATABASE") != "gard_python_api":
         raise RuntimeError("Test process requires the dedicated API database")
-    chat_worker.trace = lambda _: None
+    # stdout is the restart test control channel. Telemetry has a dedicated suite.
+    chat_worker.trace = conversations.trace = lambda _: None
     app = create_app(idle_seconds=0.05)
     server = uvicorn.Server(
         uvicorn.Config(app, access_log=False, log_level="error", loop="asyncio")

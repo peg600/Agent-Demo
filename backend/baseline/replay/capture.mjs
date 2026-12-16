@@ -177,13 +177,21 @@ async function capture(base, repository) {
     clientMessageId: '33333333-3333-4333-8333-333333333333',
     content: '模拟查询 A、B，再根据 A 查 C',
   };
+  const start = performance.now();
   const accepted = await request(conversation + '/messages', 202, input);
+  const acceptedMs = performance.now() - start;
   const duplicate = await request(conversation + '/messages', 200, input);
   assert.equal(accepted.duplicate, false);
   assert.equal(accepted.processing, 'queued');
   assert.deepEqual(duplicate, { ...accepted, duplicate: true });
   await request(conversation + '/messages', 409, { ...input, content: '模拟冲突' });
+  const claimed = performance.now();
   await answer(repository, accepted.runId);
+  if (process.argv[2] === '--measure')
+    console.log({
+      acceptedMs: Math.round(acceptedMs),
+      dispatchMs: Math.round(performance.now() - claimed),
+    });
   const runPath = '/api/runs/' + accepted.runId + '/events';
   const chatPath = conversation + '/events';
   const run = await stream(base, cookie, runPath);
@@ -266,6 +274,9 @@ try {
   await prepare(client);
   const base = await app.listen({ host: '127.0.0.1', port: 0 });
   const trace = await capture(base, repository);
+  if (process.argv[2] === '--measure') {
+    for (let i = 1; i < 6; i++) await capture(base, repository);
+  }
   const fixture = new URL('node.json', import.meta.url);
   const actual = normalize(trace);
   if (process.argv[2] === '--record') await writeFile(fixture, actual);

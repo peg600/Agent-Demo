@@ -22,6 +22,34 @@ def claim(text, mode="standard"):
     return {"input": text, "executionMode": mode, "history": []}
 
 
+@pytest.mark.parametrize("mode", ["standard", "read_only"])
+async def test_remote_without_filters_still_requires_eligibility(mode):
+    model = Simulated()
+    plans = await plan(claim("我不能到现场，推荐适合远程参与的拍品并说明流程。", mode), model)
+    a, procedure, combine = plans
+    assert a["visibility"] == "internal" and a["arguments"]["lot"]["mode"] == "recommend"
+    assert procedure["type"] == "knowledge" and not procedure["dependsOn"]
+    assert combine["type"] == "synthesis" and combine["combine"]["channel"] == "remote"
+    assert not model.calls
+    for q in (
+        "推荐不支持电话竞投的作品",
+        "请推荐适合远程参与的齐白石拍品",
+        "推荐支持线上竞投的作品，排除图录2608",
+        "推荐支持线上参拍的作品并预约",
+    ):
+        assert shortcut(q, mode) is None
+
+
+async def test_quoted_session_preserves_the_event_and_leaves_the_hall_ambiguous():
+    model = Simulated()
+    (one,) = await plan(claim("请查中国嘉德2026年秋拍的“大观”专场详情，在哪个拍卖厅？"), model)
+    assert one["arguments"]["eventQuery"] == "中国嘉德2026年秋拍"
+    assert one["arguments"]["q"] == "大观" and "selectedSession" not in one
+    assert not model.calls
+    assert shortcut("查2026年春拍的“大观”专场详情，保证金多少？", "standard") is None
+    assert shortcut("查2026年秋拍的“大观”专场详情，另外帮我预约", "standard") is None
+
+
 async def test_deterministic_routes():
     model = Simulated()
     for question, expected in [

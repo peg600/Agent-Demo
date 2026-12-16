@@ -6,6 +6,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 import httpx
@@ -245,6 +246,18 @@ async def test_worker_advisory_readiness(api, monkeypatch):
     assert (await client.get("/health/ready")).status_code == 503
 
 
+async def test_manifest_cannot_fall_back_after_real_pool_shutdown():
+    from psycopg_pool import PoolClosed
+
+    from gard.agents import policy
+    from gard.db.online import open_pool
+
+    async with open_pool() as pool:
+        assert await policy._manifest(pool)
+    with pytest.raises(PoolClosed):
+        await policy._manifest(pool)
+
+
 async def test_catalogue(api):
     client, _ = api
     listing = (await client.get("/api/auction-events")).json()
@@ -253,6 +266,21 @@ async def test_catalogue(api):
     assert parent["sessionCount"] == 44
     event = (await client.get("/api/auction-events/" + parent["id"])).json()
     assert len(event["sessions"]) == 44
+    ids = []
+    for page in range(1, 10):
+        data = (
+            await client.get(
+                "/api/auction-sessions",
+                params={"eventId": parent["id"], "page": page, "pageSize": 5},
+            )
+        ).json()
+        assert (
+            data["total"] == 44
+            and data["page"] == page
+            and len(data["data"]) == (5 if page < 9 else 4)
+        )
+        ids.extend(s["id"] for s in data["data"])
+    assert len(set(ids)) == 44 and set(ids) == {s["id"] for s in event["sessions"]}
     sample = "gd-2026-cn006-008-024"
     detail = (await client.get("/api/auction-sessions/" + sample)).json()
     assert detail["event"]["id"] == parent["id"]
@@ -333,6 +361,7 @@ async def deliver_current_run(pool, run):
     ]
     assert await queue.dispatch(parent, plan)
     first, second = await queue.claim_task(), await queue.claim_task()
+    assert await queue.claim_task() is None
     for key in "ACB":
         task = first if key == "A" else second if key == "B" else await queue.claim_task()
         assert await queue.complete(
@@ -349,21 +378,39 @@ async def deliver_current_run(pool, run):
 
 
 async def test_node_trajectory(api):
+    for _ in range(6 if os.getenv("GARD_MEASURE_REPLAY") else 1):
+        await replay(api)
+
+
+async def replay(api):
     client, pool = api
+    client.cookies.clear()
     golden = json.loads(
         (Path(__file__).parents[1] / "baseline/replay/node.json").read_text(encoding="utf8")
     )
     links = {}
+    accepted_ms = None
     for index, step in enumerate(golden["http"]):
         path = step["path"]
         for node, local in links.items():
             path = path.replace(node, local)
         if index == 9:
+            start = perf_counter()
             await mock_delivery(pool, links[golden["http"][6]["response"]["runId"]])
+            if os.getenv("GARD_MEASURE_REPLAY"):
+                print(
+                    {
+                        "acceptedMs": accepted_ms,
+                        "dispatchMs": round(1000 * (perf_counter() - start)),
+                    }
+                )
+        start = perf_counter()
         if "body" in step:
             actual = await client.post(path, json=step["body"], headers={"Origin": step["origin"]})
         else:
             actual = await client.get(path)
+        if index == 6:
+            accepted_ms = round(1000 * (perf_counter() - start))
         assert actual.status_code == step["status"]
         compare(actual.json(), step["response"], links)
     run = "/api/runs/" + links[golden["http"][6]["response"]["runId"]] + "/events"

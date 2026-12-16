@@ -801,6 +801,29 @@ async def test_synthesis_only_rebuilt_from_leased_proof_and_valid_lot(queue, rel
     assert (await parent(db, run))["status"] == "completed"
 
 
+async def test_targeted_retry_of_a_synthetic_unversioned_run(queue):
+    dispatch, db, run = queue
+    assert await dispatch.dispatch(await dispatch.claim_run(), plans("AB"))
+    a, b = await dispatch.claim_task(), await dispatch.claim_task()
+    await dispatch.complete(b, answer("B"))
+    await dispatch.fail(a, "TOOL_UNAVAILABLE")
+    # Model an old producer on an isolated copy. Do not access or import real Node runs.
+    saved = {"answer": "保留原项", "sources": []}
+    async with db.transaction():
+        await db.execute(
+            """UPDATE app.workflow_tasks SET plan=plan-'schemaVersion',
+            result=CASE WHEN task_id='B' THEN %s ELSE result END WHERE run_id=%s""",
+            (Jsonb(saved), run),
+        )
+        assert await retry(db, run, "A")
+    new = await dispatch.claim_task()
+    assert new["task"]["taskId"] == "A" and "schemaVersion" not in new["task"]
+    assert not await dispatch.claim_task()
+    assert await dispatch.complete(new, {"answer": "重试成功", "sources": []})
+    assert (await branch(db, run, "B"))["result"] == saved
+    assert (await parent(db, run))["status"] == "completed"
+
+
 async def test_retry_rebinds_blocked_descendant_but_preserves_successful_sibling(queue):
     dispatch, db, run = queue
     assert await dispatch.dispatch(await dispatch.claim_run(), plans())

@@ -10,6 +10,7 @@ x-node: &node
   volumes: ["./node-entry.mjs:/app/node-entry.mjs:ro"]
   entrypoint: ["node", "node-entry.mjs"]
   environment:
+    GARD_MATCH_LIMITS: ${GARD_MATCH_LIMITS:-0}
     API_HOST: "0.0.0.0"
     API_PORT: "3001"
     WEB_ORIGIN: "http://127.0.0.1:5174"

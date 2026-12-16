@@ -1,0 +1,680 @@
+{
+  "before": {
+    "concurrency": 1,
+    "rounds": 3,
+    "cases": [
+      "painting-and-pickup",
+      "ambiguous-hall",
+      "unpublished-deposit"
+    ],
+    "services": {
+      "3002": {
+        "count": 9,
+        "ms": 16751,
+        "completed": 9,
+        "matched": 8,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 137,
+          "p95": 5678
+        },
+        "endMs": {
+          "p50": 664,
+          "p95": 5704
+        },
+        "requestsPerSecond": 0.537,
+        "postRunMiB": 232.91,
+        "lockWaitSamples": 43,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 7,
+        "tools": 40,
+        "claims": 19,
+        "routeMatches": 8,
+        "dependencyCountMatches": 9,
+        "quality": {
+          "attempts": 9,
+          "completedAndMatched": 8,
+          "generalCases": 3,
+          "generalWithSession": 0,
+          "supported": 3,
+          "choiceCases": 3,
+          "recovered": 2,
+          "scopeCases": 3,
+          "edgeAndScope": 3,
+          "abstained": 3,
+          "wrongScope": 0
+        },
+        "tokens": {
+          "input_tokens": 10461,
+          "output_tokens": 2200
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 91,
+              "endMs": 1694,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3811,
+              "endMs": 3960,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 137,
+              "endMs": 137,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 81,
+              "endMs": 664,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 5678,
+              "endMs": 5704,
+              "events": 7,
+              "sources": 0,
+              "match": false
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 132,
+              "endMs": 132,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 57,
+              "endMs": 539,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 3204,
+              "endMs": 3322,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 143,
+              "endMs": 143,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 9,
+        "ms": 10697,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 653,
+          "p95": 1323
+        },
+        "endMs": {
+          "p50": 1012,
+          "p95": 1800
+        },
+        "requestsPerSecond": 0.841,
+        "postRunMiB": 202.17,
+        "lockWaitSamples": 43,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 9,
+        "tools": 54,
+        "claims": 21,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "quality": {
+          "attempts": 9,
+          "completedAndMatched": 9,
+          "generalCases": 3,
+          "generalWithSession": 0,
+          "supported": 3,
+          "choiceCases": 3,
+          "recovered": 3,
+          "scopeCases": 3,
+          "edgeAndScope": 3,
+          "abstained": 3,
+          "wrongScope": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1323,
+              "endMs": 1800,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 242,
+              "endMs": 1012,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 630,
+              "endMs": 630,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 653,
+              "endMs": 1451,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 796,
+              "endMs": 981,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1236,
+              "endMs": 1236,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1190,
+              "endMs": 1700,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 185,
+              "endMs": 986,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 532,
+              "endMs": 532,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ],
+        "peakConnections": {
+          "api-1": 6,
+          "worker-1": 6,
+          "worker-2": 6
+        },
+        "tokens": {
+          "input_tokens": 4350,
+          "output_tokens": 228
+        }
+      }
+    },
+    "limits": {
+      "connectionsPerProcess": 10,
+      "maxOutputTokens": 1800,
+      "cpusPerProcess": 1,
+      "MiBPerProcess": 768,
+      "workers": 2
+    }
+  },
+  "after": {
+    "concurrency": 1,
+    "rounds": 3,
+    "cases": [
+      "painting-and-pickup",
+      "ambiguous-hall",
+      "unpublished-deposit"
+    ],
+    "services": {
+      "3002": {
+        "count": 9,
+        "ms": 5923,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 130,
+          "p95": 191
+        },
+        "endMs": {
+          "p50": 238,
+          "p95": 1869
+        },
+        "requestsPerSecond": 1.52,
+        "postRunMiB": 233.26,
+        "lockWaitSamples": 24,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 3,
+        "tools": 45,
+        "claims": 21,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "quality": {
+          "attempts": 9,
+          "completedAndMatched": 9,
+          "generalCases": 3,
+          "generalWithSession": 0,
+          "supported": 3,
+          "choiceCases": 3,
+          "recovered": 3,
+          "scopeCases": 3,
+          "edgeAndScope": 3,
+          "abstained": 3,
+          "wrongScope": 0
+        },
+        "tokens": {
+          "input_tokens": 2790,
+          "output_tokens": 45
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 191,
+              "endMs": 1869,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 107,
+              "endMs": 238,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 153,
+              "endMs": 153,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 151,
+              "endMs": 1723,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 132,
+              "endMs": 258,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 130,
+              "endMs": 130,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 77,
+              "endMs": 749,
+              "events": 16,
+              "sources": 6,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 110,
+              "endMs": 180,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 121,
+              "endMs": 121,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ]
+      },
+      "3003": {
+        "count": 9,
+        "ms": 9442,
+        "completed": 9,
+        "matched": 9,
+        "timeouts": 0,
+        "firstMs": {
+          "p50": 654,
+          "p95": 1244
+        },
+        "endMs": {
+          "p50": 939,
+          "p95": 1364
+        },
+        "requestsPerSecond": 0.953,
+        "postRunMiB": 197.47,
+        "lockWaitSamples": 24,
+        "peakObservedLockWaiters": 0,
+        "runs": 9,
+        "models": 9,
+        "tools": 54,
+        "claims": 21,
+        "routeMatches": 9,
+        "dependencyCountMatches": 9,
+        "quality": {
+          "attempts": 9,
+          "completedAndMatched": 9,
+          "generalCases": 3,
+          "generalWithSession": 0,
+          "supported": 3,
+          "choiceCases": 3,
+          "recovered": 3,
+          "scopeCases": 3,
+          "edgeAndScope": 3,
+          "abstained": 3,
+          "wrongScope": 0
+        },
+        "rounds": [
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 853,
+              "endMs": 1364,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 171,
+              "endMs": 918,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 624,
+              "endMs": 625,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 560,
+              "endMs": 916,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 320,
+              "endMs": 526,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1244,
+              "endMs": 1244,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ],
+          [
+            {
+              "chosen": false,
+              "previews": 2,
+              "case": "painting-and-pickup",
+              "status": "completed",
+              "code": null,
+              "firstMs": 654,
+              "endMs": 1105,
+              "events": 13,
+              "sources": 3,
+              "match": true
+            },
+            {
+              "chosen": true,
+              "previews": 3,
+              "case": "ambiguous-hall",
+              "status": "completed",
+              "code": null,
+              "firstMs": 733,
+              "endMs": 939,
+              "events": 12,
+              "sources": 0,
+              "match": true
+            },
+            {
+              "chosen": false,
+              "previews": 1,
+              "case": "unpublished-deposit",
+              "status": "completed",
+              "code": null,
+              "firstMs": 1226,
+              "endMs": 1227,
+              "events": 11,
+              "sources": 0,
+              "match": true
+            }
+          ]
+        ],
+        "peakConnections": {
+          "api-1": 6,
+          "worker-1": 6,
+          "worker-2": 6
+        },
+        "tokens": {
+          "input_tokens": 4350,
+          "output_tokens": 224
+        }
+      }
+    },
+    "limits": {
+      "connectionsPerProcess": 10,
+      "maxOutputTokens": 1800,
+      "cpusPerProcess": 1,
+      "MiBPerProcess": 768,
+      "workers": 2
+    }
+  }
+}

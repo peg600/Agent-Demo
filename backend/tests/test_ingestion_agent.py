@@ -261,7 +261,7 @@ def answers(hit, regressed=False):
     ]
 
 
-@pytest.mark.parametrize("case", ["fixed", "regression", "no_improvement"])
+@pytest.mark.parametrize("case", ["fixed", "regression", "no_improvement", "partial_improvement"])
 async def test_i8_02_i8_03_feedback_same_questions_and_local_repair(case):
     initial = blocks(GOOD, OTHER, "请提前预约。")
     initial_target = candidate(initial)
@@ -283,9 +283,9 @@ async def test_i8_02_i8_03_feedback_same_questions_and_local_repair(case):
 
     script = (
         questions()
-        + answers(False)
+        + answers(False, case == "partial_improvement")
         + choose("merge_context")
-        + answers(case != "no_improvement", case == "regression")
+        + answers(case != "no_improvement", case in ("regression", "partial_improvement"))
     )
     result = await feedback(
         rt(*script), initial, initial_target, GOLD, search=search, replace=replace
@@ -294,11 +294,14 @@ async def test_i8_02_i8_03_feedback_same_questions_and_local_repair(case):
     assert queries[:3] == queries[3:]
     before, after = result["reports"]
     assert before["setHash"] == after["setHash"] and before["target"] != after["target"]
-    assert before["human"]["hits"] == 0 and before["generated"]["passed"] == 2
+    assert before["human"]["hits"] == 0 and before["generated"]["passed"] == (
+        1 if case == "partial_improvement" else 2
+    )
     assert (
         result["review"]
         == {
             "fixed": None,
+            "partial_improvement": "partial_improvement",
             "regression": "retrieval_regression",
             "no_improvement": "no_improvement",
         }[case]

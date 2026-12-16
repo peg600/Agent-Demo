@@ -21,6 +21,7 @@ const url = new URL('postgresql://gard_python_owner@gard-python-postgres-1/' + d
 url.password = password;
 const env = {
   ...process.env,
+  GARD_MATCH_LIMITS: action === 'matched' ? '1' : '0',
   DATABASE_URL: url.href,
   SESSION_SECRET: createHmac('sha256', password).update('node-compare').digest('hex'),
   DEEPSEEK_CHAT_MODEL: daily.DEEPSEEK_CHAT_MODEL || 'deepseek-flash',
@@ -91,7 +92,7 @@ async function seed() {
     await Promise.all([from.end(), to.end()]);
   }
 }
-if (action === 'up') {
+if (action === 'up' || action === 'matched') {
   const id = docker(['image', 'inspect', 'gard-agent:local', '--format', '{{.Id}}'], false).trim();
   assert.equal(id, 'sha256:8e5504c773ce4944c77eaabc842b43db8fa306d5d073bcaaf62e94d9bbebce53');
   const pg = ['exec', 'gard-python-postgres-1'];
@@ -114,6 +115,16 @@ if (action === 'up') {
     docker([...pg, 'createdb', '-U', owner, db]);
   compose('run', '--rm', '--no-deps', 'init');
   await seed();
-  compose('up', '--wait', '--pull', 'never', '--scale', 'worker=2', 'api', 'worker');
+  compose(
+    'up',
+    ...(action === 'matched' ? ['--force-recreate'] : []),
+    '--wait',
+    '--pull',
+    'never',
+    '--scale',
+    'worker=2',
+    'api',
+    'worker',
+  );
 } else if (action === 'stop') compose('stop', 'api', 'worker');
-else throw Error('Use up or stop');
+else throw Error('Use up, matched or stop');

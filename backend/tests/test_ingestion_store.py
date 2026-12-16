@@ -323,7 +323,7 @@ async def test_failed_replacement_keeps_head_and_shared_ref(batch):
 
 
 async def test_remember_late_cancelled_and_document_revision(batch):
-    store, releases, _, _, key = batch
+    store, releases, db, _, key = batch
     job = await store.enqueue([sample(key)])
     c = await store.claim(job)
     ds = uuid4().hex
@@ -367,6 +367,41 @@ async def test_remember_late_cancelled_and_document_revision(batch):
     assert await store.finish(new, candidate=candidate, report={"passed": True})
     identifier = (await store.status(revision))["items"][0]["releaseId"]
     assert (await releases.get(identifier))["kind"] == "document"
+    await releases.approve(identifier)
+    scope = {"kind": "session", "eventId": "gd-2026-cn006", "sessionId": CAT["sessionId"]}
+    for change in [
+        {"kind": "general", "role": "buyer"},
+        {"kind": "general", "channel": "online"},
+        scope,
+        scope | {"lotId": "1126060272"},
+    ]:
+        await db.execute(
+            "UPDATE app.release_versions SET ref=jsonb_set(ref,'{scope}',%s) WHERE id=%s",
+            (Jsonb(change), identifier),
+        )
+        with pytest.raises(ValueError, match="digest"):
+            await releases.publish(identifier, ok)
+    assert (await one(db, "SELECT current_id FROM app.release_heads WHERE source_key=%s", (key,)))[
+        "current_id"
+    ] is None
+
+
+async def test_three_outcomes_in_one_job(batch):
+    store, _, _, key, document = batch
+    job = await store.enqueue([sample(key), sample(document), sample("invalid:" + uuid4().hex)])
+    staged, problem, error = [await store.claim(job) for _ in range(3)]
+    assert await store.finish(
+        staged,
+        candidate={"kind": "lot", "ref": lot(key), "catalogue": CAT},
+        report={"passed": True},
+    )
+    assert await store.finish(problem, "needs_review", report={"issues": ["manual"]})
+    assert await store.fail(error, "TEMPORARY")
+    summary = await store.status(job)
+    assert summary["state"] == "partial" and summary["total"] == 3
+    assert summary["failed"] == summary["staged"] == summary["needsReview"] == 1
+    assert await store.retry(job)
+    assert (await store.claim(job))["itemId"] == error["itemId"]
 
 
 async def test_cancel_inflight_and_reconcile_orphan(batch):

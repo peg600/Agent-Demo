@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from gard.adapters.deepseek import DeepSeek
+from gard.observe import event_record
 from gard.runtime import Decision, Fault, Owner, Runtime, Tool
 
 
@@ -103,11 +104,22 @@ async def test_r2_03(monkeypatch):
             },
         )
 
-    rt = build(model=DeepSeek(transport=httpx.MockTransport(request)))
+    spans = []
+    rt = build(
+        AsyncMock(return_value={"n": 2}),
+        model=DeepSeek(transport=httpx.MockTransport(request)),
+        observe=lambda event: spans.append(event_record(event)),
+    )
     assert (await rt.generate("test", Args, "secret", {"a": "private"})).n == 5
     assert rt.reserve.await_count == 2 and rt.events[-1]["total_tokens"] == 10
     assert "private" not in json.dumps(rt.events)
     assert "secret" not in json.dumps(rt.events)
+    await rt.call("search", {"n": 1})
+    assert len(spans) == 3 and len({s["trace"] for s in spans}) == 1
+    assert len({s["metadata"]["task"] for s in spans}) == 1
+    assert [s["metadata"]["attempt"] for s in spans] == [1, 2, 1]
+    assert [s["metadata"]["kind"] for s in spans] == ["model", "model", "tool"]
+    assert sum(s["metadata"].get("total_tokens", 0) for s in spans) == 10
 
 
 async def test_r2_04():
