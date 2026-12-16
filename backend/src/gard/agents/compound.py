@@ -54,7 +54,9 @@ def parse(question: str) -> Clauses | None:
         general = GENERAL.fullmatch(parts[2])
         if not general:
             return None
-        pickup = general["question"]
+        # Preserve the permission question. Ask for its conditions in the same
+        # independent task, without assuming consent or supplying a policy answer.
+        pickup = general["question"] + "？如可代领，代理人需携带哪些授权材料和证件？"
     if item := ITEM.fullmatch(parts[0]):
         return Clauses(*parts[:2], pickup, code=int(item["code"]))
     author = AUTHOR.fullmatch(parts[0])

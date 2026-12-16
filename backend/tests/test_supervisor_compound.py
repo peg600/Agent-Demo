@@ -44,6 +44,10 @@ async def test_compound_exact_constraints(case, mode, monkeypatch):
     if rest:
         assert rest[0]["type"] == "knowledge" and "提货" in rest[0]["question"]
         assert not rest[0]["dependsOn"] and not rest[0].get("bindings")
+        original, condition = rest[0]["question"].rstrip("？").split("？")
+        assert original in case["question"] and "如可代领" in condition
+        assert "授权材料" in condition and "证件" in condition
+        assert case["term"] not in rest[0]["question"]
     if isinstance(case["selector"], str):
         assert auction["arguments"]["lot"] == {"mode": "recommend", "artistName": case["selector"]}
         r.model.generate.assert_awaited_once()
