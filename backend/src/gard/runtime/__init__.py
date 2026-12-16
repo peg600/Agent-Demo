@@ -77,7 +77,8 @@ class Runtime:
         tools=(),
         allowed=(),
         host=(),
-        reserve,
+        reserve=None,
+        journal=None,
         model=None,
         deadline: float,
         max_tools=5,
@@ -115,6 +116,9 @@ class Runtime:
         self.reserve, self.model, self.revision, self.observe = reserve, model, revision, observe
         self.deadline, self.timeout = deadline, timeout
         self.max_tools, self.max_rounds = max_tools, max_rounds
+        if (journal is None) == (reserve is None) or (journal and role != "ingestion"):
+            raise Fault("INVALID_INPUT")
+        self.journal = journal
         self.calls = 0
         self.seen = set()
         self.registry = {}
@@ -161,11 +165,18 @@ class Runtime:
                     self.calls += 1
                     if self.calls > self.max_tools:
                         raise Fault("BUDGET_EXHAUSTED")
-                if not await self.reserve(kind):
-                    raise Fault("BUDGET_EXHAUSTED")
-                if monotonic() >= end:
-                    raise Fault("TIMEOUT")
-                result = await callback(event)
+
+                async def invoke(record):
+                    if monotonic() >= end:
+                        raise Fault("TIMEOUT")
+                    return await callback(record)
+
+                if self.journal:
+                    result = await self.journal(event, invoke)
+                else:
+                    if not await self.reserve(kind):
+                        raise Fault("BUDGET_EXHAUSTED")
+                    result = await invoke(event)
                 if monotonic() >= end:
                     raise Fault("TIMEOUT")
                 event["status"] = "ok"

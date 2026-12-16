@@ -1,0 +1,24 @@
+[
+  {
+    "file": "rules.txt",
+    "key": "demo-pickup-v1",
+    "title": "隔离演练提货规则",
+    "url": null,
+    "scope": {
+      "kind": "general"
+    },
+    "template": "auto",
+    "effectiveAt": "2026-01-01T00:00:00Z",
+    "expiresAt": "2030-01-01T00:00:00Z",
+    "gold": [
+      {
+        "kind": "paraphrase",
+        "query": "办理提货手续需携带什么证件？",
+        "evidence": [
+          "买受人应携带身份证原件"
+        ],
+        "answer": "身份证原件"
+      }
+    ]
+  }
+]

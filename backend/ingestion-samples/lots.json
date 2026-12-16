@@ -1,0 +1,21 @@
+[
+  {
+    "eventId": "gd-2026-cn006",
+    "sessionId": "gd-2026-cn006-008-024",
+    "lotId": "990039001",
+    "itemCode": 903901,
+    "title": "测试用水墨小品",
+    "artistName": "演示画家",
+    "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=903901",
+    "passages": [
+      {
+        "kind": "depiction",
+        "quote": "图中绘游鱼四尾。"
+      },
+      {
+        "kind": "negation",
+        "quote": "不画一笔水。"
+      }
+    ]
+  }
+]

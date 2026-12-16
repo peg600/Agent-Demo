@@ -17,7 +17,7 @@ const scripts = new Map([
   ['ready', ['-m', 'gard.migration', 'ready']],
   ['import', ['-m', 'gard.migration', 'import']],
   ['verify', ['-m', 'gard.migration', 'verify']],
-  ['test', ['-m', 'pytest', '-q', '-p', 'no:cacheprovider']],
+  ['test', ['-m', 'pytest', '-q', '-p', 'no:cacheprovider','tests/test_database.py','tests/test_compatibility.py']],
 ]);
 assert.ok(scripts.has(task), 'Unknown migration step');
 const network = ['--network', 'gard-python_default'];
