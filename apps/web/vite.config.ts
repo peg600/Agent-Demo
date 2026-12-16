@@ -12,13 +12,29 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [vue()],
-    // The isolated Playwright server can run beside the local developer server.
-    ...(process.env.GARD_E2E_DATABASE_URL && { cacheDir: 'node_modules/.vite-e2e' }),
+    // Keep the daily and integration optimizers independent.
+    cacheDir: process.env.GARD_E2E_DATABASE_URL
+      ? 'node_modules/.vite-e2e'
+      : 'node_modules/.vite-' + (env.WEB_PORT || '5173'),
     envDir: projectRoot,
     server: {
       host: '127.0.0.1',
       port: Number(env.WEB_PORT || 5173),
       strictPort: true,
+      fs: {
+        strict: true,
+        allow: ['apps/web', 'packages/contracts', 'node_modules'].map((dir) =>
+          fileURLToPath(new URL('../../' + dir, import.meta.url)),
+        ),
+        deny: [
+          '.env',
+          '.env.*',
+          '*.{crt,pem,env,key,dump}',
+          '**/.git/**',
+          '**/.local/**',
+          '**/backups/**',
+        ],
+      },
       proxy: { '/api': { target }, '/health': { target } },
     },
     preview: { host: '127.0.0.1', port: 4173, strictPort: true },

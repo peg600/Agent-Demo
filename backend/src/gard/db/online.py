@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from .connections import OWNER, check, target_config
+from .connections import DAILY, OWNER, TARGET, check, target_config
 
 DATABASES = frozenset(
     "gard_python_" + s
@@ -16,7 +16,7 @@ DATABASES = frozenset(
 
 def settings():
     name = os.environ["GARD_DATABASE"]
-    check(name in DATABASES, "Dedicated application DB required")
+    check(name == TARGET if DAILY else name in DATABASES, "Dedicated application DB required")
     return {
         **target_config(),
         "dbname": name,

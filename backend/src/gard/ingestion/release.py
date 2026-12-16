@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 
-from gard.db.connections import OWNER, check
+from gard.db.connections import DAILY, OWNER, TARGET, check
 from gard.digests import release_hash
 from gard.schemas.catalogue import Source
 from gard.schemas.lots import LotRef
@@ -32,13 +32,17 @@ async def transaction(pool):
             "SELECT current_database() AS name,current_user AS role,to_regnamespace('drizzle') AS old",
         )
         check(
-            row["name"]
-            in {
-                "gard_python_ingestion",
-                "gard_python_qa",
-                "gard_python_integration",
-                "gard_python_rehearsal",
-            }
+            (
+                row["name"] == TARGET
+                if DAILY
+                else row["name"]
+                in {
+                    "gard_python_ingestion",
+                    "gard_python_qa",
+                    "gard_python_integration",
+                    "gard_python_rehearsal",
+                }
+            )
             and row["role"] == OWNER
             and not row["old"],
             "Not an isolated ingestion database",

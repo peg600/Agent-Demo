@@ -13,9 +13,10 @@ const [original, db, cmd, ...args] = process.argv.slice(2);
 if (
   !original ||
   resolve(original) === resolve(root) ||
-  !['ingestion', 'integration', 'rehearsal'].includes(db)
+  !['ingestion', 'integration', 'rehearsal', 'daily'].includes(db)
 )
   throw Error('Provide Node checkout and isolated database');
+const isDaily = db === 'daily';
 const service = 'gard-local-es01-1';
 const prefix = db === 'ingestion' ? 'gard_python' : 'gard_python_' + db;
 const index = prefix + '_lots_stage_v1';
@@ -115,9 +116,11 @@ function es({ action, id, key, item }) {
     return request('DELETE', '/_doc/' + id + '?refresh=wait_for') ?? true;
   throw Error('Denied');
 }
+const inputDir = isDaily ? '.local/daily-inbox' : '.local/inbox';
+const inbox = join(root, inputDir);
+mkdirSync(inbox, { recursive: true });
+if (!lstatSync(inbox).isDirectory()) throw Error('Invalid inbox');
 if (cmd === 'pause' || cmd === 'resume') {
-  const inbox = join(root, '.local/inbox');
-  mkdirSync(inbox, { recursive: true });
   const marker = join(inbox, '.pause-gard_python_' + db);
   const previous = lstatSync(marker, { throwIfNoEntry: false });
   if (
@@ -132,8 +135,6 @@ if (cmd === 'pause' || cmd === 'resume') {
   console.log('Private Python index ready');
 } else {
   if (['work', 'daemon', 'publish', 'cleanup'].includes(cmd)) initialize();
-  const inbox = join(root, '.local/inbox');
-  mkdirSync(inbox, { recursive: true });
   const daily = parseEnv(readFileSync(join(original, '.env'), 'utf8'));
   const secrets = { DEEPSEEK_CHAT_MODEL: daily.DEEPSEEK_CHAT_MODEL || 'deepseek-flash' };
   if (cmd === 'publish') secrets.PYTHON_ES_API_KEY = temporaryReader(db, { probe: true });
@@ -167,12 +168,16 @@ if (cmd === 'pause' || cmd === 'resume') {
       '--tmpfs',
       '/tmp:size=64m,noexec,nosuid',
       '--network',
-      'gard-python_default',
+      isDaily ? 'gard-daily-db_default' : 'gard-python_default',
+      ...(isDaily ? ['-e', 'GARD_DAILY=1'] : []),
       ...(secrets.RAGFLOW_API_KEY ? ['--network', 'gard-local_ragflow'] : []),
       ...mount('backend', '/project/backend'),
       ...mount('.local/linux-packages', '/opt/deps'),
-      ...mount('.local/migration.env', '/project/.local/migration.env'),
-      ...mount('.local/inbox', '/input'),
+      ...mount(
+        isDaily ? '.local/daily.env' : '.local/migration.env',
+        '/project/.local/migration.env',
+      ),
+      ...mount(inputDir, '/input'),
       '-w',
       '/project/backend',
       '-e',

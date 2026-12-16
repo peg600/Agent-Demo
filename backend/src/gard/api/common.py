@@ -18,7 +18,9 @@ MAX_BODY = 1_048_576
 
 
 def visitor_cookie():
-    # HTTP cookies are scoped to the host, not the port of the Node or Python UI.
+    # Cookies share a host across all three ports. Leave both previous visitors intact.
+    if os.getenv("GARD_DAILY") == "1":
+        return "gard_daily_visitor"
     return "gard_python_visitor" if os.getenv("GARD_ISOLATED_COOKIE") == "1" else "gard_visitor"
 
 

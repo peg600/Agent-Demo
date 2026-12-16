@@ -4,7 +4,16 @@
 def lot_targets(database):
     if database not in {
         "gard_python_" + label
-        for label in ("api", "qa", "forms", "dispatch", "integration", "rehearsal", "ingestion")
+        for label in (
+            "api",
+            "qa",
+            "forms",
+            "dispatch",
+            "integration",
+            "rehearsal",
+            "ingestion",
+            "daily",
+        )
     }:
         raise ValueError("No isolated lot target")
     # Preserve the first staging area's existing data and read alias.

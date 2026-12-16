@@ -1,0 +1,22 @@
+name: gard-daily-db
+services:
+  postgres:
+    image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gard_python_daily
+      POSTGRES_USER: gard_python_owner
+      POSTGRES_PASSWORD: ${GARD_MIGRATION_PASSWORD:?Missing daily secret}
+      TZ: UTC
+      PGDATA: /var/lib/postgresql/19/docker
+    volumes:
+      - type: bind
+        source: G:/Agent-Demo/data/postgres-python-daily
+        target: /var/lib/postgresql
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gard_python_owner", "-d", "gard_python_daily"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

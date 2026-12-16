@@ -1,0 +1,20 @@
+# Only with compose.app.yaml and the daily launcher. Never replace the old app containers.
+x-daily: &daily
+  image: gard-python:daily-040
+  restart: unless-stopped
+  volumes: !override
+    - ../knowledge:/project/knowledge:ro
+    - ../.local/daily.env:/project/.local/migration.env:ro
+  environment:
+    GARD_DAILY: "1"
+    GARD_WEB_ORIGIN: http://127.0.0.1:5173
+services:
+  api:
+    <<: *daily
+    ports: !override ["127.0.0.1:3001:3002"]
+    secrets: [GARD_TRACE_PUBLIC, GARD_TRACE_SECRET]
+  worker:
+    <<: *daily
+networks:
+  app:
+    name: gard-daily-db_default

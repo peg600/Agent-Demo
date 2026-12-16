@@ -10,12 +10,34 @@ from gard.targets import lot_targets
 
 def test_db_owns_unique_pair():
     pairs = [
-        lot_targets("gard_python_" + label) for label in ("ingestion", "integration", "rehearsal")
+        lot_targets("gard_python_" + label)
+        for label in ("ingestion", "integration", "rehearsal", "daily")
     ]
-    assert len({s for pair in pairs for s in pair}) == 6
+    assert len({s for pair in pairs for s in pair}) == 8
+    assert pairs[-1] == ("gard_python_daily_lots_stage_v1", "gard_python_daily_lots_read")
     assert pairs[0] == ("gard_python_lots_stage_v1", "gard_python_lots_read")
     with pytest.raises(ValueError):
         lot_targets("gard_python")
+
+
+def test_daily_database_and_cookie_do_not_overlap(monkeypatch):
+    from gard.api.common import visitor_cookie
+    from gard.db import online
+
+    monkeypatch.setenv("GARD_DATABASE", "gard_python_daily")
+    with pytest.raises(ValueError, match="Dedicated"):
+        online.settings()
+    monkeypatch.setenv("GARD_DAILY", "1")
+    monkeypatch.setenv("GARD_ISOLATED_COOKIE", "1")
+    assert visitor_cookie() == "gard_daily_visitor"
+    monkeypatch.setattr(online, "DAILY", True)
+    monkeypatch.setattr(online, "TARGET", "gard_python_daily")
+    monkeypatch.setattr(online, "target_config", dict)
+    assert online.settings()["dbname"] == "gard_python_daily"
+    for name in ("gard_python_integration", "gard_python_rehearsal", "gard_agent", "gard_python"):
+        monkeypatch.setenv("GARD_DATABASE", name)
+        with pytest.raises(ValueError, match="Dedicated"):
+            online.settings()
 
 
 async def test_other_database_cannot_verify_or_remove():

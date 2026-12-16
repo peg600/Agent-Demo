@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { runEventSchema, conversationEventSchema } from '../../packages/contracts/dist/index.js';
 
+const daily = process.argv[2] === '--daily';
+const url = daily ? 'http://127.0.0.1:5173' : 'http://127.0.0.1:5174';
+const visitor = daily ? 'gard_daily_visitor' : 'gard_python_visitor';
 const browser = await chromium.launch({ headless: true });
 try {
-  const page = await browser.newPage({ baseURL: 'http://127.0.0.1:5174' });
+  const page = await browser.newPage({ baseURL: url });
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.name));
   await page.goto('/chat');
@@ -13,6 +17,7 @@ try {
   const history = page.getByRole('list', { name: '消息历史' });
   const question = '图录2608《有余图》画了几条鱼？';
   await message.fill(question);
+  assert.ok((await page.context().cookies(url)).some((c) => c.name === visitor));
   const accepted = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/messages'),
   );
@@ -70,9 +75,36 @@ try {
     console.log(path.split('/')[0], events.all.length, events.resumed.length);
   }
   // Simulate a stale Python visitor on an old deep link, keeping the Node cookie intact.
-  const url = 'http://127.0.0.1:5174';
+  if (daily) {
+    const posted = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/messages'),
+    );
+    await message.fill('提货需要什么材料？');
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+    const sent = await posted;
+    assert.equal(sent.status(), 202);
+    const rule = (await sent.json()).runId;
+    await page.waitForFunction(
+      async ({ conversation, rule }) => {
+        const response = await fetch('/api/conversations/' + conversation + '/messages');
+        const body = await response.json();
+        return body.data.some(
+          (m) =>
+            m.role === 'assistant' &&
+            m.runId === rule &&
+            m.sources?.some(
+              (s) => s.version && s.documentId && /证件|身份证|提货单|凭证/.test(s.excerpt),
+            ),
+        );
+      },
+      { conversation, rule },
+      { polling: 300, timeout: 22000 },
+    );
+    console.log('Versioned pickup evidence OK');
+    console.log('Synthetic trace', createHash('sha256').update(rule).digest('hex').slice(0, 32));
+  }
   await page.context().addCookies([
-    { name: 'gard_python_visitor', value: 'x'.repeat(43), url },
+    { name: visitor, value: 'x'.repeat(43), url },
     { name: 'gard_visitor', value: 'node-fixture', url },
   ]);
   await page.goto('/chat/' + conversation);

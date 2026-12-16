@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const [task, daily] = process.argv.slice(2);
+const [task, daily, destination = 'migration'] = process.argv.slice(2);
+assert.ok(['migration', 'daily'].includes(destination));
+const isDaily = destination === 'daily';
+if (isDaily) assert.ok(['schema', 'checkpoints', 'ready', 'import', 'verify'].includes(task));
 const scripts = new Map([
   ['reference', ['-m', 'gard.migration', 'reference']],
   ['schema', ['-m', 'alembic', 'upgrade', 'head']],
@@ -31,7 +34,7 @@ const scripts = new Map([
   ],
 ]);
 assert.ok(scripts.has(task), 'Unknown migration step');
-const network = ['--network', 'gard-python_default'];
+const network = ['--network', isDaily ? 'gard-daily-db_default' : 'gard-python_default'];
 const credentials = {};
 if (task === 'import' || task === 'verify') {
   assert.ok(daily && resolve(daily) !== resolve(root), 'Supply the original Node checkout');
@@ -77,7 +80,11 @@ const result = spawnSync(
     '/tmp:rw,noexec,nosuid,size=64m',
     ...network,
     ...mount('backend', '/project/backend'),
-    ...mount('.local/migration.env', '/project/.local/migration.env'),
+    ...(isDaily ? ['-e', 'GARD_DAILY=1'] : []),
+    ...mount(
+      isDaily ? '.local/daily.env' : '.local/migration.env',
+      '/project/.local/migration.env',
+    ),
     ...mount('.local/linux-packages', '/opt/deps'),
     '-w',
     '/project/backend',

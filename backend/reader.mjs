@@ -1,11 +1,24 @@
 import { spawnSync } from 'node:child_process';
-// The existing role is read-only on the original alias. Do not broaden it.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// One daily credential scoped to exactly one read alias. Never change the old role.
+export function dailyReader() {
+  const path = new URL('../.local/daily-lots.key', import.meta.url);
+  if (!existsSync(path)) writeFileSync(path, issue('daily'), { flag: 'wx', mode: 0o600 });
+  const key = readFileSync(path, 'utf8').trim();
+  if (!key) throw Error('Missing daily alias reader');
+  return key;
+}
 export function temporaryReader(db, { probe = false } = {}) {
-  if (!['integration', 'ingestion', 'rehearsal'].includes(db)) throw Error('Unsupported database');
+  if (db === 'daily' && !probe) throw Error('Use the dedicated daily reader');
+  return issue(db, probe ? '5m' : '8h');
+}
+function issue(db, expiration) {
+  if (!['integration', 'ingestion', 'rehearsal', 'daily'].includes(db))
+    throw Error('Unsupported database');
   const alias = (db === 'ingestion' ? 'gard_python' : 'gard_python_' + db) + '_lots_read';
   const body = {
-    name: 'gard-python-local-reader',
-    expiration: probe ? '5m' : '8h',
+    name: expiration ? 'gard-python-local-reader' : 'gard-python-daily-reader',
+    expiration,
     role_descriptors: {
       python_reader: { cluster: [], indices: [{ names: [alias], privileges: ['read'] }] },
     },

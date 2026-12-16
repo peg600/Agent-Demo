@@ -9,7 +9,8 @@ from dotenv import dotenv_values
 
 BACKEND = Path(__file__).resolve().parents[3]
 ROOT = BACKEND.parent
-TARGET = "gard_python"
+DAILY = os.environ.get("GARD_DAILY") == "1"
+TARGET = "gard_python_daily" if DAILY else "gard_python"
 OWNER = "gard_python_owner"
 HOST = "127.0.0.1"
 CONTAINER = os.environ.get("GARD_MIGRATION_CONTAINER") == "1"
@@ -28,8 +29,10 @@ def secret(path: Path, name: str) -> str:
 
 
 def target_config():
+    check(not DAILY or CONTAINER, "Daily DB has no host endpoint")
+    host = "gard-daily-db-postgres-1" if DAILY else "gard-python-postgres-1"
     return {
-        "host": "gard-python-postgres-1" if CONTAINER else HOST,
+        "host": host if CONTAINER else HOST,
         "port": 5432 if CONTAINER else 55433,
         "dbname": TARGET,
         "user": OWNER,
