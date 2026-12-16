@@ -1,0 +1,915 @@
+{
+  "http": [
+    {
+      "method": "POST",
+      "path": "/api/visitor-session",
+      "body": {},
+      "origin": "https://example.invalid",
+      "status": 403,
+      "response": {
+        "error": {
+          "code": "ORIGIN_REJECTED",
+          "message": "请求来源不受信任。"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversations",
+      "status": 401,
+      "response": {
+        "error": {
+          "code": "SESSION_REQUIRED",
+          "message": "访客身份已失效，请重新建立会话。"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/visitor-session",
+      "body": {},
+      "origin": "http://127.0.0.1:5174",
+      "status": 201,
+      "response": {
+        "data": {
+          "expiresAt": "2027-01-15T00:00:00.000Z"
+        }
+      },
+      "cookieAttributes": [
+        "Max-Age=2592000",
+        "Path=/",
+        "Expires=Fri, 15 Jan 2027 00:00:00 GMT",
+        "HttpOnly",
+        "SameSite=Lax"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations",
+      "body": {
+        "clientConversationId": "00000000-0000-4000-8000-000000000001"
+      },
+      "origin": "http://127.0.0.1:5174",
+      "status": 201,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "title": "新会话",
+          "createdAt": "2026-12-16T00:00:00.000Z",
+          "updatedAt": "2026-12-16T00:00:00.000Z",
+          "messageCount": 0
+        },
+        "duplicate": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/messages",
+      "body": {
+        "clientMessageId": "00000000-0000-4000-8000-000000000003",
+        "content": "模拟取消"
+      },
+      "origin": "http://127.0.0.1:5174",
+      "status": 202,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "conversationId": "00000000-0000-4000-8000-000000000002",
+          "clientMessageId": "00000000-0000-4000-8000-000000000003",
+          "role": "user",
+          "content": "模拟取消",
+          "sequence": 1,
+          "createdAt": "2026-12-16T00:00:00.000Z",
+          "runId": "00000000-0000-4000-8000-000000000005",
+          "sources": []
+        },
+        "duplicate": false,
+        "processing": "queued",
+        "runId": "00000000-0000-4000-8000-000000000005"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/runs/00000000-0000-4000-8000-000000000005/cancel",
+      "body": {},
+      "origin": "http://127.0.0.1:5174",
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "conversationId": "00000000-0000-4000-8000-000000000002",
+          "userMessageId": "00000000-0000-4000-8000-000000000004",
+          "status": "cancelled",
+          "createdAt": "2026-12-16T00:00:00.000Z",
+          "updatedAt": "2026-12-16T00:00:00.000Z",
+          "responseDeadlineAt": "2026-12-16T00:00:15.000Z",
+          "errorCode": null,
+          "errorMessage": null,
+          "lastEventSequence": 1,
+          "interruptId": null,
+          "formDraftId": null,
+          "retryableQuestion": false,
+          "retryableTasks": [],
+          "retryableForm": false,
+          "formResumeMessageId": null
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/messages",
+      "body": {
+        "clientMessageId": "00000000-0000-4000-8000-000000000006",
+        "content": "模拟查询 A、B，再根据 A 查 C"
+      },
+      "origin": "http://127.0.0.1:5174",
+      "status": 202,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000007",
+          "conversationId": "00000000-0000-4000-8000-000000000002",
+          "clientMessageId": "00000000-0000-4000-8000-000000000006",
+          "role": "user",
+          "content": "模拟查询 A、B，再根据 A 查 C",
+          "sequence": 2,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "sources": []
+        },
+        "duplicate": false,
+        "processing": "queued",
+        "runId": "00000000-0000-4000-8000-000000000008"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/messages",
+      "body": {
+        "clientMessageId": "00000000-0000-4000-8000-000000000006",
+        "content": "模拟查询 A、B，再根据 A 查 C"
+      },
+      "origin": "http://127.0.0.1:5174",
+      "status": 200,
+      "response": {
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000007",
+          "conversationId": "00000000-0000-4000-8000-000000000002",
+          "clientMessageId": "00000000-0000-4000-8000-000000000006",
+          "role": "user",
+          "content": "模拟查询 A、B，再根据 A 查 C",
+          "sequence": 2,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "sources": []
+        },
+        "duplicate": true,
+        "processing": "queued",
+        "runId": "00000000-0000-4000-8000-000000000008"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/messages",
+      "body": {
+        "clientMessageId": "00000000-0000-4000-8000-000000000006",
+        "content": "模拟冲突"
+      },
+      "origin": "http://127.0.0.1:5174",
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "IDEMPOTENCY_CONFLICT",
+          "message": "重试标识已用于不同内容，请使用新的标识。"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/00000000-0000-4000-8000-000000000008/events?after=14",
+      "status": 400,
+      "response": {
+        "error": {
+          "code": "INVALID_EVENT_CURSOR",
+          "message": "事件游标无效，请重新读取运行状态。"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/events?after=15",
+      "status": 400,
+      "response": {
+        "error": {
+          "code": "INVALID_CURSOR",
+          "message": "事件游标超出范围。"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/runs",
+      "status": 200,
+      "response": {
+        "data": [
+          {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "conversationId": "00000000-0000-4000-8000-000000000002",
+            "userMessageId": "00000000-0000-4000-8000-000000000007",
+            "status": "completed",
+            "createdAt": "2026-12-16T00:00:01.000Z",
+            "updatedAt": "2026-12-16T00:00:01.000Z",
+            "responseDeadlineAt": "2026-12-16T00:00:16.000Z",
+            "errorCode": null,
+            "errorMessage": null,
+            "lastEventSequence": 13,
+            "interruptId": null,
+            "formDraftId": null,
+            "retryableQuestion": false,
+            "retryableTasks": [],
+            "retryableForm": false,
+            "formResumeMessageId": null
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "conversationId": "00000000-0000-4000-8000-000000000002",
+            "userMessageId": "00000000-0000-4000-8000-000000000004",
+            "status": "cancelled",
+            "createdAt": "2026-12-16T00:00:00.000Z",
+            "updatedAt": "2026-12-16T00:00:00.000Z",
+            "responseDeadlineAt": "2026-12-16T00:00:15.000Z",
+            "errorCode": null,
+            "errorMessage": null,
+            "lastEventSequence": 1,
+            "interruptId": null,
+            "formDraftId": null,
+            "retryableQuestion": false,
+            "retryableTasks": [],
+            "retryableForm": false,
+            "formResumeMessageId": null
+          }
+        ],
+        "eventCursor": 14,
+        "previews": []
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversations/00000000-0000-4000-8000-000000000002/messages",
+      "status": 200,
+      "response": {
+        "data": [
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "conversationId": "00000000-0000-4000-8000-000000000002",
+            "clientMessageId": "00000000-0000-4000-8000-000000000003",
+            "role": "user",
+            "content": "模拟取消",
+            "sequence": 1,
+            "createdAt": "2026-12-16T00:00:00.000Z",
+            "runId": "00000000-0000-4000-8000-000000000005",
+            "isFinalAnswer": false,
+            "sources": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "conversationId": "00000000-0000-4000-8000-000000000002",
+            "clientMessageId": "00000000-0000-4000-8000-000000000006",
+            "role": "user",
+            "content": "模拟查询 A、B，再根据 A 查 C",
+            "sequence": 2,
+            "createdAt": "2026-12-16T00:00:01.000Z",
+            "runId": "00000000-0000-4000-8000-000000000008",
+            "isFinalAnswer": false,
+            "sources": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000009",
+            "conversationId": "00000000-0000-4000-8000-000000000002",
+            "clientMessageId": null,
+            "role": "assistant",
+            "content": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+            "sequence": 3,
+            "createdAt": "2026-12-16T00:00:01.000Z",
+            "runId": "00000000-0000-4000-8000-000000000008",
+            "isFinalAnswer": true,
+            "sources": []
+          }
+        ],
+        "nextBeforeSequence": null,
+        "hasMore": false
+      }
+    }
+  ],
+  "run": {
+    "path": "/api/runs/00000000-0000-4000-8000-000000000008/events",
+    "status": 200,
+    "contentType": "text/event-stream; charset=utf-8",
+    "retry": 2000,
+    "events": [
+      {
+        "id": 1,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 1,
+          "type": "run.started",
+          "message": "开始处理问题。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 2,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 2,
+          "type": "plan.ready",
+          "message": "已安排 3 项任务。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 3,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 3,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 4,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 4,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 5,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000014",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 5,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 6,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000015",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 6,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 7,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 7,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 8,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 8,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 9,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 9,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 10,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000019",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 10,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 11,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 11,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 12,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 12,
+          "type": "answer.delta",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 13,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000022",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 13,
+          "type": "run.completed",
+          "message": "回答已保存。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      }
+    ],
+    "idle": false
+  },
+  "chat": {
+    "path": "/api/conversations/00000000-0000-4000-8000-000000000002/events",
+    "status": 200,
+    "contentType": "text/event-stream; charset=utf-8",
+    "retry": 2000,
+    "events": [
+      {
+        "id": 1,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000023",
+          "runId": "00000000-0000-4000-8000-000000000005",
+          "seq": 1,
+          "type": "run.cancelled",
+          "message": "任务已取消。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:00.000Z",
+          "conversationSeq": 1,
+          "userMessageId": "00000000-0000-4000-8000-000000000004"
+        }
+      },
+      {
+        "id": 2,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000010",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 1,
+          "type": "run.started",
+          "message": "开始处理问题。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 2,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 3,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 2,
+          "type": "plan.ready",
+          "message": "已安排 3 项任务。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 3,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 4,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 3,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 4,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 5,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 4,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 5,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 6,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000014",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 5,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 6,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 7,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000015",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 6,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。",
+          "taskId": "A",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 7,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 8,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 7,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 8,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 9,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 8,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 9,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 10,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 9,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 10,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 11,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000019",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 10,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 11,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 12,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 11,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 12,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 13,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 12,
+          "type": "answer.delta",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 13,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 14,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000022",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 13,
+          "type": "run.completed",
+          "message": "回答已保存。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 14,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      }
+    ],
+    "idle": true
+  },
+  "runResume": {
+    "path": "/api/runs/00000000-0000-4000-8000-000000000008/events?after=6",
+    "status": 200,
+    "contentType": "text/event-stream; charset=utf-8",
+    "retry": 2000,
+    "events": [
+      {
+        "id": 7,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 7,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 8,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 8,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 9,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 9,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 10,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000019",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 10,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 11,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 11,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 12,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 12,
+          "type": "answer.delta",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      },
+      {
+        "id": 13,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000022",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 13,
+          "type": "run.completed",
+          "message": "回答已保存。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z"
+        }
+      }
+    ],
+    "idle": false
+  },
+  "chatResume": {
+    "path": "/api/conversations/00000000-0000-4000-8000-000000000002/events?after=0",
+    "lastEventId": 7,
+    "status": 200,
+    "contentType": "text/event-stream; charset=utf-8",
+    "retry": 2000,
+    "events": [
+      {
+        "id": 8,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 7,
+          "type": "task.started",
+          "message": "正在处理这项问题。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 8,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 9,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 8,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 9,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 10,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 9,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。",
+          "taskId": "C",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 10,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 11,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000019",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 10,
+          "type": "task.completed",
+          "message": "这项问题已处理。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 11,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 12,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 11,
+          "type": "answer.preview",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": "B",
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 12,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 13,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 12,
+          "type": "answer.delta",
+          "message": "1. 模拟问题A\n模拟答复A，暂无有效资料。\n\n2. 模拟问题C\n模拟答复C，暂无有效资料。\n\n3. 模拟问题B\n模拟答复B，暂无有效资料。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 13,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      },
+      {
+        "id": 14,
+        "event": "run-event",
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000022",
+          "runId": "00000000-0000-4000-8000-000000000008",
+          "seq": 13,
+          "type": "run.completed",
+          "message": "回答已保存。",
+          "taskId": null,
+          "createdAt": "2026-12-16T00:00:01.000Z",
+          "conversationSeq": 14,
+          "userMessageId": "00000000-0000-4000-8000-000000000007"
+        }
+      }
+    ],
+    "idle": true
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "lots": [
+    {
+      "item": {
+        "title": " 有余图 ",
+        "artistName": " 齐白石 ",
+        "itemCode": 2608,
+        "lotId": "1126060272",
+        "sessionId": "gd-2026-cn006-008-024",
+        "eventId": "gd-2026-cn006",
+        "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2608",
+        "passages": [
+          {
+            "quote": "﻿ 𠮷🐟两尾鱼\r\n海　 水\r尾 ",
+            "kind": "description"
+          }
+        ]
+      },
+      "embedding": null,
+      "expected": {
+        "contentHash": "cab1b81722a7ba270662439a0d4cedf61f6404501b02d916e1fa5256fa2cc6d1",
+        "recordVersion": "de364bd7266a28328048a2827154dbd7577bd8d185664643bb22ed3ea7ae70e1",
+        "catalogueText": "𠮷🐟两尾鱼\n海 水\n尾",
+        "artwork": "有余图\n𠮷🐟两尾鱼\n海 水\n尾",
+        "embeddingKey": null
+      },
+      "id": "1126060272-de364bd7266a28328048a2827154dbd7577bd8d185664643bb22ed3ea7ae70e1"
+    },
+    {
+      "item": {
+        "title": " 有余图 ",
+        "artistName": " 齐白石 ",
+        "itemCode": 2608,
+        "lotId": "1126060272",
+        "sessionId": "gd-2026-cn006-008-024",
+        "eventId": "gd-2026-cn006",
+        "sourceUrl": "https://www.cguardian.com/auctions/item-detail?categoryId=GD-2026-CN006-008-024&auctionId=GD-2026-CN006&itemCode=2608",
+        "passages": [
+          {
+            "quote": "﻿ 𠮷🐟两尾鱼\r\n海　 水\r尾 ",
+            "kind": "description"
+          }
+        ],
+        "creationYear": 1950,
+        "extraction": {
+          "features": [
+            {
+              "quote": "🐟两尾鱼",
+              "start": 4,
+              "end": 9,
+              "kind": "quantity",
+              "value": "两尾",
+              "basis": "fact",
+              "passage": 0
+            },
+            {
+              "quote": "🐟两尾鱼",
+              "start": 4,
+              "end": 9,
+              "kind": "depiction",
+              "value": "两尾",
+              "basis": "fact",
+              "passage": 0
+            }
+          ],
+          "model": null,
+          "strategy": "test"
+        }
+      },
+      "embedding": {
+        "model": "test",
+        "dimensions": 3
+      },
+      "expected": {
+        "contentHash": "072483201ea7a4b491b0dcd99311d0ae42101438ff6c2000e7ac06c7d1e12bca",
+        "recordVersion": "bade0747b4e7006b90ace6695b65d39f216ccb952cf5110d9dee7db3fc17efa8",
+        "catalogueText": "𠮷🐟两尾鱼\n海 水\n尾",
+        "artwork": "有余图\n🐟两尾鱼",
+        "embeddingKey": "6503026f052a1662dd4bf6a88b0826fb352bf528001a6ef9455480f58a6632d7"
+      },
+      "id": "1126060272-bade0747b4e7006b90ace6695b65d39f216ccb952cf5110d9dee7db3fc17efa8"
+    }
+  ],
+  "chunk": {
+    "text": "﻿ 𠮷🐟两尾鱼\r\n海　 水\r尾 ",
+    "hash": "f78f0d5414e20ce7d300880b0a7a2f331fe33c40b680b10dd024e8a71f6936f1"
+  },
+  "action": {
+    "input": {
+      "z": [
+        null,
+        true,
+        0,
+        1.25,
+        1e-7,
+        0.000001,
+        1e+21
+      ],
+      "a": {
+        "2": 4,
+        "10": 3,
+        "𠮷": 1,
+        "": 2
+      },
+      "text": "甲\r\n乙"
+    },
+    "canonical": "{\"a\":{\"2\":4,\"10\":3,\"𠮷\":1,\"\":2},\"text\":\"甲\\r\\n乙\",\"z\":[null,true,0,1.25,1e-7,0.000001,1e+21]}",
+    "hash": "1140cfb62c19ab6d7e0bdcfb019f40e88399429e27cb610515a0efff4fe45344",
+    "sortedHash": "0523f7179f46667888e025356d6ddbd6b2dc8e1bf0a6145e2ae5ab49c95d6194"
+  }
+}
