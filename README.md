@@ -1,9 +1,15 @@
 # Agent-Demo
 An AI Customer Support Agent Demo
 
+**多 Agent 项目说明书**　[阅读 PDF](output/pdf/project-handbook.pdf) · [打开网页版](docs/project-handbook.html)
+
+从齐白石《有余图》的一次咨询了解整体架构、在线客服、离线入库、技术取舍和验收标准。网页版可在本地浏览器中直接打开。
+
 嘉德智能客服 Agent 的 Windows 本地演示项目，目标包括参拍须知问答、拍场查询推荐、对话表单、多问题拆解及中断恢复。本机可加载嘉德官网资料与真实拍场目录，咨询受理记录保存在本地业务库。
 
 技术基线为 TypeScript、Node.js、Fastify、LangGraph、RAGFlow、PostgreSQL、Langfuse、Docker。Agent 通过 OpenAI Node SDK 调用 DeepSeek Responses API 取得结构化输出。项目包含拍卖目录、匿名会话、知识问答、运行状态和引用，以及咨询预约、明确确认和中断恢复。隔离 PostgreSQL 与浏览器的业务验收见 [拍场与预约验收](docs/history/TASK-020/r1-01-result.md)，模型和检索配置见 [本地启动手册](docs/local-development.md)。
+
+[Python 迁移计划](PYTHON_MIGRATION_PLAN.md) 说明基线保留、隔离验证和各阶段验收。Node.js 继续在本分支运行。
 
 ## 多 Agent 阅读入口
 
