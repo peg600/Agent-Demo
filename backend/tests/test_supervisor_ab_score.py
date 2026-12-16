@@ -23,14 +23,23 @@ def test_missing_or_duplicate_pairs_are_rejected(ab):
             "round": i,
             "arm": a,
             "order": o,
-            "checks": {"completed": False},
+            "terminalSeen": True,
+            "checks": {"completed": False, "noAmount": True},
             "pass": False,
         }
         for i, c, o in ab.run.schedule()
         for a in o
     ]
     ab.stats.validate(rows)
-    for invalid in [rows[:-1], rows[::-1], rows[:-1] + rows[:1]]:
+    legacy = {k: v for k, v in rows[0].items() if k != "terminalSeen"}
+    unscored = {**rows[0], "checks": {"completed": False}}
+    for invalid in [
+        rows[:-1],
+        rows[::-1],
+        rows[:-1] + rows[:1],
+        [legacy, *rows[1:]],
+        [unscored, *rows[1:]],
+    ]:
         with pytest.raises(ValueError):
             ab.stats.validate(invalid)
     assert ab.stats.quantiles([None, 12, 13, 99, 100]) == {"n": 4, "p50": 13, "p95": 100}

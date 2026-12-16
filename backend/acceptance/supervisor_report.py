@@ -15,6 +15,14 @@ def validate(rows):
     if len(set(expected)) != 40 or actual != expected:
         raise ValueError("Missing, duplicate, out-of-order or unexpected rows")
     for r in rows:
+        if "terminalSeen" not in r or (
+            r.get("status") != "collection_error"
+            and not r["case"].startswith("control-")
+            and "noAmount" not in r["checks"]
+        ):
+            raise ValueError("Legacy pilot scoring is not comparable")
+        if r["pass"] and (not r["terminalSeen"] or r.get("endMs") is None):
+            raise ValueError("No terminal event for a passing result")
         if not r["checks"] or r["pass"] != all(r["checks"].values()):
             raise ValueError("Inconsistent verdict")
 
