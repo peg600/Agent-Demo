@@ -1,0 +1,69 @@
+# Private, disposable app stack per arm. Both arms use identical worker code and limits.
+x-service: &service
+  image: ${AB_IMAGE:?}
+  user: "65534:65534"
+  # Compose injects environment-backed secrets into the disposable layer. Source stays read-only.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 1
+  mem_limit: 768m
+  volumes:
+    - ../src:/project/backend/src:ro
+    - ../../.local/ab-${AB_ARM:?}.env:/project/.local/migration.env:ro
+  tmpfs: ["/tmp:size=64m,noexec,nosuid"]
+  environment:
+    GARD_SUPERVISOR_VARIANT: ${AB_VARIANT:?}
+    GARD_DATABASE: gard_python_integration
+    GARD_MIGRATION_CONTAINER: "1"
+    GARD_MODEL_IN_WORKER: "1"
+    GARD_ISOLATED_COOKIE: "1"
+    GARD_WEB_ORIGIN: http://127.0.0.1:5174
+    DEEPSEEK_CHAT_MODEL: ${AB_MODEL:?}
+    DEEPSEEK_BASE_URL: ${AB_BASE:?}
+services:
+  postgres:
+    image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    environment:
+      POSTGRES_DB: gard_python_integration
+      POSTGRES_USER: gard_python_owner
+      POSTGRES_PASSWORD: ${AB_PASSWORD:?}
+    tmpfs: ["/var/lib/postgresql:rw,size=512m"]
+    networks:
+      default:
+        aliases: [gard-python-postgres-1]
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","gard_python_owner","-d","gard_python_integration"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+  api:
+    <<: *service
+    command: ["python","-m","gard.launch","api"]
+    ports: ["127.0.0.1:${AB_PORT:?}:3002"]
+    secrets: [GARD_SESSION_SECRET,DEEPSEEK_API_KEY]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:3002/health/ready',timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+  worker:
+    <<: *service
+    command: ["python","-m","gard.launch","worker"]
+    networks: [default, retrieval]
+    secrets: [DEEPSEEK_API_KEY,LOT_ES_USER,LOT_ES_PASSWORD,RAGFLOW_API_KEY]
+    stop_grace_period: 20s
+networks:
+  retrieval:
+    external: true
+    name: gard-local_ragflow
+secrets:
+  GARD_SESSION_SECRET:
+    environment: GARD_SESSION_SECRET
+  DEEPSEEK_API_KEY:
+    environment: DEEPSEEK_API_KEY
+  LOT_ES_USER:
+    environment: LOT_ES_USER
+  LOT_ES_PASSWORD:
+    environment: LOT_ES_PASSWORD
+  RAGFLOW_API_KEY:
+    environment: RAGFLOW_API_KEY

@@ -26,7 +26,7 @@ CASES = {
 
 class Visitor:
     def __init__(self, port=3002):
-        if port not in (3002, 3003):
+        if port not in (3002, 3003, 3011, 3012):
             raise ValueError("Use an isolated service")
         self.base = f"http://127.0.0.1:{port}/api/"
         self.client = urllib.request.build_opener(
