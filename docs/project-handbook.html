@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>嘉德智能客服 · 多 Agent 项目说明书</title>
+<style>
+/* 屏幕阅读与 A4 打印共用同一份正文。 */
+:root{
+ --ink:#162f3b;--text:#283e48;--muted:#526974;--rule:#cfdbd9;--paper:#fffefa;
+ --jade:#006d66;--blue:#245b91;--red:#a93823;--plum:#67528b;--gold:#986119;
+ --serif:Georgia,"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;
+ --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif
+}
+*{box-sizing:border-box}
+html{background:#e0e7e6;scroll-padding-top:20px}
+body{margin:0;color:var(--text);font:16px/1.72 var(--sans);line-break:strict;overflow-wrap:break-word}
+a{color:inherit;text-decoration:none}a:focus-visible{outline:3px solid #c46a30}
+b,strong{font-weight:650;color:var(--ink)}
+h1,h2,h3,p,ol,ul,figure,blockquote{margin:0}
+svg{display:block;max-width:100%}
+svg text{font-family:var(--sans)}
+h1,h2,h3{color:var(--ink);text-wrap:balance}
+h1,h2{font-family:var(--serif);font-weight:750;letter-spacing:.02em}
+h1{font-size:52px;line-height:1.24}h2{font-size:35px;line-height:1.37}
+h3{font-size:19px;line-height:1.42;font-weight:670;margin:0 0 10px;display:flex;align-items:center;gap:10px}
+h3:before{content:"";background:var(--accent);height:17px;width:4px;flex:none}
+.jade{--accent:var(--jade);--tint:#e9f4ef;--edge:#9accc0}
+.blue{--accent:var(--blue);--tint:#ecf3fa;--edge:#a8c6e1}
+.red{--accent:var(--red);--tint:#fbeee7;--edge:#e8b4a0}
+.plum{--accent:var(--plum);--tint:#f1eef9;--edge:#c4b8db}
+.gold{--accent:var(--gold);--tint:#fcf4e4;--edge:#d9c08b}
+.page{
+ margin:26px auto;width:210mm;height:296.6mm;background:var(--paper);
+ padding:42px 56px 32px;display:flex;flex-direction:column;position:relative;
+ box-shadow:0 8px 30px #20374013;break-after:page
+}
+.page:last-child{break-after:auto}
+.top,.foot,.row,.brand{display:flex;align-items:center}
+.top,.foot,.row{justify-content:space-between}
+.top{border-bottom:1px solid var(--rule);padding-bottom:13px}
+.brand{gap:10px;font-weight:650;color:var(--ink);font-size:14px;letter-spacing:.06em}
+.brand svg{width:26px;height:26px}
+.top .index{color:var(--accent);font-size:13px;letter-spacing:.12em;font-weight:600}
+.index i{display:inline-block;width:22px;height:2px;vertical-align:middle;margin:0 9px 3px;background:var(--accent)}
+.foot{font-size:12.5px;color:var(--muted);margin-top:24px;padding-top:11px;border-top:1px solid var(--rule);gap:12px}
+.foot .pageNo{font:italic 18px Georgia,serif;color:var(--accent);min-width:28px;text-align:right}
+.foot a{margin-left:auto;white-space:nowrap}
+.foot a:hover,.toc a:hover,.brand:hover{color:var(--red)}
+.head{padding:27px 0 0}
+.head p{margin-top:10px;font-size:16.5px;line-height:1.75;color:var(--muted)}
+.head .n{font:italic 35px Georgia,serif;color:var(--accent);margin-right:15px}
+.body{margin-top:24px;display:flex;flex-direction:column;flex:1;justify-content:space-between;gap:17px}
+.head,.top,.body>*,.foot{flex-shrink:0}
+.hint{font-size:14px;color:var(--muted);line-height:1.65}
+.em{color:var(--accent);font-weight:660}
+.micro{font-weight:680;font-size:13px;color:var(--accent);letter-spacing:.10em}
+.reading{background:var(--tint);padding:16px 20px;border-left:3px solid var(--accent);font-size:15.5px}
+.reading b{color:var(--accent);margin-right:10px}
+.quote{display:flex;gap:17px;background:var(--tint);padding:17px 21px 18px;font:600 19.5px/1.7 var(--serif);color:var(--ink);align-items:flex-start}
+.quote:before{content:"“";font:48px/.92 Georgia,serif;color:var(--accent);height:25px}
+.note{display:flex;align-items:flex-start;gap:17px;padding:16px 19px 17px;background:var(--ink);color:#f7fcfa;font-size:15.5px}
+.note b{color:#f5cf99;white-space:nowrap;letter-spacing:.04em}
+.note .small{color:#cbe2e4}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:25px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.split>*{padding-right:21px}
+.split>*+*{padding-left:21px;padding-right:0;border-left:1px solid var(--rule)}
+table{border-collapse:collapse;width:100%;font-size:15.4px;line-height:1.64;text-align:left;table-layout:fixed}
+th,td{vertical-align:top;padding:10px 10px 10px 9px;border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{padding-left:4px}td:last-child,th:last-child{padding-right:3px}
+th{font-size:13.5px;letter-spacing:.04em;font-weight:650;color:var(--accent);border-top:1.5px solid var(--accent);background:var(--tint);padding-top:7px;padding-bottom:7px}
+td:first-child{color:var(--ink);font-weight:630}
+td small{display:block;font-size:13.5px;font-weight:450;color:var(--muted);margin-top:2px}
+.compact td{padding-top:8px;padding-bottom:8px}
+table+h3,.block p+p,.pic+.hint,.flow+p,.rail+p,table+.hint,.score+.hint{margin-top:10px}
+.steps{list-style:none;padding:0;counter-reset:stage}
+.steps li{counter-increment:stage;position:relative;padding:0 0 13px 39px;line-height:1.68}
+.steps li:last-child{padding-bottom:0}
+.steps li b{margin-right:9px;color:var(--accent)}
+.steps li:before{content:counter(stage,decimal-leading-zero);position:absolute;top:0;left:0;width:26px;line-height:26px;text-align:center;font:italic 17px/26px Georgia,serif;color:var(--accent);background:var(--tint)}
+.steps li:not(:last-child):after{content:"";width:1px;position:absolute;top:29px;bottom:3px;left:13px;background:var(--edge)}
+.flow{display:flex;gap:23px;align-items:stretch}
+.flow>div{position:relative;flex:1;background:var(--tint);padding:11px 2px 12px;text-align:center;border-top:2px solid var(--accent)}
+.flow>div:not(:last-child):after{content:"";position:absolute;width:7px;height:7px;right:-15px;top:46%;border-right:1.8px solid var(--muted);border-top:1.8px solid var(--muted);transform:rotate(45deg)}
+.flow b{color:var(--accent);font-size:16px}.flow span{display:block;color:var(--text);font-size:13.5px;margin-top:1px}
+.pic{width:100%;height:auto}
+.rail{border-top:1.5px solid var(--accent)}
+.pair{display:grid;grid-template-columns:132px 1fr;gap:12px;padding:11px 1px;border-bottom:1px solid var(--rule);line-height:1.65;font-size:15.7px}
+.pair>b{color:var(--accent)}
+.pair span b{font-weight:600}
+.pair em{font-style:normal;color:var(--accent);font-weight:600}
+.eyebrow{display:flex;align-items:center;gap:12px;font-size:13px;letter-spacing:.10em;font-weight:650;color:var(--accent)}
+.eyebrow:before{content:"";width:25px;height:2px;background:currentColor}
+.cover{background:#faf8ef}
+.cover .head{padding-top:36px}
+.cover .head h1{margin:15px 0 4px;font-size:54px;letter-spacing:.04em}
+.cover .head h1 small{display:block;font-size:30px;font-weight:600;color:var(--jade);margin-top:6px;letter-spacing:.035em}
+.hero{position:relative;padding:2px 0 4px;display:flex;align-items:center;min-height:214px}
+.hero p{width:55%;font-size:16.5px;line-height:1.92}
+.hero .fishArt{overflow:hidden;position:absolute;right:-18px;width:46%;top:-109px;height:auto}
+.cover .body{margin-top:0;gap:17px}
+.snapshot{display:grid;grid-template-columns:repeat(4,1fr);padding:16px 0 18px;background:#123f43;color:#f4f4ec}
+.snapshot div{text-align:center;line-height:1.4}
+.snapshot div+div{border-left:1px solid #668987}
+.snapshot strong{display:block;font:normal 33px/1.15 Georgia,serif;color:#fff4d9}
+.snapshot span{color:#e1f0ed;display:block;margin-top:5px;font-size:14px}
+.toc{display:grid;grid-template-columns:1fr 1fr;column-gap:38px;grid-template-rows:repeat(5,auto);grid-auto-flow:column}
+.toc a{display:flex;align-items:center;border-bottom:1px solid #d4dad1;gap:13px;padding:10px 0;font-weight:550}
+.toc i{color:var(--accent);font:italic 20px Georgia,serif;width:25px}
+.toc a:after{content:"";border-top:1.5px solid var(--accent);border-right:1.5px solid var(--accent);width:6px;height:6px;transform:rotate(45deg);margin:0 4px 0 auto}
+.cover .foot{margin-top:25px}
+.tagrow{display:flex;gap:16px;font-size:13px;color:var(--muted)}
+.tagrow span:before{content:"";display:inline-block;margin-right:6px;width:8px;height:8px;background:var(--accent)}
+.entry{border-top:1.6px solid var(--jade);background:#eaf2ec;display:flex;align-items:center;gap:14px;padding:15px 19px}
+.entry .lotcode{display:flex;flex-direction:column;align-items:center;color:var(--jade);font:italic 31px/1.15 Georgia,serif;padding-right:20px;border-right:1px solid #a0bbb0}
+.entry .lotcode small{font:600 11.5px/1.4 var(--sans);letter-spacing:.16em}
+.entry .name{font:700 21px/1.6 var(--serif);color:var(--ink)}
+.entry .desc{font-size:14.7px}
+.entry svg{width:106px;margin-left:auto}
+.switch{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.switch article{background:var(--tint);padding:17px 18px 19px;border-top:2px solid var(--accent)}
+.switch strong{display:block;color:var(--accent);font-size:17px;margin:0 0 7px}
+.switch article p{font-size:15px;line-height:1.75}
+.switch article p+p{padding-top:10px;margin-top:10px;border-top:1px solid var(--edge)}
+.focus{display:flex;align-items:center;gap:21px;margin:10px 0}
+.focus .big{color:var(--accent);font:normal 43px/1 Georgia,serif;white-space:nowrap}
+.focus .big span{font:normal 16px var(--sans)}
+.focus p{font-size:15.5px}
+.focus .big b{color:var(--muted);font:normal 20px Georgia,serif}
+.pagesgrid{display:grid;grid-template-columns:repeat(30,1fr);gap:4px;margin:14px 0 8px}
+.pagesgrid i{height:29px;background:#e8e9e3;border:1px solid #d0d6d2;border-top-right-radius:5px;font:normal 11px/28px var(--sans);text-align:center;color:var(--muted)}
+.pagesgrid i.fixed{background:var(--red);border-color:var(--red);color:#fff}
+.score{display:grid;grid-template-columns:158px 1fr 30px 1fr;align-items:center;gap:10px;margin-top:12px;font-size:15px}
+.score .rowlabel{font-size:15px;font-weight:620}
+.score .arr{font-size:20px;color:var(--muted);text-align:center}
+.score .bar{display:flex;align-items:center;gap:8px;padding:4px 0}
+.score .bar i{height:13px;flex:1;background:#e1e6e4}
+.score .bar i.hit{background:var(--accent)}
+.score .bar strong{width:36px;font-size:15px;margin-left:4px;font-weight:550}
+.score .muted{--accent:#7c9299}
+.side{position:fixed;left:calc(50% + 426px);top:50%;transform:translateY(-50%);display:grid;gap:8px;width:155px;z-index:2}
+.side a{padding:5px 7px;font-size:14px;color:#46606a;border-left:2px solid transparent}
+.side a:hover,.side a[aria-current]{border-color:var(--accent);color:var(--accent);font-weight:650}
+.side i{font:italic 14px Georgia;margin:0 9px 0 4px}
+.mobile{display:none}
+@media screen and (min-width:811px){.page{height:auto;min-height:296.6mm}}
+@media screen and (max-width:1190px){.side{display:none}}
+@media screen and (max-width:810px){
+ html{scroll-padding-top:0}
+ .page{width:100%;height:auto;min-height:0;padding:30px clamp(18px,5vw,45px) 26px;margin:0 auto 12px}
+ .head h2{font-size:clamp(23px,5vw,33px)}.head .n{font-size:27px}
+ .body{gap:28px}.foot{font-size:12px;flex-wrap:wrap}
+ .cover .head h1{font-size:clamp(34px,7vw,48px)}.cover .head h1 small{font-size:25px}
+ .hero .fishArt{top:auto;right:-8px;max-height:110%}
+ .pagesgrid{grid-template-columns:repeat(15,1fr)}.score{grid-template-columns:135px 1fr 24px 1fr}
+}
+@media screen and (max-width:610px){
+ body{font-size:16px}
+ .top .index{font-size:11px;letter-spacing:.02em}.index i{margin:0 5px 2px;width:10px}.brand{font-size:12px;gap:6px}
+ .brand svg{width:22px;height:22px}
+ .head p,.hero p{font-size:15.8px}.hero{display:block;min-height:auto}.hero p{width:100%;margin:16px 0}
+ .hero .fishArt{position:static;width:70%;max-height:200px;margin:0 auto}
+ .snapshot{grid-template-columns:1fr 1fr;row-gap:18px}.snapshot div:nth-child(3){border-left:none}
+ .toc,.cols,.split,.switch{grid-template-columns:1fr;grid-template-rows:auto;grid-auto-flow:row}
+ .split>*{padding:0}.split>*+*{padding:15px 0 0;margin-top:14px;border-left:none;border-top:1px solid var(--rule)}
+ .tagrow{gap:6px 12px;flex-wrap:wrap}.row{flex-wrap:wrap;gap:8px}
+ .pair{grid-template-columns:1fr;gap:4px}.flow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ .flow>div:not(:last-child):after{display:none}
+ .entry svg{display:none}.entry{padding:13px;gap:12px}.entry .name{font-size:18px}.entry .lotcode{padding-right:11px;font-size:26px}
+ .note,.focus{display:block}.note b{display:block;margin-bottom:7px}.focus .big{margin-bottom:6px}
+ .quote{font-size:17px;padding:13px;gap:8px}
+ .pic{display:none}.mobile{display:block}
+ .score{grid-template-columns:1fr 22px 1fr;gap:6px}.score .rowlabel{grid-column:1/-1}
+ .score .bar{gap:3px}.score .bar strong{width:32px}
+ table,tbody,tr,td{display:block}thead,colgroup{display:none}
+ table{border-top:1px solid var(--accent)}tbody tr{padding:10px 0;border-bottom:1px solid var(--rule)}
+ table tr td,.compact tr td,table tr td:first-child{padding:3px 0;border:0;font-size:15.5px}
+ td:first-child{color:var(--accent);font-size:16px}td:not(:first-child):before{content:attr(data-label) " · ";color:var(--muted);font-size:13px}
+ .foot{column-gap:7px}.foot span:first-child{max-width:65%}
+}
+@media print{
+ @page{size:A4;margin:0}
+ body,html{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .side{display:none}.page{margin:0;box-shadow:none}
+}
+</style></head>
+<body>
+<nav class="side" aria-label="快速跳转"><a class="red" href="#p01"><i>01</i>总览</a>
+<a class="jade" href="#p02"><i>02</i>架构</a>
+<a class="blue" href="#p03"><i>03</i>任务调度</a>
+<a class="blue" href="#p04"><i>04</i>拍卖业务</a>
+<a class="blue" href="#p05"><i>05</i>拍卖规则</a>
+<a class="blue" href="#p06"><i>06</i>咨询预约</a>
+<a class="jade" href="#p07"><i>07</i>文档入库</a>
+<a class="jade" href="#p08"><i>08</i>拍品入库</a>
+<a class="jade" href="#p09"><i>09</i>质量与发布</a>
+<a class="plum" href="#p10"><i>10</i>公共设施</a>
+<a class="red" href="#p11"><i>11</i>验收</a></nav>
+<main>
+<article class="page cover jade" id="p01">
+<header class="top"><span class="brand"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a></span><span class="index">项目说明书<i></i>2026.12</span></header>
+<div class="head"><div class="eyebrow">拍卖咨询与知识管理</div><h1>嘉德智能客服<small>多 Agent 项目说明书</small></h1></div>
+<div class="hero"><p>访客问一幅画的参拍条件，客服要先找到作品，再核实所属专场的规则。项目把这两件事交给不同的智能体（Agent），由主客服协调答复。<br><br>后台把规则文档和拍品图录整理成可检索的资料。只有审核发布后，客服才能引用。</p><svg class="fishArt" viewBox="0 0 336 352" role="img" aria-label="四尾游鱼原创示意，呼应图录中的四尾游鱼"><defs><clipPath id="water"><circle cx="165" cy="175" r="144"/></clipPath></defs>
+<circle cx="165" cy="175" r="144" fill="#dceae2"/><circle cx="165" cy="175" r="153" stroke="#b7cfc3" stroke-width=".95" fill="none"/>
+<g clip-path="url(#water)" fill="none" stroke="#719e94" stroke-width=".72">
+<ellipse cx="84" cy="98" rx="19" ry="18" opacity="0.63"/><ellipse cx="84" cy="98" rx="29" ry="27" opacity="0.597"/><ellipse cx="84" cy="98" rx="39" ry="36" opacity="0.5640000000000001"/><ellipse cx="84" cy="98" rx="49" ry="45" opacity="0.531"/><ellipse cx="84" cy="98" rx="59" ry="54" opacity="0.498"/><ellipse cx="84" cy="98" rx="69" ry="63" opacity="0.46499999999999997"/><ellipse cx="84" cy="98" rx="79" ry="72" opacity="0.432"/><ellipse cx="84" cy="98" rx="89" ry="81" opacity="0.399"/><ellipse cx="84" cy="98" rx="99" ry="90" opacity="0.366"/><ellipse cx="84" cy="98" rx="109" ry="99" opacity="0.33299999999999996"/><ellipse cx="84" cy="98" rx="119" ry="108" opacity="0.3"/><ellipse cx="84" cy="98" rx="129" ry="117" opacity="0.267"/><ellipse cx="84" cy="98" rx="139" ry="126" opacity="0.23399999999999999"/><ellipse cx="84" cy="98" rx="149" ry="135" opacity="0.20099999999999996"/><ellipse cx="84" cy="98" rx="159" ry="144" opacity="0.16799999999999998"/>
+<circle cx="280" cy="266" r="12" opacity=".35"/><circle cx="280" cy="266" r="23" opacity=".35"/><circle cx="280" cy="266" r="34" opacity=".35"/><circle cx="280" cy="266" r="45" opacity=".35"/><circle cx="280" cy="266" r="56" opacity=".35"/><circle cx="280" cy="266" r="67" opacity=".35"/><circle cx="280" cy="266" r="78" opacity=".35"/><circle cx="280" cy="266" r="89" opacity=".35"/><circle cx="280" cy="266" r="100" opacity=".35"/><circle cx="280" cy="266" r="111" opacity=".35"/><circle cx="280" cy="266" r="122" opacity=".35"/><circle cx="280" cy="266" r="133" opacity=".35"/></g>
+<circle cx="244" cy="79" r="26" fill="#ce5c39"/>
+<g transform="translate(134 106)rotate(155)scale(0.76)"><path fill="#17494c" opacity=".74" d="M44 4Q59 5 77 -20Q72 5 59 8Q76 13 75 29Q63 15 44 9M-21 -11Q-14 -28 9 -23L-3 -12M-6 6Q-10 21 11 27L8 11"/><path d="M-49 0C-39 -21 -11 -23 9 -13S38 4 55 5L54 11C33 6 30 11 7 15S-40 12 -49 0Z" fill="#17494c"/><g stroke="#faf8ef" stroke-width="1" fill="none" opacity=".65"><path d="M-26 -14Q-15 -4 -28 12M-22 -14Q-11 -4 -24 12M-47 1Q-39 4 -34 3M8 -8Q24 4 47 7"/><path d="M-15 -13q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.8"/><path d="M-9 -11.55q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.7100000000000001"/><path d="M-3 -10.1q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.6200000000000001"/><path d="M3 -8.65q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.53"/><path d="M9 -7.2q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.44000000000000006"/><path d="M15 -5.75q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.3500000000000001"/></g><path d="M-16 0Q0 -4 3 7Q-6 11 -16 0" fill="#4c8379"/><circle cx="-35" cy="-5" r="3.1" fill="#faf8ef"/><circle cx="-35.5" cy="-5" r="1.9" fill="#183a3c"/></g><g transform="translate(202 165)rotate(-34)scale(1.15)"><path fill="#076e67" opacity=".74" d="M44 4Q59 5 77 -20Q72 5 59 8Q76 13 75 29Q63 15 44 9M-21 -11Q-14 -28 9 -23L-3 -12M-6 6Q-10 21 11 27L8 11"/><path d="M-49 0C-39 -21 -11 -23 9 -13S38 4 55 5L54 11C33 6 30 11 7 15S-40 12 -49 0Z" fill="#076e67"/><g stroke="#faf8ef" stroke-width="1" fill="none" opacity=".65"><path d="M-26 -14Q-15 -4 -28 12M-22 -14Q-11 -4 -24 12M-47 1Q-39 4 -34 3M8 -8Q24 4 47 7"/><path d="M-15 -13q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.8"/><path d="M-9 -11.55q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.7100000000000001"/><path d="M-3 -10.1q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.6200000000000001"/><path d="M3 -8.65q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.53"/><path d="M9 -7.2q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.44000000000000006"/><path d="M15 -5.75q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.3500000000000001"/></g><path d="M-16 0Q0 -4 3 7Q-6 11 -16 0" fill="#89bcb0"/><circle cx="-35" cy="-5" r="3.1" fill="#faf8ef"/><circle cx="-35.5" cy="-5" r="1.9" fill="#183a3c"/></g><g transform="translate(234 245)rotate(16)scale(0.68)"><path fill="#ac3927" opacity=".74" d="M44 4Q59 5 77 -20Q72 5 59 8Q76 13 75 29Q63 15 44 9M-21 -11Q-14 -28 9 -23L-3 -12M-6 6Q-10 21 11 27L8 11"/><path d="M-49 0C-39 -21 -11 -23 9 -13S38 4 55 5L54 11C33 6 30 11 7 15S-40 12 -49 0Z" fill="#ac3927"/><g stroke="#faf8ef" stroke-width="1" fill="none" opacity=".65"><path d="M-26 -14Q-15 -4 -28 12M-22 -14Q-11 -4 -24 12M-47 1Q-39 4 -34 3M8 -8Q24 4 47 7"/><path d="M-15 -13q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.8"/><path d="M-9 -11.55q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.7100000000000001"/><path d="M-3 -10.1q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.6200000000000001"/><path d="M3 -8.65q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.53"/><path d="M9 -7.2q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.44000000000000006"/><path d="M15 -5.75q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.3500000000000001"/></g><path d="M-16 0Q0 -4 3 7Q-6 11 -16 0" fill="#eac19e"/><circle cx="-35" cy="-5" r="3.1" fill="#faf8ef"/><circle cx="-35.5" cy="-5" r="1.9" fill="#183a3c"/></g><g transform="translate(102 220)rotate(232)scale(0.94)"><path fill="#2c5968" opacity=".74" d="M44 4Q59 5 77 -20Q72 5 59 8Q76 13 75 29Q63 15 44 9M-21 -11Q-14 -28 9 -23L-3 -12M-6 6Q-10 21 11 27L8 11"/><path d="M-49 0C-39 -21 -11 -23 9 -13S38 4 55 5L54 11C33 6 30 11 7 15S-40 12 -49 0Z" fill="#2c5968"/><g stroke="#faf8ef" stroke-width="1" fill="none" opacity=".65"><path d="M-26 -14Q-15 -4 -28 12M-22 -14Q-11 -4 -24 12M-47 1Q-39 4 -34 3M8 -8Q24 4 47 7"/><path d="M-15 -13q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.8"/><path d="M-9 -11.55q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.7100000000000001"/><path d="M-3 -10.1q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.6200000000000001"/><path d="M3 -8.65q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.53"/><path d="M9 -7.2q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.44000000000000006"/><path d="M15 -5.75q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.3500000000000001"/></g><path d="M-16 0Q0 -4 3 7Q-6 11 -16 0" fill="#6c99a2"/><circle cx="-35" cy="-5" r="3.1" fill="#faf8ef"/><circle cx="-35.5" cy="-5" r="1.9" fill="#183a3c"/></g>
+<g stroke="#407972" fill="none" opacity=".7"><circle cx="267" cy="204" r="4"/><circle cx="281" cy="197" r="2"/><circle cx="80" cy="159" r="5"/><circle cx="76" cy="144" r="2"/></g></svg></div>
+<div class="body">
+<div><div class="snapshot"><div><strong>44</strong><span>秋拍专场</span></div><div><strong>35</strong><span>已发布书画拍品</span></div><div><strong>19</strong><span>生效规则文档</span></div><div><strong>84</strong><span>可检索片段</span></div></div><p class="hint" style="margin-top:9px">本机演示数据 · 2026 年秋拍目录包含 44 个专场，拍品样本仅覆盖其中 5 个书画专场。</p></div>
+<nav aria-label="章节目录"><div class="row"><h3 style="margin:0">阅读目录</h3><div class="tagrow"><span class="blue">在线客服</span><span class="jade">架构与入库</span><span class="plum">公共设施</span><span class="red">验收</span></div></div>
+<div class="toc"><a href="#p02" class="jade"><i>02</i>在线角色与离线分工</a><a href="#p03" class="blue"><i>03</i>一句话如何拆分与交付</a><a href="#p04" class="blue"><i>04</i>查拍场、找拍品与推荐</a><a href="#p05" class="blue"><i>05</i>条款适用与引用核验</a><a href="#p06" class="blue"><i>06</i>多轮澄清与预约确认</a><a href="#p07" class="jade"><i>07</i>解析、切片与局部纠错</a><a href="#p08" class="jade"><i>08</i>事实抽取与批次恢复</a><a href="#p09" class="jade"><i>09</i>检索复测、审核与撤回</a><a href="#p10" class="plum"><i>10</i>共享工具与技术取舍</a><a href="#p11" class="red"><i>11</i>验收场景与证据边界</a></div></nav>
+<p class="hint">本书以齐白石《有余图》为例，介绍本地学习项目。系统可登记咨询意向，正式竞买登记、竞价和支付均不在本项目范围内。封面游鱼为示意图。</p>
+</div>
+<footer class="foot"><span>2026 年 12 月 14 日　·　架构第 38 版　/　设计第 3.3 版</span><span class="pageNo">01</span></footer>
+</article>
+<article class="page jade" id="p02">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">系统总览<i></i>架构</span></header>
+<div class="head"><h2><span class="n">02</span>在线客服与离线入库如何协作</h2><p>从上往下看一次咨询如何分工，从右下角看资料如何进入检索。主客服协调答复，再由服务入口将结果送回访客的会话。</p></div>
+<div class="body">
+<figure><svg class="pic" role="img" aria-label="主客服调度两个领域 Agent 和预约流程，文档与拍品在离线核验发布后供在线使用" viewBox="0 0 680 370"><rect x="0" y="3" width="156" height="68" rx="5" fill="#ebf2f9"/><text x="78" y="34" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">访客与聊天页</text><text x="78" y="56" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">发送问题 · 查看进展</text><path d="M156 37H187" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(187 37)rotate(0)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><rect x="189" y="3" width="157" height="68" rx="5" fill="#ebf2f9"/><text x="267.5" y="34" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">服务入口</text><text x="267.5" y="56" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">确认会话 · 保存请求</text><path d="M346 37H377" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(377 37)rotate(0)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><rect x="379" y="3" width="299" height="68" rx="5" fill="#173d4d"/><text x="528.5" y="34" fill="#fffefa" font-size="16.8" font-weight="670" text-anchor="middle">主客服 Supervisor</text><text x="528.5" y="56" fill="#fffefa" font-size="13.8" font-weight="450" text-anchor="middle">理解意图 · 安排先后 · 汇总结果</text><path d="M528 71V91H107V111" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(107 111)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><path d="M340 91V111" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(340 111)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><path d="M528 91H573V111" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(573 111)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><rect x="0" y="113" width="214" height="64" rx="5" fill="#ebf2f9"/><text x="107" y="142" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">拍卖业务 Agent</text><text x="107" y="164" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">定位拍场与拍品</text><rect x="233" y="113" width="214" height="64" rx="5" fill="#ebf2f9"/><text x="340" y="142" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">拍卖规则 Agent</text><text x="340" y="164" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">查条款与例外</text><rect x="466" y="113" width="214" height="64" rx="5" fill="#fcf1db"/><text x="573" y="142" fill="#885815" font-size="16.8" font-weight="670" text-anchor="middle">预约工作流</text><text x="573" y="164" fill="#885815" font-size="13.8" font-weight="450" text-anchor="middle">采集意向 · 等待确认</text><path d="M107 177V205" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(107 205)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><path d="M340 177V205" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(340 205)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><path d="M573 177V205" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(573 205)rotate(90)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><rect x="0" y="207" width="214" height="68" rx="5" fill="#edf0f1"/><text x="107" y="238" fill="#304957" font-size="16.8" font-weight="670" text-anchor="middle">业务目录与拍品索引</text><text x="107" y="260" fill="#304957" font-size="13.8" font-weight="450" text-anchor="middle">PostgreSQL + ES</text><rect x="233" y="207" width="214" height="68" rx="5" fill="#edf0f1"/><text x="340" y="238" fill="#304957" font-size="16.8" font-weight="670" text-anchor="middle">规则知识库</text><text x="340" y="260" fill="#304957" font-size="13.8" font-weight="450" text-anchor="middle">RAGFlow</text><rect x="466" y="207" width="214" height="68" rx="5" fill="#edf0f1"/><text x="573" y="238" fill="#304957" font-size="16.8" font-weight="670" text-anchor="middle">草稿、回执与会话</text><text x="573" y="260" fill="#304957" font-size="13.8" font-weight="450" text-anchor="middle">PostgreSQL</text><path d="M107 306V277" fill="none" stroke="#288277" stroke-width="1.6"/><path transform="translate(107 277)rotate(-90)" d="M-7 -4L1 0L-7 4Z" fill="#288277"/><path d="M340 306V277" fill="none" stroke="#288277" stroke-width="1.6"/><path transform="translate(340 277)rotate(-90)" d="M-7 -4L1 0L-7 4Z" fill="#288277"/><rect x="0" y="306" width="447" height="62" rx="5" fill="#d8eee5"/><text x="223.5" y="334" fill="#065f59" font-size="16.8" font-weight="670" text-anchor="middle">审核与发布</text><text x="223.5" y="356" fill="#065f59" font-size="13.8" font-weight="450" text-anchor="middle">仅让当前有效版本进入在线检索</text><path d="M493 337H450" fill="none" stroke="#288277" stroke-width="1.6"/><path transform="translate(450 337)rotate(180)" d="M-7 -4L1 0L-7 4Z" fill="#288277"/><rect x="493" y="306" width="187" height="62" rx="5" fill="#126b60"/><text x="586.5" y="334" fill="#ffffff" font-size="16.8" font-weight="670" text-anchor="middle">离线入库 Agent</text><text x="586.5" y="356" fill="#ffffff" font-size="13.8" font-weight="450" text-anchor="middle">规则文档 · 拍品图录</text></svg><div class="mobile"><ol class="steps"><li><b>接收</b>聊天页提交问题，服务入口保存后交给主客服。</li><li><b>分工</b>拍卖业务查目录和拍品，规则查知识库，预约处理草稿和回执。</li><li><b>备料</b>离线入库 Agent 整理图录和文档，经审核发布后在线可查。</li></ol></div></figure>
+<section class=""><h3>角色和进程如何配合</h3><div class="rail"><div class="pair"><b>主客服</b><span>模型提出计划，程序校验每一步的权限和依赖。命中已审核且生效的常见问答时可直接答复，复杂问题再拆分。</span></div><div class="pair"><b>两个在线 Worker</b><span>Worker 是执行任务的后台进程。两个副本都能执行任一领域的任务，因此可以同时处理两个互不依赖的问题。</span></div><div class="pair"><b>独立入库进程</b><span>文件服务按需启动，拍品按批处理。两者有独立于在线问答的队列和调用限额，共用检索资源时另做限流。</span></div></div></section>
+<div class="reading "><b>三类资料各有用途</b>业务目录保存场次与时间，Elasticsearch（ES）负责查作品，规则库提供可引用的条款。发布版本由 PostgreSQL 统一管理。</div>
+</div>
+<footer class="foot"><span>架构 v38　·　决策 017、025–030</span><a href="#p01">返回目录</a><span class="pageNo">02</span></footer>
+</article>
+<article class="page blue" id="p03">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">在线客服<i></i>任务调度</span></header>
+<div class="head"><h2><span class="n">03</span>一句话，三个目标，谁先回答</h2><p>访客点击“开始咨询”建立匿名会话，同一访客可恢复历史。服务端保存消息，主客服判断哪些问题能独立回答，哪些要先等另一个结果。</p></div>
+<div class="body">
+<blockquote class="quote">齐白石《有余图》在哪个专场？该场保证金多少？另外，委托别人代领需要什么材料？</blockquote>
+<figure><svg class="pic" role="img" aria-label="示例依赖图。任务 A 和 C 并行，B 依赖 A 返回的专场。" viewBox="0 0 680 234"><rect x="0" y="87" width="136" height="64" rx="5" fill="#183e50"/><text x="68" y="116" fill="#fff" font-size="16.8" font-weight="670" text-anchor="middle">访客提问</text><text x="68" y="138" fill="#fff" font-size="13.8" font-weight="450" text-anchor="middle">拆出三个目标</text><path d="M136 119H155V43H179" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(179 43)rotate(0)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><path d="M155 119V195H179" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(179 195)rotate(0)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><rect x="181" y="9" width="208" height="68" rx="5" fill="#ebf2f9"/><text x="285" y="40" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">A　定位作品</text><text x="285" y="62" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">核对图录与所属专场</text><path d="M389 43H467" fill="none" stroke="#708c91" stroke-width="1.6"/><path transform="translate(467 43)rotate(0)" d="M-7 -4L1 0L-7 4Z" fill="#708c91"/><text x="428" y="30" fill="#526974" font-size="13" font-weight="550" text-anchor="middle">专场</text><rect x="469" y="9" width="210" height="68" rx="5" fill="#dff1e9"/><text x="574" y="40" fill="#00695d" font-size="16.8" font-weight="670" text-anchor="middle">B　查该场规则</text><text x="574" y="62" fill="#00695d" font-size="13.8" font-weight="450" text-anchor="middle">核实保证金适用条件</text><rect x="181" y="161" width="208" height="68" rx="5" fill="#ebf2f9"/><text x="285" y="192" fill="#255987" font-size="16.8" font-weight="670" text-anchor="middle">C　查通用规则</text><text x="285" y="214" fill="#255987" font-size="13.8" font-weight="450" text-anchor="middle">了解代领所需材料</text><rect x="180" y="99" width="499" height="39" rx="4" fill="#f1f2ee"/><text x="430" y="124" fill="#385466" font-size="15.3" font-weight="520" text-anchor="middle">A 和 C 可以并行。B 要等 A 确认具体专场。</text><text x="573" y="188" fill="#245b91" font-size="16" font-weight="650" text-anchor="middle">C 不依赖作品</text><text x="573" y="211" fill="#536974" font-size="14" font-weight="440" text-anchor="middle">即使 A 要澄清，C 也可先答</text></svg><div class="mobile"><ol class="steps"><li><b>A　定位作品</b>找图录，核对专场。</li><li><b>B　专场保证金</b>等待 A 确认的专场。</li><li><b>C　代领材料</b>单独查询通用规则，可与 A 同时开始。</li></ol></div></figure>
+<section class=""><h3>执行中，计划还可以调整</h3><div class="rail"><div class="pair"><b>缺少前提</b><span>规则 Agent 发现缺少专场，可申请补一次内部定位。主客服优先复用已有结果，拒绝循环依赖，遇到多个候选时再请访客选择。</span></div><div class="pair"><b>已有结果</b><span>谁先完成就先显示谁。若 C 最慢，访客可先看到 A，再看到 A 和 B，最后补上 C。内部定位不单独占一条回复。</span></div><div class="pair"><b>中断与恢复</b><span>服务端以事件流（SSE）推送已核实的分段结果。断线后从上次位置续接，重试只处理失败项及受阻的后续步骤，原答复位置不变。</span></div></div></section>
+<div class="note"><b>追问“这一件”</b><span>系统只沿用本次会话中已核实的作品。遇到多个可能对象，会把选择权交还访客。其他会话的对象不能直接拿来作答。</span></div>
+</div>
+<footer class="foot"><span>在线调度　·　P1、P2、P5、P8　/　决策 026、027</span><a href="#p01">返回目录</a><span class="pageNo">03</span></footer>
+</article>
+<article class="page blue" id="p04">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">在线客服<i></i>拍卖业务</span></header>
+<div class="head"><h2><span class="n">04</span>从拍卖会找到一件作品</h2><p>一场拍卖会包含多个专场（拍场），每个专场下又有多件拍品。查询时先明确用户要找哪一层，再选择对应的资料。</p></div>
+<div class="body">
+<div><div class="entry"><div class="lotcode"><small>图录号</small>2608</div><div><div class="name">齐白石《有余图》</div><p class="desc">2026 年秋拍 · 大观——中国书画珍品之夜·近现代<br>2026 年 11 月 25 日　/　已结束，可咨询拍后事宜</p></div><svg aria-hidden="true" viewBox="0 0 140 123"><circle cx="75" cy="60" r="55" fill="#d8e9df"/><g transform="translate(72 62)rotate(-28)scale(1.02)"><path fill="#136158" opacity=".74" d="M44 4Q59 5 77 -20Q72 5 59 8Q76 13 75 29Q63 15 44 9M-21 -11Q-14 -28 9 -23L-3 -12M-6 6Q-10 21 11 27L8 11"/><path d="M-49 0C-39 -21 -11 -23 9 -13S38 4 55 5L54 11C33 6 30 11 7 15S-40 12 -49 0Z" fill="#136158"/><g stroke="#faf8ef" stroke-width="1" fill="none" opacity=".65"><path d="M-26 -14Q-15 -4 -28 12M-22 -14Q-11 -4 -24 12M-47 1Q-39 4 -34 3M8 -8Q24 4 47 7"/><path d="M-15 -13q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.8"/><path d="M-9 -11.55q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.7100000000000001"/><path d="M-3 -10.1q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.6200000000000001"/><path d="M3 -8.65q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.53"/><path d="M9 -7.2q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.44000000000000006"/><path d="M15 -5.75q7 5 0 9q7 5 0 9q5 3 0 7" opacity="0.3500000000000001"/></g><path d="M-16 0Q0 -4 3 7Q-6 11 -16 0" fill="#569888"/><circle cx="-35" cy="-5" r="3.1" fill="#faf8ef"/><circle cx="-35.5" cy="-5" r="1.9" fill="#183a3c"/></g></svg></div></div>
+<section class=""><h3>查目录与推荐专场</h3><ol class="steps"><li><b>锁定活动</b>按年份、季别、城市和名称找拍卖会，再保留日期、品类、题材与状态等筛选条件，查询专场。</li><li><b>回答“都有哪些”</b>列出匹配总数、当前页和覆盖范围，允许继续翻页。详情要核对所属拍卖会、举办时间、状态与来源。</li><li><b>回答“推荐几场”</b>优先推荐符合条件且尚未结束的场次。若没有，可以展示最近结束的真实专场，明确标注拍后咨询。</li></ol></section>
+<section class=""><h3>找作品、读详情和比较相似作品</h3><table class=""><colgroup><col style="width:33%"><col style="width:67%"></colgroup><thead><tr><th>访客想知道</th><th>客服如何处理</th></tr></thead><tbody><tr><td data-label="访客想知道">“绘了四尾游鱼的是哪件？”</td><td data-label="客服如何处理">先按明确条件筛选，再结合图录原文和语义相近程度查找。返回的是已发布样本，不能据此断言整场仅此一件。</td></tr><tr><td data-label="访客想知道">“这件的上款是谁？”</td><td data-label="客服如何处理">按已确认的作品读详情，列出图录依据、所属专场和官网链接。上款人与作者分别核实。</td></tr><tr><td data-label="访客想知道">“找相似的，排除原作。”</td><td data-label="客服如何处理">先确定参考作品和相似维度，再单独应用结果作者与排除条件。参考作品的作者不自动成为筛选条件。</td></tr></tbody></table></section>
+<div class="reading gold"><b>同名时请用户选择</b>未命中时说明查过的条件。作者按目录署名核对，别名不确定时请用户确认，不擅自放宽限制。</div>
+</div>
+<footer class="foot"><span>拍卖业务　·　P3、P7　/　2026 年秋拍公开样本</span><a href="#p01">返回目录</a><span class="pageNo">04</span></footer>
+</article>
+<article class="page blue" id="p05">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">在线客服<i></i>拍卖规则</span></header>
+<div class="head"><h2><span class="n">05</span>一条规则能否用于这件拍品</h2><p>“该场保证金多少”同时涉及对象、渠道和有效条款。拍卖业务 Agent 确认对象，规则 Agent 查依据，主客服再决定哪些结论可以一起给出。</p></div>
+<div class="body">
+<div class="flow"><div class=""><b>确定范围</b><span>买方或卖方</span></div><div class=""><b>筛选来源</b><span>专场与渠道</span></div><div class=""><b>查找证据</b><span>正文与例外</span></div><div class="jade"><b>交付前复核</b><span>版本与引用</span></div></div>
+<section class=""><h3>规则 Agent 怎样查证</h3><ol class="steps"><li><b>分清通用与专用</b>通用提问可查通用须知。具体专场要同时对上拍卖会和场次，再核实角色、参与渠道及单件例外。多场问题逐场核对，单个规则任务最多覆盖 5 场。</li><li><b>检索并排序</b>先排除未审核、未生效或已过期的来源。RAGFlow 找出相关片段，重排模型优先挑选能回答问题的原文。</li><li><b>读完整条件</b>遇到“前款”“但书”或跨段引用，回看同一版本的相邻条款和章节。必要时换一种问法，保留原有范围。答复附出处、版本和适用条件。</li></ol></section>
+<section class=""><h3>结果不同，下一步也不同</h3><table class="compact"><colgroup><col style="width:24%"><col style="width:76%"></colgroup><thead><tr><th>核验结果</th><th>用户看到的处理</th></tr></thead><tbody><tr><td data-label="核验结果">依据充分</td><td data-label="用户看到的处理">给出条件和对应结论。跨领域推荐只列已核实符合条件的作品，其余单列待确认。</td></tr><tr><td data-label="核验结果">条款冲突</td><td data-label="用户看到的处理">分来源说明差异。若缺少参与渠道等信息，先请用户补充。</td></tr><tr><td data-label="核验结果">缺少专场证据</td><td data-label="用户看到的处理">明确哪些条件尚未证实。通用金额不能套用到本场，也不能从“未见禁止”推断允许。</td></tr><tr><td data-label="核验结果">检索服务异常</td><td data-label="用户看到的处理">明确提示本次查询失败，允许重试。故障不触发“查不到就预约”的条件。</td></tr></tbody></table></section>
+<div class="note"><b>真实资料的边界</b><span>隔离测试曾用《中国当代书画》图录第 9 页核对 APP 渠道的规定。该页不能证明《有余图》所在专场或现场渠道的金额，也未发布到日常库。</span></div>
+</div>
+<footer class="foot"><span>拍卖规则　·　P4、P5　/　决策 015、016、021</span><a href="#p01">返回目录</a><span class="pageNo">05</span></footer>
+</article>
+<article class="page blue" id="p06">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">在线客服<i></i>咨询预约</span></header>
+<div class="head"><h2><span class="n">06</span>边填预约，边问另一个问题</h2><p>在标准模式下，访客明确提出咨询预约后才能开草稿。填表时插问的内容走只读模式。两条流程共用一个输入框，各自保存进度。</p></div>
+<div class="body">
+<blockquote class="quote">预约请称呼我林女士。另一个问题，秋拍有哪些近现代书画专场？</blockquote>
+<div class="switch"><article class="jade"><strong>预约草稿　/　保留已填内容</strong><p>系统先校验称呼，合格后保存到原草稿。若填写有误，会指出哪一项没保存。</p><p>卡片显示缺项，联系方式以掩码展示。访客可以继续修改、撤回同意或取消。</p></article><article class="blue"><strong>独立插问　/　只读执行</strong><p>同条消息中的查询单独处理。即使草稿补填失败，查询仍可继续。</p><p>如果进一步追问“这场几点开始”但对应多场，候选出现在相关答复下，等待点选。</p></article></div>
+<section class=""><h3>预约要经过哪几步</h3><div class="flow"><div class=""><b>表达意愿</b><span>明确要求咨询</span></div><div class=""><b>补全草稿</b><span>逐项校验</span></div><div class="gold"><b>同意联系</b><span>由访客操作</span></div><div class="jade"><b>核对并提交</b><span>返回一份回执</span></div></div><p>草稿收集称呼、联系方式、感兴趣的拍场和咨询内容。用户核对摘要并确认后才登记。修改内容后旧确认失效，重复提交同一确认只返回原回执。</p></section>
+<div class="rail"><div class="pair"><b>选择查询候选</b><span>候选在 30 分钟内有效。系统核对访客、会话和版本，仅恢复相关查询及依赖它的步骤。刷新能找回候选，过期后须重新提问。</span></div><div class="pair"><b>等待时如何处理</b><span>待澄清的分支释放执行位置，其他任务可以继续。只读插问无法另开草稿，选中查询候选也不会提交预约。</span></div></div>
+<div class="reading gold"><b>“查不到再帮我预约”</b>只有访客明确提出这个条件，且规则任务已完整核对范围、确实缺少证据时，才会开启草稿。对象有歧义、未匹配、只查了一部分或服务故障都不触发。</div>
+</div>
+<footer class="foot"><span>交互与恢复　·　P5、P6　/　决策 010、011、019、030</span><a href="#p01">返回目录</a><span class="pageNo">06</span></footer>
+</article>
+<article class="page jade" id="p07">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">离线入库<i></i>文档入库</span></header>
+<div class="head"><h2><span class="n">07</span>规则文档怎样变成可引用的条款</h2><p>检索增强生成（RAG）先找资料，再依据原文组织答案。为了让客服能查到例外和限制，入库时就要保存章节关系、原文位置和适用范围。</p></div>
+<div class="body">
+<div class="flow"><div class=""><b>接收文件</b><span>PDF 或 DOCX</span></div><div class=""><b>隔离解析</b><span>Docling</span></div><div class=""><b>识别结构</b><span>条款或表格</span></div><div class=""><b>质检与暂存</b><span>候选知识库</span></div></div>
+<section class=""><h3>分清固定步骤和需要判断的步骤</h3><div class="rail"><div class="pair"><b>接收与检查</b><span>文件服务校验类型、大小、页数或解压限制，只把当前文件送入禁网的只读解析容器。保留 PDF 页码或 Word 章节位置。</span></div><div class="pair"><b>选择处理方法</b><span>可信规则模板按既定方式校验。遇到未知或混排版式，模型查看样本和结构信息，决定按条款、按表格处理，或请求人工帮助。</span></div><div class="pair"><b>按语义拆分</b><span>条款保留父章节，表格保留表头。遇到“前款”或例外，补读上下文，必要时合并同一范围的相邻段落。范围与原文冲突时暂停。</span></div></div></section>
+<section class=""><h3>局部纠错实测｜30 页里只重读 4 页</h3><p>合成扫描样本中，第 8、9、10、17 页缺少文字层。模型选择只对这四页做光学字符识别（OCR），程序限制可操作的页码，再检查重读结果。</p>
+<div class="pagesgrid" aria-label="30 页，红色标出第 8、9、10 和 17 页"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i class="fixed">8</i><i class="fixed">9</i><i class="fixed">10</i><i>11</i><i>12</i><i>13</i><i>14</i><i>15</i><i>16</i><i class="fixed">17</i><i>18</i><i>19</i><i>20</i><i>21</i><i>22</i><i>23</i><i>24</i><i>25</i><i>26</i><i>27</i><i>28</i><i>29</i><i>30</i></div>
+<div class="row"><div class="tagrow"><span class="red">4 页局部 OCR</span><span style="--accent:#91a3a6">26 页内容摘要未变</span></div><span class="hint">真实工具与模型 · 合成材料</span></div></section>
+<div class="switch"><article class=""><strong>纠错后继续</strong><p>确认是正常空白页时可保留空白。异常页成功重读后，重新检验文字、表格与范围，再进入候选检索测试。</p></article><article class="red"><strong>停止并报告</strong><p>漏表、原文矛盾、动作无改善或预算耗尽时，报告问题位置和原因，转人工复核。单份文件默认最多调用模型 16 次、工具 48 次。</p></article></div>
+</div>
+<footer class="foot"><span>文档入库　·　I2–I4　/　H35 扫描件隔离测试</span><a href="#p01">返回目录</a><span class="pageNo">07</span></footer>
+</article>
+<article class="page jade" id="p08">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">离线入库<i></i>拍品入库</span></header>
+<div class="head"><h2><span class="n">08</span>拍品图录怎样变成检索依据</h2><p>拍品资料有两种信息。作者、专场和图录号用来确定对象，题识、上款及画面描述帮助检索。两者都要能回到原始图录。</p></div>
+<div class="body">
+<section class=""><h3>从公开资料到独立的拍品索引</h3><ol class="steps"><li><b>核对归属</b>从公开拍品列表与详情准备 CSV 或 JSON 批次。逐行核对拍卖会、专场、作品及同场图录号。发现冲突时指出问题行。</li><li><b>提取并查证</b>可靠的结构化内容直接读取。自由描述由模型抽取，再用原文引句与位置核实。引文对不上时要求修正，仍无法确认则送审。</li><li><b>生成检索信息</b>向量服务把作品描述转换成可比较的数字表示。原文支持关键词查找，向量帮助发现语义相近的描述。写入候选索引后按版本读回。</li></ol></section>
+<section class=""><h3>《有余图》里有几种不同的事实？</h3><table class="compact"><colgroup><col style="width:29%"><col style="width:32%"><col style="width:39%"></colgroup><thead><tr><th>图录线索</th><th>可核对的事实</th><th>容易产生的误读</th></tr></thead><tbody><tr><td data-label="图录线索">作者与上款</td><td data-label="可核对的事实">作者为齐白石，上款中的“定国同志”指孙定国。</td><td data-label="容易产生的误读">把图录提及的人都看作作者，会查错作品。</td></tr><tr><td data-label="图录线索">征集来源</td><td data-label="可核对的事实">图录说明作品直接征集自孙定国先生家属。</td><td data-label="容易产生的误读">来源不能替代署名，也不能证明当前归属。</td></tr><tr><td data-label="图录线索">数量与否定</td><td data-label="可核对的事实">保留“绘游鱼四尾”和“不画一笔水”。</td><td data-label="容易产生的误读">省略“不”会改变画面描述，丢掉数量会影响检索。</td></tr><tr><td data-label="图录线索">年龄与题材</td><td data-label="可核对的事实">原文有“九十五岁”。模型还可能推断作品主题。</td><td data-label="容易产生的误读">年龄不能直接换算创作年份。推断只辅助检索和排序。</td></tr></tbody></table></section>
+<div class="reading "><b>如何续跑一批拍品</b>恢复时用原文件核对摘要。按内容、策略和模型版本决定哪些结果可复用。只改元数据、向量输入未变时可复用原向量。技术失败定向重试，内容冲突修订后重新核验。批次报告区分成功、失败和待复核项。</div>
+</div>
+<footer class="foot"><span>拍品入库　·　I5、I7　/　H35 样本抽取与 H36 只读核查</span><a href="#p01">返回目录</a><span class="pageNo">08</span></footer>
+</article>
+<article class="page jade" id="p09">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">离线入库<i></i>质量与发布</span></header>
+<div class="head"><h2><span class="n">09</span>能搜到资料，为什么还要复测</h2><p>在候选版本上试问，才能区分“没找到关键条款”和“找到了却答错”。前者可能需要调整切片，后者要检查答案与引用。</p></div>
+<div class="body">
+<section class=""><h3>文档如何做同题对照</h3><ol class="steps"><li><b>分开准备两套题</b>模型处理过的文档缺少人工基准时须复核。另由模型生成改写、例外、跨段、否定和无答案题。先核实预期依据，再固定题目和范围。</li><li><b>查清失败在哪里</b>用真实检索检查证据是否齐全、答案是否正确。仅在确认漏召回时局部合并相邻片段，同题重测。服务异常单独记为故障。</li></ol></section>
+<section class=""><h3>一次修复前后，人工题和自动题分别怎样变化？</h3><div class="row"><p class="hint">合成规则文档 · 一道人工例外题与五道自动题</p><div class="tagrow"><span style="--accent:#7c9299">修复前</span><span class="jade">修复后</span></div></div>
+<div class="score"><span class="rowlabel">人工题答对</span><div class="bar muted"><i></i><strong>0/1</strong></div><span class="arr">→</span><div class="bar"><i class="hit"></i><strong>1/1</strong></div></div><div class="score"><span class="rowlabel">自动题证据齐全</span><div class="bar muted"><i class="hit"></i><i class="hit"></i><i></i><i></i><strong>2/4</strong></div><span class="arr">→</span><div class="bar"><i class="hit"></i><i class="hit"></i><i class="hit"></i><i></i><strong>3/4</strong></div></div><div class="score"><span class="rowlabel">自动题答对</span><div class="bar muted"><i class="hit"></i><i class="hit"></i><i></i><i></i><i></i><strong>2/5</strong></div><span class="arr">→</span><div class="bar"><i class="hit"></i><i class="hit"></i><i class="hit"></i><i></i><i></i><strong>3/5</strong></div></div>
+<p class="hint">五道自动题中有一道预期无答案，所以检查证据是否齐全时只统计四道可回答题。</p></section>
+<div class="reading red"><b>本次转人工复核</b>修复后仍有漏召回和误引，不能自动通过。原本答对的题出现退步、反复修复没有改善，也要停止。</div>
+<section class=""><h3>文档与拍品共用的发布流程</h3><div class="flow"><div class=""><b>候选</b><span>读回与抽检</span></div><div class=""><b>独立审核</b><span>确认内容范围</span></div><div class="blue"><b>发布</b><span>切换有效版本</span></div><div class="red"><b>撤回</b><span>停止新引用</span></div></div><p>审核只适用于被核对的版本。发布前复查有效期和当前版本，候选失败时保留旧版。撤回立即阻止新引用，已交付的历史答复保留。写入超时先核对外部结果，避免重复写入。</p></section>
+<p class="hint">发布、审核和撤回由独立操作执行。客服和入库模型均无权自行发布。</p>
+</div>
+<footer class="foot"><span>质量与发布　·　I1、I6、I8　/　H35 最终一组同题复测</span><a href="#p01">返回目录</a><span class="pageNo">09</span></footer>
+</article>
+<article class="page plum" id="p10">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">技术决策<i></i>公共设施</span></header>
+<div class="head"><h2><span class="n">10</span>哪些能力共用，哪些边界要分开</h2><p>项目用 pnpm 工作区管理单一仓库（Monorepo）。网站、在线服务和离线入库各自有运行入口，共用校验与工具规范，分别控制读写权限。</p></div>
+<div class="body">
+<section class=""><h3>三个应用与两套共享能力</h3><div class="switch"><article class="blue"><strong>应用层　apps</strong><p>网页展示会话，在线服务受理并执行任务，入库应用处理文件和拍品。</p></article><article class="plum"><strong>共享层　packages</strong><p>Zod 校验输入与结果，执行组件限制工具权限、次数和时长，响应取消请求。</p></article></div></section>
+<section class=""><h3>关键选型解决什么问题</h3><table class="compact"><colgroup><col style="width:18%"><col style="width:32%"><col style="width:50%"></colgroup><thead><tr><th>环节</th><th>采用的技术</th><th>设计理由与代价</th></tr></thead><tbody><tr><td data-label="环节">交互</td><td data-label="采用的技术">Vue、Vite、Fastify、SSE</td><td data-label="设计理由与代价">聊天页通过长连接接收分段结果，断线后可按顺序补取。</td></tr><tr><td data-label="环节">规划与执行</td><td data-label="采用的技术">TypeScript、Node.js、LangGraph、DeepSeek</td><td data-label="设计理由与代价">模型选动作，流程图管理分支和恢复。程序拒绝越权或重复的无效调用。</td></tr><tr><td data-label="环节">数据与调度</td><td data-label="采用的技术">PostgreSQL</td><td data-label="设计理由与代价">集中保存任务和进度。领取超时可接管，旧进程无法覆盖新结果。</td></tr><tr><td data-label="环节">检索与解析</td><td data-label="采用的技术">Docling、Tesseract、RAGFlow、ES</td><td data-label="设计理由与代价">文档按章节查证，拍品用独立索引。两者复用 ES 实例以节省资源，批量写入需限流。</td></tr><tr><td data-label="环节">语义与排序</td><td data-label="采用的技术">本机 TEI、Qwen3 向量模型、BGE 重排</td><td data-label="设计理由与代价">向量找相近内容，重排比较问题与条款。重排失败时保留原检索顺序。</td></tr><tr><td data-label="环节">运行与观测</td><td data-label="采用的技术">Docker Compose、Langfuse</td><td data-label="设计理由与代价">容器隔离服务。在线跨进程追踪耗时与用量，离线另记动作和停止原因。</td></tr></tbody></table></section>
+<div class="note"><b>模型与数据边界</b><span>解析容器禁网，应用仍会调用外部 DeepSeek 服务。离线只发送所需片段。追踪不记录联系方式、完整图录或模型私有推理。</span></div>
+</div>
+<footer class="foot"><span>公共设施　·　R1–R4　/　决策 003、013–018、020、024、028–029</span><a href="#p01">返回目录</a><span class="pageNo">10</span></footer>
+</article>
+<article class="page red" id="p11">
+<header class="top"><a class="brand" href="#p01"><svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="4" fill="#ae412d"/><g fill="none" stroke="#fff9e7" stroke-linecap="square" stroke-width="1.7"><path d="M6 6h20v20H6zm0 10h5m10 0h5M16 6v5m0 10v5M10 16l6-6 6 6-6 6z"/><path d="M15.5 16h1"/></g></svg>嘉德智能客服</a><span class="index">验证与边界<i></i>验收</span></header>
+<div class="head"><h2><span class="n">11</span>怎样验收这一套系统</h2><p>先用具体情境检查用户获得的答复和系统采取的动作，再看引用、恢复与性能。下列是抽查入口，逐项要求和证据以项目需求矩阵为准。</p></div>
+<div class="body">
+<table class="compact"><colgroup><col style="width:24%"><col style="width:48%"><col style="width:28%"></colgroup><thead><tr><th>验收场景</th><th>通过标准</th><th>不应发生</th></tr></thead><tbody><tr><td data-label="验收场景">多问与追问<small>第 03 页</small></td><td data-label="通过标准">专场规则等待作品定位，独立问题可先答。刷新或重试只更新必要部分。</td><td data-label="不应发生">借用其他会话的作品，或让失败项抹掉成功结果。</td></tr><tr><td data-label="验收场景">目录与拍品<small>第 04 页</small></td><td data-label="通过标准">按原条件分页，能定位图录 2608，核对来源、专场和相似作品的排除条件。</td><td data-label="不应发生">自动选中同名首项，或把样本说成全量。</td></tr><tr><td data-label="验收场景">规则适用<small>第 05 页</small></td><td data-label="通过标准">金额有适用对象和有效原文。条款冲突说明差异，技术故障支持重试。</td><td data-label="不应发生">拿通用规则代替专场依据，或跨渠道套用。</td></tr><tr><td data-label="验收场景">澄清与预约<small>第 06 页</small></td><td data-label="通过标准">过期候选失效，点选保留草稿。用户明确同意并确认，重复提交只有一份回执。</td><td data-label="不应发生">代用户同意，或用插问触发提交。</td></tr><tr><td data-label="验收场景">入库自主性<small>第 07–08 页</small></td><td data-label="通过标准">可信模板直接处理，异常时能选工具并按反馈调整行动。无法核实时停下并说明原因。</td><td data-label="不应发生">固定重试被当成纠错，或将推断当作事实。</td></tr><tr><td data-label="验收场景">发布与恢复<small>第 09–10 页</small></td><td data-label="通过标准">同题复测保护人工基准。未审核或失效内容不能用于新回答，中断后只复用已核验结果。</td><td data-label="不应发生">候选覆盖生效版，或撤回内容在重试时复现。</td></tr></tbody></table>
+<section class=""><h3>本机已经验证到什么程度</h3><div class="focus"><div class="big">82 <span>项</span></div><p>在线客服 36 项、共享执行能力 10 项、离线入库 36 项。矩阵列明的场景均有验证记录，项目仍待用户验收。</p></div>
+<p class="hint">日常环境已核对 44 个专场、35 件拍品和 19 份生效文档。隔离测试在入库期间用三道题跑了 36 轮，首答与整轮耗时的第 95 百分位分别为 2.034 秒和 2.485 秒。</p></section>
+<div class="reading "><b>验收时还要看什么</b>首个实质答复的目标是 95% 的请求在 10 秒内完成。另看引用是否支持结论、检索前五项的召回与排序、复核率、调用量和超时。小样本结果不能推断长期生产容量或所有扫描件的准确率。</div>
+<p class="hint">延伸阅读　docs/requirements-matrix.md　·　docs/task035-validation.md　·　docs/architecture.md</p>
+</div>
+<footer class="foot"><span>验收依据　·　需求矩阵、TASK-035 隔离验证、TASK-036 日常升级</span><a href="#p01">返回目录</a><span class="pageNo">11</span></footer>
+</article>
+</main>
+<script>
+const chapters = Array.from(document.querySelectorAll('.page'));
+const links = Array.from(document.querySelectorAll('.side a'));
+function updateNav() {
+  const current = chapters.findLastIndex(s => s.getBoundingClientRect().top < innerHeight * .48);
+  links.forEach((a, i) => i === current ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current'));
+}
+addEventListener('scroll',updateNav,{passive:true});
+addEventListener('resize',updateNav);
+updateNav();
+</script>
+</body>
+</html>

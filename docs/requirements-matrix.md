@@ -24,7 +24,7 @@
 - **U、F** 为本轮 `pnpm test` 的 Vitest 测试和拍品样本测试。受控替身可以验证代码契约，不能证明真实模型决策。**V** 为本轮 `pnpm eval -- --validate`，只检查用例结构。
 - **H31** 见 [TASK-031 联调](history/TASK-031/r1-01-result.md)。**H32** 见 [TASK-032 验证证据](history/TASK-032/r1-01-result.md)，包括隔离库、受控浏览器、真实模型、索引和小样本负载。**H33** 见 [TASK-033 增量](history/TASK-033/r1-01-result.md)。这些记录按对应交付时的环境、数据和版本引用，本轮复验另标 H35。复现条件见[本机手册](local-development.md)。
 - **H35** 为 [TASK-035 验证记录](task035-validation.md)，含真实服务、受控输入、历史版本回放、独立评审和未覆盖边界。工作区相对基线的改动见[实施结果](history/TASK-035/r1-01-result.md)。模型发起动作、服务返回及行为分支需分别举证。
-- **H36** 为 [TASK-036 日常升级](local-development.md#task-036-日常升级)与[本轮记录](result.md)。仅补充升级场景，保留原有验收条件和状态。
+- **H36** 为 [TASK-036 日常升级](local-development.md#task-036-日常升级)与[升级记录](history/TASK-036/r1-01-result.md)。仅补充升级场景，保留原有验收条件和状态。
 
 ## P · 在线客服
 
