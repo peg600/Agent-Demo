@@ -1,5 +1,6 @@
 """Compile trusted projections. A model can propose tasks, never database selectors or grants."""
 
+import os
 import re
 from datetime import datetime
 from typing import TypedDict
@@ -12,6 +13,7 @@ from gard.runtime import Fault
 from gard.schemas import compile_plan, consultation_intent, validate_plan
 from gard.schemas.plan import Proposal
 
+from . import compound
 from .continuation import continuation_plan
 from .faq import is_simple_knowledge_question
 from .synthesis import build_synthesis
@@ -200,6 +202,53 @@ def checked(proposal, question, mode):
     return validate_plan({"tasks": plans}, mode=mode)
 
 
+def compound_clarification(clauses, question, mode):
+    items = [task("clarify", "请提供一位作者的全名或具体图录号，以便核对对应条款。")]
+    if clauses.pickup:
+        items.append(task("knowledge", clauses.pickup, "C"))
+    return checked({"tasks": items}, question, mode)
+
+
+def require_compound_scope(clauses, plans):
+    """A full planner fallback cannot drop the scope or absorb an independent question."""
+    term = "佣金" if "佣金" in clauses.rule else "保证金"
+    auctions = [p for p in plans if p["type"] == "auction"]
+    rules = [p for p in plans if p["type"] == "knowledge" and term in p["question"]]
+    pickup = [p for p in plans if p["type"] == "knowledge" and re.search(TOPICS[2], p["question"])]
+    if (
+        len(plans) != 2 + int(bool(clauses.pickup))
+        or any(p.get("visibility") == "internal" for p in plans)
+        or len(auctions) != 1
+        or len(rules) != 1
+        or len(pickup) != int(bool(clauses.pickup))
+        or auctions[0]["dependsOn"]
+        or (auctions[0]["arguments"].get("lot") or {}).get("mode") != "recommend"
+        or rules[0]["dependsOn"] != [auctions[0]["taskId"]]
+        or not rules[0].get("bindings")
+        or (pickup and (pickup[0]["dependsOn"] or pickup[0].get("bindings")))
+    ):
+        raise Fault("INVALID_PLAN")
+
+
+async def compound_plan(clauses, question, mode, runtime):
+    if clauses.artist:
+        kind = await compound.resolve_artist(clauses, runtime)
+        if kind == "other":
+            return None
+        if kind == "uncertain":
+            return compound_clarification(clauses, question, mode)
+        lot = {"mode": "recommend", "artistName": clauses.artist}
+    else:
+        lot = {"mode": "detail", "itemCode": clauses.code}
+    items = [
+        task("auction", clauses.lookup, lot=lot),
+        task("knowledge", clauses.rule, "B", ["A"]),
+    ]
+    if clauses.pickup:
+        items.append(task("knowledge", clauses.pickup, "C"))
+    return checked({"tasks": items}, question, mode)
+
+
 class State(TypedDict, total=False):
     attempt: int
     plans: list
@@ -208,6 +257,8 @@ class State(TypedDict, total=False):
 async def plan(claim, runtime, pool=None):
     question = claim["input"].strip()
     mode = claim["executionMode"]
+    candidate = os.getenv("GARD_SUPERVISOR_VARIANT") == "B" and not claim.get("history")
+    clauses = compound.parse(question) if candidate else None
 
     async def fast(state):
         if pool is not None and (previous := await continuation_plan(pool, claim)):
@@ -242,6 +293,8 @@ async def plan(claim, runtime, pool=None):
                 for index, topic in enumerate(topics)
             ]
             return {"plans": validate_plan({"tasks": items}, mode=mode)}
+        if clauses and (compiled := await compound_plan(clauses, question, mode, runtime)):
+            return {"plans": compiled}
         return {"attempt": 0}
 
     async def propose(state):
@@ -265,7 +318,10 @@ async def plan(claim, runtime, pool=None):
                 },
                 retry=False,
             )
-            return {"plans": checked(value.wire(), question, mode)}
+            plans = checked(value.wire(), question, mode)
+            if clauses:
+                require_compound_scope(clauses, plans)
+            return {"plans": plans}
         except (Fault, ValueError) as exc:
             if isinstance(exc, Fault) and exc.code not in {
                 "MODEL_OUTPUT",
@@ -274,6 +330,8 @@ async def plan(claim, runtime, pool=None):
             }:
                 raise
             if retry:
+                if clauses:
+                    return {"plans": compound_clarification(clauses, question, mode)}
                 return {"plans": independent_fallback(question, mode)}
             return {"attempt": 1}
 
