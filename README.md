@@ -1,7 +1,9 @@
 # Agent-Demo
 An AI Customer Support Agent Demo
 
-> **Python 日常版本**　[打开客服](http://127.0.0.1:5173/chat) · [启停与恢复](backend/README.md) · [82 项对照表](docs/python-matrix.md) · [日常迁移结果](docs/result.md) · [组合推荐耗时](docs/task040-latency.md)。本机 5173 / 3001 使用 Python，5174 / 3002 用于隔离验证。以下原说明与说明书按 Node.js 基线保留，日常操作以 Python 手册为准。
+> **实验分支**　[Supervisor A/B 复盘与简历示例](docs/task041-supervisor-ab.md) · [实验预案](docs/task041-protocol.md) · [结果与局限](docs/result.md)。默认仍使用 Python 原规划器。
+
+> **Python 日常版本**　[打开客服](http://127.0.0.1:5173/chat) · [启停与恢复](backend/README.md) · [82 项对照表](docs/python-matrix.md) · [日常迁移结果](docs/history/TASK-040/r1-01-result.md) · [组合推荐耗时](docs/task040-latency.md)。本机 5173 / 3001 使用 Python，5174 / 3002 用于隔离验证。以下原说明与说明书按 Node.js 基线保留，日常操作以 Python 手册为准。
 
 **多 Agent 项目说明书**　[阅读 PDF](output/pdf/project-handbook.pdf) · [打开网页版](docs/project-handbook.html)
 

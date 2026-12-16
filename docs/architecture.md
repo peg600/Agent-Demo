@@ -1,10 +1,16 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 41，更新于 2026-12-16。关联 DEC-001 至 DEC-036、TASK-040 r1。按 [DEC-036](decisions.md#dec-036-python-日常切换与时延分析) 完成日常切换，原 Node.js 的 [0014 和镜像](local-development.md#task-036-日常升级)作为回退点。
+文档版本 42，更新于 2026-12-16。关联 DEC-001 至 DEC-037、TASK-041 r1。按 [DEC-036](decisions.md#dec-036-python-日常切换与时延分析) 完成日常切换，原 Node.js 的 [0014 和镜像](local-development.md#task-036-日常升级)作为回退点。
+
+## Supervisor 实验分支
+
+仅在 `codex/supervisor-ab` 内，按 [DEC-037](decisions.md#dec-037-supervisor-独立实验) 增加进程级开关。默认 A 继续运行 Python 原规划。B 在续问与已有直达路径之后处理无可用历史的有限组合问法。图录号由宿主解析，疑似作者经短分类，宿主编译拍品定位、依赖拍场的规则与可选独立提货，再走同一 v2 校验、执行、检索与交付。无法覆盖的请求走原规划，分类不确定时澄清。实验没有改变协议或数据结构。
+
+[双组回放](task041-supervisor-ab.md) 仅用于开发，回环 3011、3012 各自连接临时 PostgreSQL 与双 Worker。只共享只读检索服务和相同模型配置，队列、访客及检查点隔离。没有真实用户分流。以下日常环境仍运行原版。
 
 ## Python 日常环境
 
-Vue 5173 代理到回环 3001。独立 Compose 项目 gard-daily 将 3001 映射到 API 内部 3002，另有两个在线 Worker。gard-daily-db 的 PostgreSQL 19 不开放宿主端口，按 DEC-006 绑定 G 盘项目 data/postgres-python-daily。独立密码、访客 Cookie、运行队列、工作流检查点、入库目录与新拍品索引。发布与目录四表来自停写快照。旧记录留在原库。共用原 RAGFlow、ES、TEI，原文档与拍品只读。API、Worker 将摘要经 OTLP/HTTP 送到原本机 Langfuse。见[日常手册](../backend/README.md)及[实施记录](result.md)。
+Vue 5173 代理到回环 3001。独立 Compose 项目 gard-daily 将 3001 映射到 API 内部 3002，另有两个在线 Worker。gard-daily-db 的 PostgreSQL 19 不开放宿主端口，按 DEC-006 绑定 G 盘项目 data/postgres-python-daily。独立密码、访客 Cookie、运行队列、工作流检查点、入库目录与新拍品索引。发布与目录四表来自停写快照。旧记录留在原库。共用原 RAGFlow、ES、TEI，原文档与拍品只读。API、Worker 将摘要经 OTLP/HTTP 送到原本机 Langfuse。见[日常手册](../backend/README.md)及[实施记录](history/TASK-040/r1-01-result.md)。
 
 ## Python 隔离验证环境
 

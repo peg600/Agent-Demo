@@ -1,6 +1,8 @@
 # Python 迁移复现手册
 
-在 `codex/python-backend` 工作树根目录使用 PowerShell 7.4 及以上。2026-12-16 起本机日常为 Python 5173 / 3001，隔离联调为 5174 / 3002。保留 Node 原工作树、容器、数据和凭据来源。见 [TASK-040 实施记录](../docs/result.md) 与[性能复盘](../docs/task040-latency.md)。
+在 `codex/python-backend` 工作树根目录使用 PowerShell 7.4 及以上。2026-12-16 起本机日常为 Python 5173 / 3001，隔离联调为 5174 / 3002。保留 Node 原工作树、容器、数据和凭据来源。见 [TASK-040 实施记录](../docs/history/TASK-040/r1-01-result.md) 与[性能复盘](../docs/task040-latency.md)。
+
+在 `codex/supervisor-ab` 工作树内，另见 [Supervisor 实验与复现](../docs/task041-supervisor-ab.md)。只操作 gard-ab-a 和 gard-ab-b，不要执行下方日常切换。
 
 ## 日常启停与恢复
 
