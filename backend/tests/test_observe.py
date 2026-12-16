@@ -7,6 +7,10 @@ import httpx
 from gard.observe import batch, event_record, export
 
 
+def attrs(span):
+    return {a["key"]: a["value"]["stringValue"] for a in span["attributes"]}
+
+
 async def test_no_messages_secrets_or_private_payloads(monkeypatch):
     event = {
         "kind": "model",
@@ -32,8 +36,9 @@ async def test_no_messages_secrets_or_private_payloads(monkeypatch):
     sent = []
 
     def response(req):
-        sent.append(json.loads(req.content))
-        return httpx.Response(207, json={"errors": []})
+        assert req.url.path == "/api/public/otel/v1/traces"
+        sent.append(json.loads(req.content)["resourceSpans"][0]["scopeSpans"][0]["spans"][0])
+        return httpx.Response(200, json={})
 
     monkeypatch.delenv("GARD_TRACE_PUBLIC", raising=False)
     await export(record, transport=httpx.MockTransport(response))
@@ -41,8 +46,11 @@ async def test_no_messages_secrets_or_private_payloads(monkeypatch):
     monkeypatch.setenv("GARD_TRACE_PUBLIC", "fixture")
     monkeypatch.setenv("GARD_TRACE_SECRET", "fixture")
     await export(record, transport=httpx.MockTransport(response))
-    assert sent[0]["batch"][1]["body"]["usage"]["input"] == 7
-    assert sent[0]["batch"][1]["body"]["metadata"]["parents"]
+    span = sent[0]
+    assert int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"]) == 120_000_000
+    assert json.loads(attrs(span)["langfuse.observation.usage_details"])["input"] == 7
+    assert json.loads(attrs(span)["langfuse.observation.metadata.parents"])
+    assert len(span["spanId"]) == 16 and len(span["traceId"]) == 32
 
 
 async def test_observer_failure_does_not_change_response(monkeypatch, capsys):
@@ -50,6 +58,13 @@ async def test_observer_failure_does_not_change_response(monkeypatch, capsys):
     monkeypatch.setenv("GARD_TRACE_SECRET", "fixture")
     await export(
         event_record({"runId": "r"}), transport=httpx.MockTransport(lambda r: httpx.Response(500))
+    )
+    assert "delivery_failed" in capsys.readouterr().out
+    await export(
+        event_record({"runId": "r"}),
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"partialSuccess": {"rejectedSpans": "1"}})
+        ),
     )
     assert "delivery_failed" in capsys.readouterr().out
 
@@ -60,12 +75,13 @@ import asyncio, json, os, sys, httpx
 from gard.observe import event_record, export
 
 def receive(req):
-    print(json.dumps([os.getpid(),json.loads(req.content)["batch"][1]["body"]]))
-    return httpx.Response(207,json={"errors":[]})
+    span=json.loads(req.content)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    print(json.dumps([os.getpid(),span]))
+    return httpx.Response(200,json={})
 
 os.environ.update(GARD_TRACE_PUBLIC="test",GARD_TRACE_SECRET="test")
 i = int(sys.argv[1])
-event = {"runId":"synthetic", "name":"turn"} if not i else {
+event = {"runId":"synthetic", "name":"turn", "kind":"api"} if not i else {
     "kind":"model","name":"plan","durationMs":50, "input_tokens":32,
     "owner":{"run_id":"synthetic","task_id":str(i),"parents":["1"] if i==2 else [],"attempt":i}}
 asyncio.run(export(event_record(event),transport=httpx.MockTransport(receive)))
@@ -82,6 +98,10 @@ asyncio.run(export(event_record(event),transport=httpx.MockTransport(receive)))
     records = await asyncio.gather(*(child(i) for i in range(3)))
     assert len({pid for pid, _ in records}) == 3
     assert len({record["traceId"] for _, record in records}) == 1
-    assert records[2][1]["metadata"]["parents"] == [records[1][1]["metadata"]["task"]]
-    assert records[2][1]["metadata"]["leaseAttempt"] == 2
-    assert records[2][1]["usage"]["input"] == 32
+    root, first, second = (span for _, span in records)
+    assert "parentSpanId" not in root
+    assert first["parentSpanId"] == second["parentSpanId"] == root["spanId"]
+    prefix = "langfuse.observation.metadata."
+    assert json.loads(attrs(second)[prefix + "parents"]) == [attrs(first)[prefix + "task"]]
+    assert attrs(second)[prefix + "leaseAttempt"] == "2"
+    assert json.loads(attrs(second)["langfuse.observation.usage_details"])["input"] == 32

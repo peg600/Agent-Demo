@@ -4,8 +4,8 @@ import asyncio
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from time import time_ns
 from uuid import uuid4
 
 import httpx
@@ -46,40 +46,51 @@ def event_record(event):
 
 
 def batch(record):
-    now = datetime.now(UTC)
-    finish = now.isoformat()
-    trace = record["trace"]
+    """OTLP/HTTP JSON. Correlate workers without putting raw run or task IDs on the wire."""
+    trace_id = record["trace"]
     meta = record["metadata"]
-    start = (now - timedelta(milliseconds=meta.get("durationMs", 0))).isoformat()
-    body = {
-        "id": str(uuid4()),
-        "traceId": trace,
-        "name": meta.get("name", "workflow"),
-        "metadata": meta,
-        "startTime": start,
-        "endTime": finish,
+    finish = time_ns()
+    start = finish - meta.get("durationMs", 0) * 1_000_000
+    kind = meta.get("kind")
+    attrs = {
+        "langfuse.trace.name": "gard-python",
+        "langfuse.observation.type": {"model": "generation", "tool": "tool"}.get(kind, "span"),
     }
-    model = meta.get("kind") == "model"
-    if model:
-        body["usage"] = {
-            "input": meta.get("input_tokens", 0),
-            "output": meta.get("output_tokens", 0),
-            "unit": "TOKENS",
-        }
+    for key, value in meta.items():
+        if value is not None:
+            attrs["langfuse.observation.metadata." + key] = (
+                value if isinstance(value, str) else json.dumps(value)
+            )
+    if kind == "model":
+        attrs["langfuse.observation.model.name"] = label(os.getenv("DEEPSEEK_CHAT_MODEL"))
+        attrs["langfuse.observation.usage_details"] = json.dumps(
+            {"input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0)}
+        )
+
+    def attribute(key, text):
+        return {"key": key, "value": {"stringValue": text}}
+
+    root = tag("message:" + trace_id)[:16]
+    is_receipt = kind == "api" and meta.get("status") != "duplicate"
+    span = {
+        "traceId": trace_id,
+        "spanId": root if is_receipt else uuid4().hex[:16],
+        "name": meta.get("name", "workflow"),
+        "kind": 1,
+        "startTimeUnixNano": str(start),
+        "endTimeUnixNano": str(finish),
+        "attributes": [attribute(k, v) for k, v in attrs.items()],
+        "status": {"code": 2 if meta.get("errorClass") else 1},
+    }
+    if not is_receipt and meta.get("owner") != "ingestion":
+        span["parentSpanId"] = root
+    scope = {"scope": {"name": "gard"}, "spans": [span]}
     return {
-        "batch": [
+        "resourceSpans": [
             {
-                "id": str(uuid4()),
-                "timestamp": finish,
-                "type": "trace-create",
-                "body": {"id": trace, "name": "gard-python"},
-            },
-            {
-                "id": str(uuid4()),
-                "timestamp": finish,
-                "type": "generation-create" if model else "span-create",
-                "body": body,
-            },
+                "resource": {"attributes": [attribute("service.name", "gard-python")]},
+                "scopeSpans": [scope],
+            }
         ]
     }
 
@@ -95,10 +106,11 @@ async def export(record, *, transport=None):
             transport=transport, auth=keys, timeout=2, trust_env=False
         ) as client:
             response = await client.post(
-                "http://host.docker.internal:3000/api/public/ingestion", json=batch(record)
+                "http://host.docker.internal:3000/api/public/otel/v1/traces", json=batch(record)
             )
             response.raise_for_status()
-            if response.json().get("errors"):
+            data = response.json() if response.content else {}
+            if int(data.get("partialSuccess", {}).get("rejectedSpans", 0)) or data.get("errors"):
                 raise ValueError
     except (httpx.HTTPError, ValueError, AttributeError):
         print('{"telemetry":"delivery_failed"}', flush=True)
