@@ -1,6 +1,14 @@
 # 嘉德智能客服 Agent 本地架构
 
-文档版本 38，更新于 2026-12-14。关联 DEC-001 至 DEC-033、TASK-036 r1。按 [DEC-033](decisions.md#dec-033-推送与本机日常库升级)，本机 `gard-local` 已迁移至 0014。API 和两个 Worker 运行从 `5a6cc25` 构建的同一镜像。见[日常升级](local-development.md#task-036-日常升级)与 [TASK-035 实施记录](history/TASK-035/r1-01-result.md)。
+文档版本 39，更新于 2026-12-16。关联 DEC-001 至 DEC-034、TASK-038 r1。按 [DEC-033](decisions.md#dec-033-推送与本机日常库升级)，本机 `gard-local` 已迁移至 0014。API 和两个 Worker 运行从 `5a6cc25` 构建的同一镜像。见[日常升级](local-development.md#task-036-日常升级)与 [TASK-035 实施记录](history/TASK-035/r1-01-result.md)。
+
+## Python 隔离验证环境
+
+按 [DEC-034](decisions.md#dec-034-python-并行迁移与首轮范围) 和[迁移计划](../PYTHON_MIGRATION_PLAN.md)，主工作树保留 Node.js。Python 分支的 [backend](../backend/README.md) 目前仅有 M0 对照样例、M1 数据库基线与只读探针。原有服务、端口和以下业务说明继续描述 Node 版本。Python 分项状态见[独立矩阵](python-matrix.md)。
+
+- 工作树通过 uv 锁定依赖，使用 Python 3.13.15 临时容器执行。gard-python 的 PostgreSQL 19 只绑定 127.0.0.1:55433，使用独立凭据和卷。gard_e2e_* 库供 Node 对照和回放。gard_python 由 Alembic 管理 app，Python LangGraph 单独维护 workflow。
+- 快照只复制审核过的测试来源清单内的目录和发布关系，保持原状态与有效期。业务运行表和检查点无历史数据。核对日常 PG、ES 与 RAGFlow 时只能读取。版本和摘要不匹配会终止验证，没有文件清单回退。
+- 未启动 Python API、在线或离线 Worker。3002 和 5174 仅预留。尚未切换、清理或部署。详见 [TASK-038 结果](result.md)。
 
 按用户提供的中国嘉德智能客服场景，建设可在个人 Windows 电脑演示、调试和验收的系统，覆盖 FDE 的需求拆解、系统集成、Agent 编排及交付说明。以下为实现目标，不表示已接入中国嘉德生产系统或已完成所述项目经历。
 

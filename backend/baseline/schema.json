@@ -1,0 +1,26 @@
+{
+  "tables": {
+    "count": 23,
+    "sha256": "6a0c36ea405fc361ddb48226bd79959543f733b8cd592bd53ecf093c3378142a"
+  },
+  "columns": {
+    "count": 202,
+    "sha256": "1ae751f88d08a46e55acb3e2820f0a58a8e40be2f96f183e07cdea49bca8b432"
+  },
+  "constraints": {
+    "count": 240,
+    "sha256": "3765399561328e4f0923f34a16e515884dfd819137592c056d9812bd71923a01"
+  },
+  "indexes": {
+    "count": 55,
+    "sha256": "8bede9cbcd8d87c972cb7566c76cc4c35681354e6b0a03dba7eadad3a306b920"
+  },
+  "functions": {
+    "count": 3,
+    "sha256": "6062013c77e91e28835df874822e99eb04d5c931925af10b4ce67d7189157fec"
+  },
+  "triggers": {
+    "count": 4,
+    "sha256": "de45272c06d69d9ff121a86db5e88432c9b88b1bc202beb7497d48808ac84fde"
+  }
+}

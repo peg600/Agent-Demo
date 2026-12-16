@@ -2,7 +2,7 @@
 
 以 [Node 矩阵](requirements-matrix.md)和 [DEC-034](decisions.md#dec-034-python-并行迁移与首轮范围) 为准。原 ID 及验收行为保留，原实现和历史结果只作对照。下表路径相对于 backend/src/gard，是计划入口。沿用七种状态，整行达标才记已验证。
 
-**执行方式**　样本列引用原测试输入及历史预期，M0 可按 [基线手册](../backend/README.md) 重放。各行后续命令在 backend 下用 `uv run --locked pytest -k <用例>`，用例为 ID 小写并以底线替换连字符，例如 `p1_01`。当前尚无这些完整验收用例。M0 仅固定基准。Python 82 项均未实现。
+**执行方式**　样本列引用原测试输入及历史预期，M0 可按 [基线手册](../backend/README.md) 重放。各行后续命令在 backend 下用 `uv run --locked pytest -k <用例>`，用例为 ID 小写并以底线替换连字符，例如 `p1_01`。当前尚无这些完整验收用例。标 M1 的子集从工作树根运行 `node backend/run.mjs test` 和 `node backend/run.mjs verify G:\Agent-Demo`。见[契约测试](../backend/tests/test_compatibility.py)与[数据库测试](../backend/tests/test_database.py)。真实入口为 [migration](../backend/src/gard/migration.py)、[白名单](../backend/src/gard/db/snapshot.py)和[索引探针](../backend/src/gard/probes.py)。[验证记录](result.md)只证明列出的子集。82 项中 12 项部分实现、70 项未实现，均开放。
 
 P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系统回放验证，Python 仍需验证新会话的版本读取、定向重试、回退与进程隔离。
 
@@ -28,7 +28,7 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
-| P3-01 | §2.2 拍卖会、专场、详情顺序查询，保留有效 ID | M4 agents/auction | U [auction-graph.test.ts](../apps/api/src/agent/auction-graph.test.ts) 验证三次工具调用及 ID。H32 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 返回秋拍书画五场 | 未实现 | 未运行，待移植并验证本行行为 |
+| P3-01 | §2.2 拍卖会、专场、详情顺序查询，保留有效 ID | M4 agents/auction | U [auction-graph.test.ts](../apps/api/src/agent/auction-graph.test.ts) 验证三次工具调用及 ID。H32 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 返回秋拍书画五场 | 部分实现 | M1 目录 1/44 与拍品归属符合，待实现顺序查询 |
 | P3-02 | §2.2 歧义、无匹配、推荐和故障分流，禁止默认选第一项 | M4 agents/auction | U [auction-graph.test.ts](../apps/api/src/agent/auction-graph.test.ts)、[coordination.test.ts](../apps/api/src/agent/coordination.test.ts) 分别验证同名候选、空列表和详情消失 | 未实现 | 未运行，待移植并验证本行行为 |
 | P3-03 | §2.2 列表给出覆盖范围和分页，检索与推荐遵守原筛选条件 | M4 agents/auction | H35 [auction-graph.test.ts](../apps/api/src/agent/auction-graph.test.ts) 44 场跨 9 页，保留原筛选与覆盖信息。受控用例检查上限、日期和品类。 | 未实现 | 未运行，待移植并验证本行行为 |
 
@@ -36,10 +36,10 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
-| P4-01 | §2.3、§5.1 只在适用范围内检索，区分通用、未知和指定专场 | M4 agents/rules | U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts)、[coordination.test.ts](../apps/api/src/agent/coordination.test.ts) 阻断空范围和错场金额。H32 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 使用合成专场条款 | 未实现 | 未运行，待移植并验证本行行为 |
+| P4-01 | §2.3、§5.1 只在适用范围内检索，区分通用、未知和指定专场 | M4 agents/rules | U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts)、[coordination.test.ts](../apps/api/src/agent/coordination.test.ts) 阻断空范围和错场金额。H32 [agent-live.test.mjs](../tests/integration/agent-live.test.mjs) 使用合成专场条款 | 部分实现 | M1 通用问题已过滤范围和适用人群，待实现指定专场检索 |
 | P4-02 | §2.3 同版本相邻条款补全，限次改写，不能丢角色、渠道和专场 | M4 agents/rules | U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts) 覆盖另版邻段、缺指代、约束保留及临近截止 | 未实现 | 未运行，待移植并验证本行行为 |
 | P4-03 | §2.3、§3.3 缺证不承诺，冲突并列，服务异常独立上报 | M4 agents/rules | U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts) 验证冲突金额、未明示允许代领、取消和工具异常 | 未实现 | 未运行，待移植并验证本行行为 |
-| P4-04 | §2.3 按已审核文档的章节和版本限长读取，复核跨段例外 | M4 agents/rules | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 限定来源版本和章节，隔两段的例外可读，预算不足、变更和过期均拒绝。 | 未实现 | 未运行，待移植并验证本行行为 |
+| P4-04 | §2.3 按已审核文档的章节和版本限长读取，复核跨段例外 | M4 agents/rules | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 限定来源版本和章节，隔两段的例外可读，预算不足、变更和过期均拒绝。 | 部分实现 | M1 规则片段与来源已核验，待实现限长章节和例外 |
 | P4-05 | §2.3、§5.1 结构化匹配角色、渠道和单件拍品适用范围 | M4 agents/rules | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 检索前过滤和命中后复核角色、渠道、场次和单件。跨件例外与通用远程授权分别验。 | 未实现 | 未运行，待移植并验证本行行为 |
 | P4-06 | §7.1、§8 用可核验的真实专场文件验证保证金，保留引文 | M4 agents/rules | H35 [docling-live.test.mjs](../tests/integration/docling-live.test.mjs) 官方《中国当代书画》图录第 9 页，临时索引验证历史 APP 规则、异场和现场负例。仅据该页限定回答，未上线。 | 未实现 | 未运行，待移植并验证本行行为 |
 
@@ -66,9 +66,9 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
-| P7-01 | §2.2、§5.2 拍品按明确条件过滤，列表、详情和相似查询使用有效版本 | M4 adapters/lot_search | U [lot-graph.test.ts](../apps/api/src/agent/lot-graph.test.ts)、[lot-search.test.ts](../apps/api/src/adapters/lot-search.test.ts) 校验归属与失效记录。H32 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证相似与替换，H33 核对 35 件 | 未实现 | 未运行，待移植并验证本行行为 |
-| P7-02 | §2.2、§5.2 同名和范围不明时不擅自选中，来源与拍品一致 | M4 adapters/lot_search | U [lot-graph.test.ts](../apps/api/src/agent/lot-graph.test.ts) 验证保留候选、拒绝错链接和已撤回记录，未定位时不做相似查询 | 未实现 | 未运行，待移植并验证本行行为 |
-| P7-03 | §2.2、§5.2 验证《有余图》问答、相似维度、排除项及检索覆盖 | M4 adapters/lot_search | H35 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 实测《有余图》详情、数量、来源、风格相似和排除条件。U 核对分页、否定与参考作者不会扩大或缩小结果范围。 | 未实现 | 未运行，待移植并验证本行行为 |
+| P7-01 | §2.2、§5.2 拍品按明确条件过滤，列表、详情和相似查询使用有效版本 | M4 adapters/lot_search | U [lot-graph.test.ts](../apps/api/src/agent/lot-graph.test.ts)、[lot-search.test.ts](../apps/api/src/adapters/lot-search.test.ts) 校验归属与失效记录。H32 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证相似与替换，H33 核对 35 件 | 部分实现 | M1 有效版本按 ID 读取，待实现检索与相似排序 |
+| P7-02 | §2.2、§5.2 同名和范围不明时不擅自选中，来源与拍品一致 | M4 adapters/lot_search | U [lot-graph.test.ts](../apps/api/src/agent/lot-graph.test.ts) 验证保留候选、拒绝错链接和已撤回记录，未定位时不做相似查询 | 部分实现 | M1 详情与来源一致，待测消歧 |
+| P7-03 | §2.2、§5.2 验证《有余图》问答、相似维度、排除项及检索覆盖 | M4 adapters/lot_search | H35 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 实测《有余图》详情、数量、来源、风格相似和排除条件。U 核对分页、否定与参考作者不会扩大或缩小结果范围。 | 部分实现 | M1 2608 定位通过，待测完整问答与排除 |
 
 ## P8
 
@@ -121,9 +121,9 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
-| I1-01 | §5.1、§5.5 按业务键和版本映射原资料，同网址不同来源可区分 | M3 repositories/releases | U [source-plan.test.ts](../apps/ingestion/src/source-plan.test.ts)、[shadow-store.test.ts](../apps/ingestion/src/shadow-store.test.ts) 核对摘要、有效期、不可变记录与回滚。H32 导入 21 个来源 86 片段，19 个生效、2 个过期 | 未实现 | 未运行，待移植并验证本行行为 |
-| I1-02 | §5.5 只读生效版本，撤回或失效后禁止新引用 | M3 repositories/releases | H32 [release-live.test.mjs](../tests/integration/release-live.test.mjs)、[task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 覆盖候选隔离、替换、撤回后预览。U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts) 阻止失效证据 | 未实现 | 未运行，待移植并验证本行行为 |
-| I1-03 | §5.5 数据库不可用时禁止回退到旧清单，迁移前后逐项对齐 | M3 repositories/releases | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 正式读库时断开 PG 连接无文件降级，FAQ 生成后撤回不交付。隔离导入 21 份、19 份当期有效，重复导入为零。H36 迁移前后发布指针未变，读库核验 19 份生效资料。 | 未实现 | 未运行，待移植并验证本行行为 |
+| I1-01 | §5.1、§5.5 按业务键和版本映射原资料，同网址不同来源可区分 | M3 repositories/releases | U [source-plan.test.ts](../apps/ingestion/src/source-plan.test.ts)、[shadow-store.test.ts](../apps/ingestion/src/shadow-store.test.ts) 核对摘要、有效期、不可变记录与回滚。H32 导入 21 个来源 86 片段，19 个生效、2 个过期 | 部分实现 | M1 原有来源与版本逐项对齐，待测增量映射 |
+| I1-02 | §5.5 只读生效版本，撤回或失效后禁止新引用 | M3 repositories/releases | H32 [release-live.test.mjs](../tests/integration/release-live.test.mjs)、[task-dispatch.test.mjs](../tests/integration/task-dispatch.test.mjs) 覆盖候选隔离、替换、撤回后预览。U [policy-graph.test.ts](../apps/api/src/agent/policy-graph.test.ts) 阻止失效证据 | 部分实现 | M1 时效、审核和撤回过滤通过，待测在线交付 |
+| I1-03 | §5.5 数据库不可用时禁止回退到旧清单，迁移前后逐项对齐 | M3 repositories/releases | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 正式读库时断开 PG 连接无文件降级，FAQ 生成后撤回不交付。隔离导入 21 份、19 份当期有效，重复导入为零。H36 迁移前后发布指针未变，读库核验 19 份生效资料。 | 部分实现 | M1 无文件回退，白名单一致，待测在线故障 |
 
 ## I2
 
@@ -160,10 +160,10 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
 | I5-01 | §5.2 结构化 CSV、JSON 校验拍品身份、同场编号和来源，错误定位到行 | M3 ingestion/lots | U [lot-input.test.ts](../apps/ingestion/src/lot-input.test.ts)、[lots.test.ts](../apps/ingestion/src/lots.test.ts) 检查多行引号、冲突 ID、错链和行级失败。F [lots.test.mjs](../tests/fixtures/guardian-autumn-2026/lots.test.mjs) 核对公开样本 | 未实现 | 未运行，待移植并验证本行行为 |
-| I5-02 | §5.2、DEC-029 复用 RAGFlow 的 ES，独立拍品索引与只读别名 | M3 ingestion/lots | H32 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证隔离索引。H33 新增 30 件，35/35 定位及详情，核对每件 1024 维向量及新增正文摘要 | 未实现 | 未运行，待移植并验证本行行为 |
+| I5-02 | §5.2、DEC-029 复用 RAGFlow 的 ES，独立拍品索引与只读别名 | M3 ingestion/lots | H32 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证隔离索引。H33 新增 30 件，35/35 定位及详情，核对每件 1024 维向量及新增正文摘要 | 部分实现 | M1 别名只读通过，待测隔离索引写入 |
 | I5-03 | §5.2 重复导入不重复向量化，元数据修正可复用向量 | M3 ingestion/lots | U [lots.test.ts](../apps/ingestion/src/lots.test.ts) 统计向量请求和单件元数据变化，H32 [lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证重复导入 | 未实现 | 未运行，待移植并验证本行行为 |
 | I5-04 | §5.2、§5.5 批处理按原文、策略、模型版本断点续传，只更新受影响项 | M3 ingestion/lots | H35 [lot-agent.test.mjs](../tests/integration/lot-agent.test.mjs) 验证独立行恢复、抽取和嵌入版本缓存、断开回执、取消与修订。重复导入保留其余四件。 | 未实现 | 未运行，待移植并验证本行行为 |
-| I5-05 | §5.1–5.2、§5.6 提取范围与作品字段，逐字段保存原文位置、引句和来源 | M3 ingestion/lots | H35 [lot-agent.test.mjs](../tests/integration/lot-agent.test.mjs) 实模核对《有余图》5 项。长图录分段、上款与作者分离、年龄不推年代另测。明示范围按原文提取位置和引句，不将清单标注算入抽取率。 | 未实现 | 未运行，待移植并验证本行行为 |
+| I5-05 | §5.1–5.2、§5.6 提取范围与作品字段，逐字段保存原文位置、引句和来源 | M3 ingestion/lots | H35 [lot-agent.test.mjs](../tests/integration/lot-agent.test.mjs) 实模核对《有余图》5 项。长图录分段、上款与作者分离、年龄不推年代另测。明示范围按原文提取位置和引句，不将清单标注算入抽取率。 | 部分实现 | M1 引文偏移和摘要通过，待测抽取 |
 | I5-06 | §5.2、§5.6 模型推断和事实分开，推断只辅助召回或加权 | M3 ingestion/lots | H35 [lot-features.test.ts](../apps/ingestion/src/lot-features.test.ts) 事实逐字核对，推断只能参与辅助排序。无依据标签和同名人物不能进入答复。实模标签在 0～1 个之间波动。 | 未实现 | 未运行，待移植并验证本行行为 |
 
 ## I6
@@ -171,7 +171,7 @@ P1-03、P1-04 和 P9-04 依据 DEC-034 不导入旧 Node 运行。保留原系�
 | ID | 来源与预期 | 目标阶段与入口 | 对照样本与原验收 | Python 状态 | 实际与缺口 |
 | --- | --- | --- | --- | --- | --- |
 | I6-01 | §5.4–5.5 候选外部写入后定向读回，切换前旧版仍可查 | M3 ingestion/releases | H32 [release-live.test.mjs](../tests/integration/release-live.test.mjs)、[lot-live.test.mjs](../tests/integration/lot-live.test.mjs) 验证候选、发布、替换、旧版失效与撤回。H33 核对旧 5 件版本不变。H36 两个 Worker 各按原版本读回 35 件，未重建索引。 | 未实现 | 未运行，待移植并验证本行行为 |
-| I6-02 | §5.5 审核绑定完整语义摘要，按生效期、预期旧版本和序号切换 | M3 ingestion/releases | H35 [release-live.test.mjs](../tests/integration/release-live.test.mjs) 分别变更角色、渠道、场次、单件，旧审核不能转移。验证延迟越过有效期、迟到发布、摘要篡改与并发切换。 | 未实现 | 未运行，待移植并验证本行行为 |
+| I6-02 | §5.5 审核绑定完整语义摘要，按生效期、预期旧版本和序号切换 | M3 ingestion/releases | H35 [release-live.test.mjs](../tests/integration/release-live.test.mjs) 分别变更角色、渠道、场次、单件，旧审核不能转移。验证延迟越过有效期、迟到发布、摘要篡改与并发切换。 | 部分实现 | M1 审批摘要通过，待测原子切换 |
 | I6-03 | §5.4、§7.3 候选的索引和抽样检索均合格，失败时不影响原有效版 | M3 ingestion/releases | H35 [release-live.test.mjs](../tests/integration/release-live.test.mjs) 核对全文片段及首中尾与例外抽检，读回失败、探测超时不推进生效指针，旧版仍可用。 | 未实现 | 未运行，待移植并验证本行行为 |
 | I6-04 | §5.5 新交付逐次校验版本，旧内容不能被 FAQ、预览、重试或历史引用重新带回 | M5 chat_worker/delivery | H35 [knowledge-versions.test.ts](../apps/api/src/adapters/knowledge-versions.test.ts) 正式读库故障与撤回阻断新交付，含生成中 FAQ、预览、取消、重试、过期选择和跨轮指代。既有历史消息单独保留。 | 未实现 | 未运行，待移植并验证本行行为 |
 | I6-05 | §5.5 外部超时先对账，撤回后异步清理，晚到写入不能复活 | M3 ingestion/releases | H35 [lot-agent.test.mjs](../tests/integration/lot-agent.test.mjs) 模拟回执丢失、真实 PUT 后取消，清理复跑、共享引用保护和延迟写入对账。RAGFlow 空集丢回执另验。 | 未实现 | 未运行，待移植并验证本行行为 |

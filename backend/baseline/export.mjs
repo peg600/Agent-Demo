@@ -34,7 +34,15 @@ const files = git(
   'apps/ingestion/docling',
   'pnpm-lock.yaml',
 ).split('\n');
-const assets = Object.fromEntries(files.map((file) => [file, sha(readFileSync(file))]));
+const assets = Object.fromEntries(
+  files.map((file) => {
+    const bytes = readFileSync(file);
+    return [
+      file,
+      sha(file.endsWith('.md') ? bytes.toString('utf8').replaceAll('\r\n', '\n') : bytes),
+    ];
+  }),
+);
 
 function vectors() {
   const row = {
@@ -99,10 +107,19 @@ function vectors() {
 
 async function snapshot(root) {
   const env = parseEnv(readFileSync(join(root, '.env'), 'utf8'));
-  const url = new URL(env.DATABASE_URL);
-  assert.equal(url.hostname, '127.0.0.1');
-  assert.equal(url.port, '5433');
-  assert.equal(url.pathname, '/gard_agent');
+  const url = URL.parse(env.DATABASE_URL);
+  if (
+    !url ||
+    !['postgresql:', 'postgres:'].includes(url.protocol) ||
+    url.hostname !== '127.0.0.1' ||
+    url.port !== '5433' ||
+    url.pathname !== '/gard_agent' ||
+    url.username !== 'gard_dev' ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error('Unexpected daily database configuration');
+  }
   const db = new Client({
     host: '127.0.0.1',
     port: 5433,
@@ -168,8 +185,14 @@ async function snapshot(root) {
 }
 
 const data = await snapshot(process.argv[2]);
-save('node.json', vectors());
-save('manifest.json', data);
+if (process.argv[3] === '--record') {
+  save('node.json', vectors());
+  save('manifest.json', data);
+} else {
+  const expected = read(new URL('manifest.json', import.meta.url));
+  assert.deepEqual({ ...data, asOf: expected.asOf }, expected);
+  assert.deepEqual(vectors(), read(new URL('node.json', import.meta.url)));
+}
 console.log(
   data.asOf,
   Object.keys(data.assets).length,
