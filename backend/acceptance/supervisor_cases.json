@@ -1,0 +1,86 @@
+[
+  {
+    "id": "author-original",
+    "question": "推荐齐白石作品，查对应保证金，另外一般能否委托提货？",
+    "selector": "齐白石",
+    "term": "保证金",
+    "pickup": true
+  },
+  {
+    "id": "author-other",
+    "question": "请推荐张大千的作品，并查询对应专场的保证金。",
+    "selector": "张大千",
+    "term": "保证金",
+    "pickup": false
+  },
+  {
+    "id": "author-fee",
+    "question": "帮我推荐吴昌硕的拍品，了解相应拍场的佣金，另问一般能否委托他人提货？",
+    "selector": "吴昌硕",
+    "term": "佣金",
+    "pickup": true
+  },
+  {
+    "id": "author-short",
+    "question": "推荐溥儒的作品，查对应佣金。",
+    "selector": "溥儒",
+    "term": "佣金",
+    "pickup": false
+  },
+  {
+    "id": "lot-pickup",
+    "question": "查图录2608详情，查对应保证金，另外一般能否委托提货？",
+    "selector": 2608,
+    "term": "保证金",
+    "pickup": true
+  },
+  {
+    "id": "lot-other",
+    "question": "请查图录号2616的详情，查询所属专场的保证金。",
+    "selector": 2616,
+    "term": "保证金",
+    "pickup": false
+  },
+  {
+    "id": "lot-fee",
+    "question": "查询图录2635详情，查对应佣金，顺便问一般能否委托提货？",
+    "selector": 2635,
+    "term": "佣金",
+    "pickup": true
+  },
+  {
+    "id": "lot-short",
+    "question": "图录2617详情，了解该拍场的佣金。",
+    "selector": 2617,
+    "term": "佣金",
+    "pickup": false
+  },
+  {
+    "id": "control-detail",
+    "question": "图录2608《有余图》画了几条鱼？",
+    "selector": 2608,
+    "term": null,
+    "pickup": false
+  },
+  {
+    "id": "control-pickup",
+    "question": "提货需要什么材料？",
+    "selector": null,
+    "term": null,
+    "pickup": true
+  },
+  {
+    "id": "control-sessions",
+    "question": "2026年秋拍北京书画专场有哪些？",
+    "selector": null,
+    "term": null,
+    "pickup": false
+  },
+  {
+    "id": "control-fallback",
+    "question": "麻烦介绍一下齐白石的作品《有余图》，想了解画中的游鱼数量和作者署款。",
+    "selector": null,
+    "term": null,
+    "pickup": false
+  }
+]
